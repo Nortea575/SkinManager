@@ -561,6 +561,7 @@ public static class NativeSkinStyleBuilder
 
         if (hasPrimaryToken)
         {
+            declarations.Add($"{CodexAdapter.ChatAssistantMarkdownSelector} {{color:{primary} !important;}}");
             AppendChatAssistantTextVariableAliases(CodexAdapter.ChatAssistantPrimaryTextVariables, primary, declarations);
         }
 

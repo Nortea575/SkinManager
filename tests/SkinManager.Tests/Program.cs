@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using System.Diagnostics;
 using System.Buffers.Binary;
@@ -453,6 +454,74 @@ try
     {"formatVersion":1,"id":"variantimage","name":"变体缺图","version":"1","variants":{"dark":{"background":{"image":"assets/missing.png"}}}}
     """), "变体缺失背景图必须包含变体路径");
     Pass("缺失资源路径校验");
+
+    var v2Manifest = JsonNode.Parse(ayanami.Files["skin.json"])!.AsObject();
+    v2Manifest["formatVersion"] = 2;
+    v2Manifest["appearance"] = "dark";
+    v2Manifest["variants"] = new JsonObject
+    {
+        ["light"] = new JsonObject { ["background"] = v2Manifest["background"]!.DeepClone() }
+    };
+    v2Manifest.Remove("background");
+    var v2Files = new Dictionary<string, byte[]>(ayanami.Files, StringComparer.OrdinalIgnoreCase)
+    {
+        ["skin.json"] = JsonSerializer.SerializeToUtf8Bytes(v2Manifest)
+    };
+    var singleLight = SkinPackageReader.ReadFiles(v2Files);
+    Assert(singleLight.Definition.FormatVersion == 2 && singleLight.Appearance == SkinAppearance.Dark && !singleLight.IsDualAppearance &&
+           singleLight.SupportsAppearance(SkinAppearance.Light) && !singleLight.SupportsAppearance(SkinAppearance.Dark) &&
+           !singleLight.SupportsAppearance(SkinAppearance.System) && singleLight.ResolveAppearance(SkinAppearance.System) == SkinAppearance.Light &&
+           singleLight.ResolveAppearance(SkinAppearance.Dark) == SkinAppearance.Light &&
+           SkinResolver.Resolve(singleLight, SkinAppearance.Dark, SkinScene.Conversation).Appearance == SkinAppearance.Light &&
+           SkinResolver.Resolve(singleLight, SkinAppearance.System, SkinScene.Home).Appearance == SkinAppearance.Light,
+        "v2 单浅色变体是 Light、Dark 和 System 请求的有效实际外观");
+    Assert(singleLight.ImagePath == ayanami.ImagePath && ReferenceEquals(singleLight.ImageBytes, ayanami.ImageBytes) &&
+           singleLight.Colors["color.text.primary"] == ayanamiLight.Colors["color.text.primary"],
+        "v2 皮肤的默认 Home 信息解析唯一变体内的图片与配色");
+
+    var v2CatalogStore = new SkinStore(Path.Combine(testRoot, "v2-catalog"));
+    v2CatalogStore.Initialize();
+    v2CatalogStore.Save(singleLight, replaceExisting: false);
+    var v2Image = Path.Combine(v2CatalogStore.SkinsDirectory, singleLight.Id, "assets", "ayanami-background.png");
+    SkinCatalogEntry v2CatalogEntry;
+    using (new FileStream(v2Image, FileMode.Open, FileAccess.Read, FileShare.None))
+    {
+        v2CatalogEntry = v2CatalogStore.GetCatalog().Single();
+    }
+    Assert(v2CatalogEntry.Appearance == SkinAppearance.Light && v2CatalogEntry.BackgroundImagePath == ayanami.ImagePath &&
+           v2CatalogStore.ReadCatalogImage(v2CatalogEntry)!.SequenceEqual(ayanamiImageBytes),
+        "v2 目录读取有效外观和变体缩略图信息，并保持图片按需读取");
+
+    v2Manifest = JsonNode.Parse(saya.Files["skin.json"])!.AsObject();
+    v2Manifest["formatVersion"] = 2;
+    v2Manifest["appearance"] = "system";
+    v2Manifest["variants"]!["dark"] = new JsonObject();
+    v2Files = new Dictionary<string, byte[]>(saya.Files, StringComparer.OrdinalIgnoreCase)
+    {
+        ["skin.json"] = JsonSerializer.SerializeToUtf8Bytes(v2Manifest)
+    };
+    var dual = SkinPackageReader.ReadFiles(v2Files);
+    Assert(dual.IsDualAppearance && dual.SupportsAppearance(SkinAppearance.System) &&
+           dual.ResolveAppearance(SkinAppearance.System) == SkinAppearance.System &&
+           SkinResolver.Resolve(dual, SkinAppearance.Light, SkinScene.Home).Colors["color.surface.window"] == "#f1f5f2" &&
+           SkinResolver.Resolve(dual, SkinAppearance.Dark, SkinScene.Home).Colors["color.surface.window"] == "#13202b",
+        "v2 双变体可跟随系统并分别解析两个外观，显式空暗色变体继承共享配色");
+    ExpectInvalid("$.variants", BuildZip("""
+    {"formatVersion":2,"id":"missing-variant","name":"缺变体","version":"1","tokens":{"color.accent":"#fff"}}
+    """), "v2 需要显式变体");
+    ExpectInvalid("$.variants.light", BuildZip("""
+    {"formatVersion":2,"id":"invalid-variant","name":"无效变体","version":"1","variants":{"light":null}}
+    """), "v2 变体需要有效对象");
+    ExpectInvalid("$.variants.light", BuildZip("""
+    {"formatVersion":2,"id":"empty-scene","name":"空场景","version":"1","variants":{"light":{}},"scenes":{"home":{"tokens":{"color.accent":"#fff"}}}}
+    """), "v2 变体的 Home 和 Conversation 两个场景都需要可用样式");
+    ExpectInvalid("$.variants.dark.background.image", BuildZip("""
+    {"formatVersion":2,"id":"missing-v2-image","name":"变体缺图","version":"1","variants":{"dark":{"background":{"image":"assets/missing.png"}}}}
+    """), "v2 变体引用的图片必须随包提供");
+    ExpectInvalid("$.scenes.conversation.components.composer.gap", BuildZip("""
+    {"formatVersion":2,"id":"invalid-scene","name":"场景无效","version":"1","variants":{"light":{"tokens":{"color.accent":"#fff"}}},"scenes":{"conversation":{"components":{"composer":{"gap":"{space.control}"}}}}}
+    """), "v2 解析并校验非默认 Conversation 场景的样式引用");
+    Pass("skin v2 单双变体选择、目录、资源与场景校验");
 
     var storePath = Path.Combine(testRoot, "skin");
     var store = new SkinStore(storePath);

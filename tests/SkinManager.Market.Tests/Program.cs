@@ -44,6 +44,7 @@ internal static partial class Program
             await RejectUnsupportedSkinFormatAsync(package, zipBytes);
             await RejectManifestVersionMismatchAsync(package, zipBytes);
             await RejectIncompatibleManagerAsync(package, zipBytes);
+            await SkinV2MarketFlowAsync(package);
             await GifPackageMarketFlowAsync();
             await CancelStreamingDownloadAsync(package, zipBytes);
             await RejectRedirectAsync(package, zipBytes);
@@ -440,7 +441,7 @@ internal static partial class Program
 
     private static async Task RejectUnsupportedSkinFormatAsync(SkinPackage package, byte[] zipBytes)
     {
-        var item = CreateItem(package, zipBytes) with { SkinFormatVersion = package.Definition.FormatVersion + 1 };
+        var item = CreateItem(package, zipBytes) with { SkinFormatVersion = 3 };
         var requestCount = 0;
         using var client = new SkinMarketClient(new StubHandler(_ =>
         {
@@ -464,6 +465,55 @@ internal static partial class Program
         await ThrowsAsync<InvalidDataException>(
             () => client.DownloadPackageAsync(item, new Version(1, 0, 0)), "拒绝最低管理器版本不兼容的条目");
         Check(requestCount == 0, "不兼容时不启动下载");
+    }
+
+    private static async Task SkinV2MarketFlowAsync(SkinPackage original)
+    {
+        var draft = SkinDraft.FromPackage(original);
+        draft.Manifest["formatVersion"] = 2;
+        draft.Manifest["appearance"] = "system";
+        draft.Manifest["variants"] = new JsonObject { ["light"] = new JsonObject() };
+        var package = draft.BuildPackage();
+        using var memory = new MemoryStream();
+        using (var archive = new ZipArchive(memory, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            foreach (var (name, bytes) in package.Files)
+            {
+                using var stream = archive.CreateEntry(name).Open();
+                stream.Write(bytes);
+            }
+        }
+        var zipBytes = memory.ToArray();
+        var item = CreateItem(package, zipBytes);
+        var downloads = 0;
+        using var client = new SkinMarketClient(new StubHandler(request =>
+        {
+            if (Uri.UnescapeDataString(request.RequestUri!.Query).Contains("/download", StringComparison.Ordinal))
+            {
+                downloads++;
+                return ZipResponse(zipBytes);
+            }
+
+            return JsonResponse(CreateCatalogJson(item, 1, 12, 1, 1));
+        }));
+
+        var row = (await client.GetPageAsync(1, 12)).Items.Single();
+        Check(row is { Appearance: "light", SkinFormatVersion: 2, EffectiveMinimumManagerVersion: "1.1.6" } &&
+              row.AvailableAppearances!.SequenceEqual(new[] { "light" }),
+            "从同一目录结构读取仅浅色 Skin v2 并提升最低管理器版本");
+        await ThrowsAsync<InvalidDataException>(
+            () => client.DownloadPackageAsync(row, new Version(1, 1, 5)),
+            "Skin v2 在下载前阻止管理器 1.1.5");
+        Check(downloads == 0, "Skin v2 版本不兼容时未请求压缩包");
+        var downloaded = await client.DownloadPackageAsync(row, new Version(1, 1, 6));
+        Check(downloads == 1 && downloaded.ResolveAppearance(SkinAppearance.Dark) == SkinAppearance.Light,
+            "管理器 1.1.6 下载单档 Skin v2 并解析浅色回退");
+        await ThrowsAsync<InvalidDataException>(
+            () => client.DownloadPackageAsync(row with { AvailableAppearances = ["light", "dark"] }, new Version(1, 1, 6)),
+            "下载时检查市场声明的外观与 ZIP 实际外观一致");
+        Check(SkinMarketClient.MinimumManagerVersionForPackage("1.1.8", package.Files.Keys, 2) == "1.1.8",
+            "Skin v2 保留投稿者设置的更高最低版本");
+        await CommunitySessionAndActionsAsync(package, zipBytes, "1.0.0", "1.1.6");
     }
 
     private static async Task GifPackageMarketFlowAsync()
@@ -582,7 +632,10 @@ internal static partial class Program
         bytes.LongLength,
         package.Definition.FormatVersion,
         "1.0.0",
-        "2026-11-03T00:00:00Z");
+        "2026-11-03T00:00:00Z",
+        AvailableAppearances: package.Definition.FormatVersion == 2
+            ? package.Definition.Variants.Keys.Select(appearance => appearance.ToString().ToLowerInvariant()).ToArray()
+            : null);
 
     private static string CreateCatalogJson(SkinMarketItem item, int page, int perPage, int total, int totalPages) =>
         JsonSerializer.Serialize(new
@@ -605,6 +658,7 @@ internal static partial class Program
                     sha256 = item.Sha256,
                     size = item.Size,
                     skinFormatVersion = item.SkinFormatVersion,
+                    availableAppearances = item.AvailableAppearances,
                     minManagerVersion = item.MinimumManagerVersion,
                     updatedAt = item.UpdatedAt
                 }

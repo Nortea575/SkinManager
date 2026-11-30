@@ -105,6 +105,11 @@
                             </Grid>
                         </Border>
                         <Border Background="{DynamicResource PanelSurface}" BorderBrush="{DynamicResource Line}"
+                                BorderThickness="1" CornerRadius="12" Padding="16" Margin="0,0,0,12">
+                            <CheckBox x:Name="CloseToTrayCheckBox" Content="{local:Loc '关闭窗口时留在系统托盘'}"
+                                      FontSize="14" Click="CloseToTrayCheckBox_Click" />
+                        </Border>
+                        <Border Background="{DynamicResource PanelSurface}" BorderBrush="{DynamicResource Line}"
                                 BorderThickness="1" CornerRadius="12" Padding="16">
                             <StackPanel>
                                 <TextBlock Text="{local:Loc '开机启动'}" FontSize="17" FontWeight="SemiBold" />

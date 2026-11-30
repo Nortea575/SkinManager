@@ -42,7 +42,7 @@ internal static class PreviewDocumentBuilder
         var generation = Guid.NewGuid().ToString("N");
         var scene = NormalizeScene(options.Scene);
         var fixturePage = scene == "home" ? "home" : "task";
-        var appearancePreference = NormalizeAppearance(options.Appearance);
+        var appearancePreference = ResolveAppearance(package, options);
         var initialAppearance = appearancePreference == "dark" ? "dark" : "light";
         var sidebar = options.SidebarVisible ? "open" : "closed";
         var html = StrictUtf8.GetString(basePackage.EntryBytes);
@@ -72,6 +72,14 @@ internal static class PreviewDocumentBuilder
             appearancePreference,
             fixturePage,
             new UTF8Encoding(false).GetBytes(html));
+    }
+
+    internal static string ResolveAppearance(SkinPackage? package, PreviewOptions options)
+    {
+        var requested = NormalizeAppearance(options.Appearance);
+        return !options.ShowOriginalBase && package is { Definition.FormatVersion: 2, IsDualAppearance: false }
+            ? package.ResolveAppearance(SkinAppearance.System).ToString().ToLowerInvariant()
+            : requested;
     }
 
     public static string NormalizeScene(string? scene) => scene?.Trim().ToLowerInvariant() switch

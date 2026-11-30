@@ -96,6 +96,24 @@ internal static class CreationWorkflowChecks
         SelectByTag(scope, "dark");
         await WaitUntilAsync(() => Task.FromResult(renderer.CurrentResolvedSkin?.Appearance == SkinAppearance.Dark),
             "精细编辑范围同步到深色预览");
+        var lightScope = scope.Items.OfType<ComboBoxItem>().Single(item => Equals(item.Tag, "light"));
+        var canvasLightScope = Find<ComboBox>(editor, "CanvasScopeInput").Items.OfType<ComboBoxItem>()
+            .Single(item => Equals(item.Tag, "light"));
+        var addAppearance = Find<Button>(editor, "AddAppearanceButton");
+        Check(!lightScope.IsEnabled && !canvasLightScope.IsEnabled && addAppearance.IsVisible &&
+              addAppearance.Content?.ToString() == "添加浅色外观" && !editor.Draft.BuildPackage().IsDualAppearance,
+            "未创作的浅色外观在精细编辑和画布中均不可写");
+        addAppearance.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(lightScope.IsEnabled && canvasLightScope.IsEnabled && editor.SelectedScope == "light" &&
+              editor.Draft.BuildPackage().IsDualAppearance && !addAppearance.IsVisible,
+            "显式添加浅色后启用两个写入范围并进入浅色精细编辑");
+        Find<Button>(editor, "UndoButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(!lightScope.IsEnabled && editor.SelectedScope == "dark" && addAppearance.IsVisible,
+            "撤销新增恢复单外观和原写入范围");
+        Find<Button>(editor, "RedoButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(lightScope.IsEnabled && editor.SelectedScope == "light" && editor.Draft.BuildPackage().IsDualAppearance,
+            "重做恢复双外观和新增写入范围");
+        SelectByTag(scope, "dark");
         await VerifyEditorCatalogLocalizationAsync(window, editor, scope);
         await CaptureAsync(window, browser, Path.Combine(screenshotDirectory, "精细编辑-最小-960x640-深色.png"));
 
@@ -114,8 +132,9 @@ internal static class CreationWorkflowChecks
                   "color.accent") == "#2CA38E",
             "主动编辑后只写入 variants.dark 覆盖");
         accentOverride.Value = string.Empty;
-        Check(editor.Draft.Manifest["variants"]?["dark"]?["tokens"]?["color.accent"] is null,
-            "清空单独覆盖后恢复跟随基础范围");
+        Check(editor.Draft.Manifest["variants"]?["dark"] is System.Text.Json.Nodes.JsonObject { Count: 0 } &&
+              editor.Draft.BuildPackage().SupportsAppearance(SkinAppearance.Dark),
+            "清空最后一项覆盖后保留明确启用的空变体并继承整体样式");
 
         // Switching back to the creator restores the draft's overall appearance preview.
         modeTabs.SelectedIndex = 0;
@@ -443,7 +462,7 @@ internal static class CreationWorkflowChecks
         Check(firstCopyId == $"{saya.Id}-copy" && !store.ContainsId(firstCopyId),
             "基于皮肤创建分配第一个唯一副本ID");
         var draftCopy = editor.Draft.BuildPackage();
-        Check(draftCopy.Definition.Author == saya.Definition.Author && FilesEqual(draftCopy, saya),
+        Check(draftCopy.Definition.FormatVersion == 2 && draftCopy.Definition.Author == saya.Definition.Author && FilesEqual(draftCopy, saya),
             "副本保留Saya作者声明与所有图片资源");
         Near(saya.Definition.Tokens["radius.control"].Number ?? double.NaN,
             Find<Slider>(editor, "CornerRadiusSlider").Value, 0.001,
@@ -528,7 +547,9 @@ internal static class CreationWorkflowChecks
     {
         var label = $"{source.Name} {scene}";
         SelectSkin(window, source.Id);
-        await WaitUntilAsync(() => Task.FromResult(GetSelectedPackageId(window) == source.Id), $"{label} 载入样例");
+        await WaitUntilAsync(() => Task.FromResult(GetSelectedPackageId(window) == source.Id &&
+            Find<TextBlock>(window, "PreviewStatus").Visibility == Visibility.Collapsed),
+            $"{label} 载入样例并完成库预览");
         Find<Button>(window, "EditSkinButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         SelectByTag(Find<ComboBox>(window, "PreviewSceneBox"), scene == SkinScene.Home ? "home" : "conversation");
         await WaitUntilAsync(async () => editor.IsVisible && editor.Opacity >= 0.99 &&
@@ -903,9 +924,9 @@ internal static class CreationWorkflowChecks
         store.ExportZip(id, path, overwriteExisting: false);
         var exported = SkinPackageReader.ReadZipFile(path);
         var saved = store.LoadSkin(id);
-        Check(exported.Definition.FormatVersion == 1 && FilesEqual(saved, exported) &&
+        Check(exported.Definition.FormatVersion == 2 && FilesEqual(saved, exported) &&
             SkinDraft.FromPackage(exported).Manifest.ToJsonString() == SkinDraft.FromPackage(saved).Manifest.ToJsonString(),
-            $"{id} 导出 ZIP 回读保持 V1 清单和完整资源");
+            $"{id} 导出 ZIP 回读保持 v2 清单和完整资源");
     }
 
     private static string? ReadString(System.Text.Json.Nodes.JsonObject? parent, string key) =>

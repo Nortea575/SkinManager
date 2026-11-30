@@ -17,6 +17,7 @@ public static class SkinResolver
         double? panelOpacityOverride = null)
     {
         ArgumentNullException.ThrowIfNull(package);
+        actualAppearance = package.ResolveAppearance(actualAppearance);
         if (actualAppearance is not (SkinAppearance.Light or SkinAppearance.Dark))
         {
             throw Invalid("$.appearance", "解析时必须指定实际 light 或 dark 外观。");
@@ -300,17 +301,7 @@ public static class SkinResolver
             }
         }
 
-        byte[]? imageBytes = null;
-        if (imagePath is not null)
-        {
-            if (!package.Files.TryGetValue(imagePath, out var bytes))
-            {
-                throw InvalidFormat(source["image"].Path, "皮肤包缺少背景图片“{0}”。", imagePath);
-            }
-
-            imageBytes = bytes;
-        }
-
+        var imageBytes = imagePath is not null ? package.Files.GetValueOrDefault(imagePath) : null;
         return new ResolvedBackground(color, imagePath, imageBytes, fit, focusX, focusY, opacity, overlayColor, overlayOpacity);
     }
 

@@ -180,7 +180,7 @@ public partial class SkinEditorView : UserControl
     public event EventHandler? CanvasSelectionChanged;
 
     public SkinDraft Draft => _draft ?? throw new InvalidOperationException(AppLocalization.Get("皮肤草稿尚未初始化。"));
-    public string SelectedScope => (ScopeInput.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "base";
+    public string SelectedScope => ScopeInput.SelectedItem is ComboBoxItem { IsEnabled: true, Tag: string scope } ? scope : "base";
     public bool IsDirty => _draft is not null && !string.Equals(_baseline, Draft.Manifest.ToJsonString(), StringComparison.Ordinal);
     public bool IsNew => _isNew;
     public bool IsCreationMode => EditorModeTabs.SelectedIndex == 0;
@@ -336,12 +336,45 @@ public partial class SkinEditorView : UserControl
         NameInput.Text = ReadString(Draft.Manifest, "name") ?? string.Empty;
         VersionInput.Text = ReadString(Draft.Manifest, "version") ?? "1.0.0";
         AuthorInput.Text = ReadString(Draft.Manifest, "author") ?? string.Empty;
-        var appearance = ReadString(Draft.Manifest, "appearance") ?? "system";
+        var variants = GetV2Variants(Draft.Manifest);
+        var singleAppearance = GetSingleAppearance(variants);
+        var appearance = singleAppearance ?? ReadString(Draft.Manifest, "appearance") ?? "system";
         AppearanceInput.SelectedItem = AppearanceInput.Items.Cast<ComboBoxItem>()
             .FirstOrDefault(item => string.Equals(item.Tag?.ToString(), appearance, StringComparison.OrdinalIgnoreCase))
             ?? AppearanceInput.Items[0];
+        AppearanceInput.IsEnabled = singleAppearance is null;
+        foreach (var input in new[] { ScopeInput, CanvasScopeInput })
+        {
+            foreach (var item in input.Items.OfType<ComboBoxItem>())
+            {
+                var scope = (string)item.Tag;
+                item.IsEnabled = scope is not ("light" or "dark") || variants is null || variants.ContainsKey(scope);
+            }
+
+            if (input.SelectedItem is ComboBoxItem { IsEnabled: false })
+            {
+                input.SelectedIndex = 0;
+            }
+        }
+
+        AddAppearanceButton.Visibility = singleAppearance is null ? Visibility.Collapsed : Visibility.Visible;
+        if (singleAppearance is not null)
+        {
+            LocalizedUiText.SetContent(AddAppearanceButton,
+                singleAppearance == "light" ? "添加深色外观" : "添加浅色外观");
+        }
+
         UpdateMetadataSummary();
     }
+
+    private static JsonObject? GetV2Variants(JsonObject manifest) =>
+        manifest["formatVersion"]?.GetValue<int>() == 2 ? manifest["variants"] as JsonObject : null;
+
+    private static string? GetSingleAppearance(JsonObject? variants) =>
+        variants is { Count: 1 } ? variants.Single().Key : null;
+
+    private string? GetDraftCreationAppearance() =>
+        GetSingleAppearance(GetV2Variants(Draft.Manifest)) ?? ReadString(Draft.Manifest, "appearance");
 
     private void LoadCreationControls()
     {
@@ -352,7 +385,7 @@ public partial class SkinEditorView : UserControl
 
         var tokens = Draft.Manifest["tokens"] as JsonObject;
         var background = Draft.Manifest["background"] as JsonObject;
-        var appearance = ReadString(Draft.Manifest, "appearance") == "dark" ? "dark" : "light";
+        var appearance = GetDraftCreationAppearance() == "dark" ? "dark" : "light";
         CreationAppearanceInput.SelectedItem = CreationAppearanceInput.Items.Cast<ComboBoxItem>()
             .FirstOrDefault(item => string.Equals(item.Tag?.ToString(), appearance, StringComparison.OrdinalIgnoreCase))
             ?? CreationAppearanceInput.Items[0];
@@ -588,7 +621,7 @@ public partial class SkinEditorView : UserControl
         }
 
         var target = appearance == "dark" ? SkinAppearance.Dark : SkinAppearance.Light;
-        if (string.Equals(ReadString(Draft.Manifest, "appearance"), appearance, StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(GetDraftCreationAppearance(), appearance, StringComparison.OrdinalIgnoreCase))
         {
             return;
         }
@@ -607,6 +640,49 @@ public partial class SkinEditorView : UserControl
         finally
         {
             _loading = false;
+        }
+
+        UpdateHistoryControls();
+        UpdateDirtyState();
+        DraftChanged?.Invoke(this, new SkinEditorChangedEventArgs(resourcesChanged: false));
+    }
+
+    private void AddAppearanceButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_draft is null || GetSingleAppearance(GetV2Variants(Draft.Manifest)) is not { } currentAppearance)
+        {
+            return;
+        }
+
+        CancelColorPickerSession();
+        EndBackgroundFocusGesture();
+        PushUndoSnapshot();
+        var target = currentAppearance == "light" ? SkinAppearance.Dark : SkinAppearance.Light;
+        SkinCreation.AddAppearance(Draft, target);
+        _redo.Clear();
+        _loading = true;
+        try
+        {
+            LoadMetadata();
+            SelectEditingScope(ScopeInput, target == SkinAppearance.Dark ? "dark" : "light");
+            EditorTabs.SelectedIndex = 0;
+            LoadTokenFields();
+            LoadBackgroundFields();
+            LoadComponentFields();
+            ClearValidationError();
+        }
+        finally
+        {
+            _loading = false;
+        }
+
+        if (EditorModeTabs.SelectedIndex == 1)
+        {
+            ScopeChanged?.Invoke(this, EventArgs.Empty);
+        }
+        else
+        {
+            EditorModeTabs.SelectedIndex = 1;
         }
 
         UpdateHistoryControls();
@@ -933,7 +1009,15 @@ public partial class SkinEditorView : UserControl
     }
 
     private EditorSnapshot CaptureSnapshot(JsonObject? manifest = null) =>
-        new((manifest ?? Draft.Manifest).DeepClone().AsObject(), SelectedCanvasComponent, CanvasScope, EditorModeTabs.SelectedIndex);
+        new((manifest ?? Draft.Manifest).DeepClone().AsObject(), SelectedCanvasComponent, CanvasScope,
+            EditorModeTabs.SelectedIndex, SelectedScope);
+
+    private bool AppearanceCountChanged(JsonObject manifest) =>
+        GetV2Variants(Draft.Manifest)?.Count != GetV2Variants(manifest)?.Count;
+
+    private EditorSnapshot CaptureHistoryCounterpart(EditorSnapshot snapshot) => AppearanceCountChanged(snapshot.Manifest)
+        ? CaptureSnapshot()
+        : snapshot with { Manifest = Draft.Manifest.DeepClone().AsObject() };
 
     private void PushUndoSnapshot(JsonObject? manifest = null)
     {
@@ -959,7 +1043,7 @@ public partial class SkinEditorView : UserControl
 
         var previousImages = GetImageReferences(Draft.Manifest);
         var snapshot = _undo.Pop();
-        _redo.Push(snapshot with { Manifest = Draft.Manifest.DeepClone().AsObject() });
+        _redo.Push(CaptureHistoryCounterpart(snapshot));
         RestoreManifest(snapshot);
         FinishHistoryMove(previousImages);
     }
@@ -974,7 +1058,7 @@ public partial class SkinEditorView : UserControl
 
         var previousImages = GetImageReferences(Draft.Manifest);
         var snapshot = _redo.Pop();
-        _undo.Push(snapshot with { Manifest = Draft.Manifest.DeepClone().AsObject() });
+        _undo.Push(CaptureHistoryCounterpart(snapshot));
         RestoreManifest(snapshot);
         FinishHistoryMove(previousImages);
     }
@@ -984,11 +1068,13 @@ public partial class SkinEditorView : UserControl
         var restoreSelection = snapshot.SelectedComponent != SelectedCanvasComponent;
         var restoreCanvas = snapshot.ModeIndex == EditorModeTabs.Items.IndexOf(CanvasComponentTab);
         var leaveCanvas = IsCanvasComponentMode && !restoreCanvas && restoreSelection;
+        var restoreAppearanceScope = AppearanceCountChanged(snapshot.Manifest);
         Draft.RestoreManifest(snapshot.Manifest);
 
         _loading = true;
         try
         {
+            LoadMetadata();
             if (restoreSelection)
             {
                 SetCanvasSelection(snapshot.SelectedComponent);
@@ -998,17 +1084,21 @@ public partial class SkinEditorView : UserControl
                 }
             }
 
-            if (restoreCanvas)
+            if (restoreCanvas || restoreAppearanceScope)
             {
-                SelectCanvasScope(CanvasScopeInput, snapshot.CanvasScope);
+                SelectEditingScope(CanvasScopeInput, snapshot.CanvasScope);
             }
 
-            if (restoreCanvas || leaveCanvas)
+            if (restoreAppearanceScope)
+            {
+                SelectEditingScope(ScopeInput, snapshot.DetailScope);
+            }
+
+            if (restoreCanvas || leaveCanvas || restoreAppearanceScope)
             {
                 EditorModeTabs.SelectedIndex = snapshot.ModeIndex;
             }
 
-            LoadMetadata();
             LoadTokenFields();
             LoadBackgroundFields();
             LoadCreationControls();
@@ -1023,6 +1113,11 @@ public partial class SkinEditorView : UserControl
         if (restoreSelection)
         {
             CanvasSelectionChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        if (restoreAppearanceScope)
+        {
+            EditorModeChanged?.Invoke(this, EventArgs.Empty);
         }
 
         PruneDraftResources();
@@ -1889,6 +1984,11 @@ public partial class SkinEditorView : UserControl
         current?.Remove(path[^1]);
         for (var index = parents.Count - 1; index >= 0 && current?.Count == 0; index--)
         {
+            if (index == 1 && path[0] == "variants" && GetV2Variants(root) is not null)
+            {
+                break;
+            }
+
             parents[index].Parent.Remove(parents[index].Key);
             current = index == 0 ? root : parents[index - 1].Parent[parents[index - 1].Key] as JsonObject;
         }
@@ -1916,7 +2016,8 @@ public partial class SkinEditorView : UserControl
         return percent.ToString("0.##", CultureInfo.InvariantCulture);
     }
 
-    private sealed record EditorSnapshot(JsonObject Manifest, string? SelectedComponent, string CanvasScope, int ModeIndex);
+    private sealed record EditorSnapshot(
+        JsonObject Manifest, string? SelectedComponent, string CanvasScope, int ModeIndex, string DetailScope);
 
     private sealed class EditorOption(string id, string label) : INotifyPropertyChanged
     {

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.6 · 2026-11-30
+
+- New skins use Skin v2. Create a single appearance or both, and switch between light and dark after applying a dual-appearance skin.
+- Turn on closing to the system tray in General settings to switch the selected skin's appearance or restore the window from the tray.
+- Open Announcements at the top of the app to read the latest notice from the website.
+- Fixed ChatGPT assistant text and response components ignoring skin colors on the updated client.
+
 ## 1.1.5 · 2026-11-23
 
 - Skin market cards and detail pages show how many times each skin has been downloaded.

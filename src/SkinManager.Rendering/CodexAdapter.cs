@@ -147,9 +147,11 @@ public static class CodexAdapter
             ["color.accent"] = ["--app-color-accent-blue", "--app-color-text-accent", "--app-color-icon-accent", "--codex-theme-accent-color", "--codex-theme-accent-text", "--codex-theme-accent-icon"]
         };
 
+    internal const string ChatAssistantMarkdownSelector = ":root[data-theme] [data-markdown-text-style=\"assistant-message\"]";
+
     internal static readonly string[] ChatAssistantTextScopeSelectors =
     [
-        ":root[data-theme] [data-markdown-text-style=\"assistant-message\"] [class*=\"_TextBase_\"]:not(:where(a, a *, [role=\"link\"], [role=\"link\"] *, [data-d-component=\"link\"], [data-d-component=\"link\"] *, [class*=\"_ExternalMarkdownLink_\"], [class*=\"_ExternalMarkdownLink_\"] *, code, code *, pre, pre *))"
+        ChatAssistantMarkdownSelector + " :is([data-d-text-flow], [class*=\"_TextBase_\"]):not(:where(a, a *, [role=\"link\"], [role=\"link\"] *, [data-d-component=\"link\"], [data-d-component=\"link\"] *, [class*=\"_ExternalMarkdownLink_\"], [class*=\"_ExternalMarkdownLink_\"] *, code, code *, pre, pre *))"
     ];
 
     internal static readonly string[] ChatAssistantPrimaryTextVariables =
@@ -171,7 +173,7 @@ public static class CodexAdapter
     ];
 
     internal const string ChatAssistantDilVariableScopeSelector =
-        ":root[data-theme] [data-markdown-text-style=\"assistant-message\"] [class*=\"_DilResponseRoot_\"]";
+        ChatAssistantMarkdownSelector + " :is([data-dil-response], [class*=\"_DilResponseRoot_\"])";
 
     internal static readonly string[] ChatAssistantDilVariableScopeSelectors = [ChatAssistantDilVariableScopeSelector];
 

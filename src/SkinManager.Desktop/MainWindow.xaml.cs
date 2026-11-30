@@ -185,6 +185,7 @@ public partial class MainWindow : Window
             _updateCoordinator.PropertyChanged += UpdateCoordinator_PropertyChanged;
         }
         Loaded += MainWindow_Loaded;
+        SourceInitialized += TraySourceInitialized;
         PreviewMouseDown += MainWindow_PreviewMouseDown;
         PreviewKeyDown += MainWindow_PreviewKeyDown;
         Activated += MainWindow_Activated;
@@ -209,6 +210,7 @@ public partial class MainWindow : Window
         Closed += async (_, _) =>
         {
             _windowClosed = true;
+            CloseTrayResources();
             _startupLifetimeCancellation.Cancel();
             AppThemeService.ThemeChanged -= MainWindow_ThemeChanged;
             AppLocalization.LanguageChanged -= MainWindow_AppLocalization_LanguageChanged;
@@ -219,6 +221,7 @@ public partial class MainWindow : Window
                 _updateCoordinator.Dispose();
             }
             _skinMarketWindow?.Close();
+            _announcementWindow?.Close();
             _feedbackWindow?.Close();
             _settingsWindow?.Close();
             _supportAuthorWindow?.Close();
@@ -253,7 +256,7 @@ public partial class MainWindow : Window
     private async void ApplyRuntimeButton_Click(object sender, RoutedEventArgs e) =>
         await ApplySelectedSkinAsync(fromAutostart: false);
 
-    private async Task ApplySelectedSkinAsync(bool fromAutostart)
+    private async Task ApplySelectedSkinAsync(bool fromAutostart, RuntimeStatus? appearanceTarget = null)
     {
         if (_runtimeOperationInProgress || _selectedPackage is not { } package)
         {
@@ -265,7 +268,8 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (!TryReadRuntimePort(out var port))
+        int port;
+        if (!(appearanceTarget is null ? TryReadRuntimePort(out port) : TryReadRuntimeStatusPort(appearanceTarget, out port)))
         {
             if (fromAutostart)
             {
@@ -275,7 +279,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (!fromAutostart)
+        if (!fromAutostart && appearanceTarget is null)
         {
             RememberLastSelectedSkin(package.Id);
         }
@@ -288,15 +292,24 @@ public partial class MainWindow : Window
             var transparency = PreviewTransparencyFollowCheckBox.IsChecked == true
                 ? null
                 : (double?)_previewTransparency;
+            if (appearanceTarget is not null)
+            {
+                transparency = appearanceTarget.UserTransparency;
+            }
+
             var request = BuildRuntimeApplyRequest(package, port, transparency);
-            var activeInstance = GetActiveConnectionInstance(port, out var hasActiveConnection);
-            var status = await _runtimeApplyWorkflow.StartOrApplyAsync(
-                request,
-                port,
-                _selectedConnectionInstance,
-                activeInstance,
-                hasActiveConnection,
-                cancellation.Token);
+            RuntimeStatus status;
+            if (appearanceTarget is null)
+            {
+                var activeInstance = GetActiveConnectionInstance(port, out var hasActiveConnection);
+                status = await _runtimeApplyWorkflow.StartOrApplyAsync(
+                    request, port, _selectedConnectionInstance, activeInstance, hasActiveConnection, cancellation.Token);
+            }
+            else
+            {
+                status = await _runtimeApplyWorkflow.ApplyToConnectedInstanceAsync(request, appearanceTarget, cancellation.Token);
+            }
+
             DisplayRuntimeStatus(
                 status,
                 status.State == RuntimeStatusState.Error
@@ -373,7 +386,8 @@ public partial class MainWindow : Window
         return new RuntimeApplyRequest
         {
             SkinId = package.Id,
-            RuntimeScript = SkinRuntimeCompiler.BuildRuntimeScript(package, transparency),
+            RuntimeScript = SkinRuntimeCompiler.BuildRuntimeScript(package, transparency, PreferredSkinAppearance(package)),
+            UserTransparency = transparency,
             RemoveScript = SkinRuntimeCompiler.BuildRemoveScript(),
             Endpoint = endpoint ?? $"http://127.0.0.1:{port.ToString(CultureInfo.InvariantCulture)}",
             ExpectedInstance = selected?.Identity,
@@ -732,7 +746,7 @@ public partial class MainWindow : Window
 
     private void SubmitSavedSkinButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_selectedPackage is { ImagePath: not null } package)
+        if (_selectedPackage is { } package && SkinMarketClient.HasSubmissionBackground(package))
         {
             OpenMarketWindow()?.OpenUploadForSkin(package.Id);
         }
@@ -742,7 +756,7 @@ public partial class MainWindow : Window
     {
         SavedSkinActions.Visibility = string.Equals(_recentlySavedSkinId, package.Id, StringComparison.OrdinalIgnoreCase)
             ? Visibility.Visible : Visibility.Collapsed;
-        var canSubmit = package.ImagePath is not null;
+        var canSubmit = SkinMarketClient.HasSubmissionBackground(package);
         SubmitSavedSkinButton.IsEnabled = canSubmit;
         SavedSkinMarketHint.Visibility = canSubmit ? Visibility.Collapsed : Visibility.Visible;
     }
@@ -1008,6 +1022,7 @@ public partial class MainWindow : Window
             _selectedPackage is not null));
         AutomationProperties.SetName(ApplyRuntimeButton, RuntimePrimaryActionText.Text);
         EditSkinButton.IsEnabled = !_isBusy && !_isEditing && _selectedPackage is not null;
+        UpdateSkinAppearanceControls();
     }
 
     private void CancelRuntimeActionButton_Click(object sender, RoutedEventArgs e)
@@ -1422,6 +1437,12 @@ public partial class MainWindow : Window
 
             SkinEditor.PruneDraftResources();
             var package = SkinEditor.Draft.BuildPackage();
+            if (asCopy && package.Definition.FormatVersion == 1)
+            {
+                var copy = SkinDraft.FromPackage(package);
+                SkinCreation.UpgradeDraftFormat(copy);
+                package = copy.BuildPackage();
+            }
             var isOriginalId = string.Equals(package.Id, _editOriginalId, StringComparison.OrdinalIgnoreCase);
             var exists = _store.ContainsId(package.Id);
             var replace = !asCopy && !SkinEditor.IsNew && isOriginalId;
@@ -1516,6 +1537,12 @@ public partial class MainWindow : Window
         _closePreparationInProgress = true;
         try
         {
+            if (_trayIcon is not null && _isEditing && SkinEditor.IsDirty)
+            {
+                await Dispatcher.Yield(DispatcherPriority.Normal);
+                RestoreFromTray();
+            }
+
             if (!await TryPrepareToCloseAsync(AppLocalization.Get("关闭管理器")))
             {
                 return;
@@ -1656,7 +1683,7 @@ public partial class MainWindow : Window
         }
         finally
         {
-            if (IsVisible)
+            if (!_windowClosed)
             {
                 SetBusy(false);
             }
@@ -2044,13 +2071,19 @@ public partial class MainWindow : Window
         var transition = ++_originalTransitionSequence;
         if (!_showingOriginal)
         {
-            if (_selectedPackage is not { ImageBytes: { Length: > 0 } bytes } package)
+            if (_selectedPackage is not { } package)
             {
                 return;
             }
 
-            var isGif = package.ImagePath is { } imagePath &&
-                        Path.GetExtension(imagePath).Equals(".gif", StringComparison.OrdinalIgnoreCase);
+            var background = _previewRenderer?.CurrentResolvedSkin?.Background;
+            var originalPath = background?.ImagePath ?? package.ImagePath;
+            if ((background?.ImageBytes ?? package.ImageBytes) is not { Length: > 0 } bytes)
+            {
+                return;
+            }
+
+            var isGif = Path.GetExtension(originalPath)?.Equals(".gif", StringComparison.OrdinalIgnoreCase) == true;
             if (isGif)
             {
                 var previewReadyTask = _previewClosed ? OpenPreviewAsync() : _previewReadyTask;
@@ -2064,7 +2097,7 @@ public partial class MainWindow : Window
                     return;
                 }
 
-                if (_previewInitialized && _previewRenderer is { } renderer && package.ImagePath is { } gifPath)
+                if (_previewInitialized && _previewRenderer is { } renderer && originalPath is { } gifPath)
                 {
                     _showingOriginal = true;
                     _showingOriginalGif = true;
@@ -2213,7 +2246,10 @@ public partial class MainWindow : Window
 
     private async void PreviewOptions_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        await UpdatePreviewFromOptionsAsync();
+        if (!_updatingSkinAppearance)
+        {
+            await UpdatePreviewFromOptionsAsync();
+        }
     }
 
     private async void PreviewOptions_ToggleChanged(object sender, RoutedEventArgs e)
@@ -2365,7 +2401,7 @@ public partial class MainWindow : Window
     {
         var selectedAppearance = SelectedPreviewValue(PreviewAppearanceBox, "skin");
         var appearance = selectedAppearance.Equals("skin", StringComparison.OrdinalIgnoreCase)
-            ? package.Appearance.ToString().ToLowerInvariant()
+            ? (_isEditing ? package.Appearance : PreferredSkinAppearance(package)).ToString().ToLowerInvariant()
             : selectedAppearance;
         if (appearance is not ("system" or "light" or "dark"))
         {
@@ -2736,7 +2772,14 @@ public partial class MainWindow : Window
         QueuePreviewActivityUpdate();
     }
 
-    private void MainWindow_StateChanged(object? sender, EventArgs e) => QueuePreviewActivityUpdate();
+    private void MainWindow_StateChanged(object? sender, EventArgs e)
+    {
+        if (WindowState != WindowState.Minimized)
+        {
+            _lastVisibleWindowState = WindowState;
+        }
+        QueuePreviewActivityUpdate();
+    }
 
     private void MainWindow_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e) => QueuePreviewActivityUpdate();
 
@@ -3120,7 +3163,7 @@ public partial class MainWindow : Window
         SelectedName.ToolTip = package.Name;
         SelectedId.Text = AppLocalization.Format("ID  {0} · 皮肤版本 {1}", package.Id, package.Version);
         SelectedAppearance.Text = AppLocalization.Format("适用外观：{0} · 包格式：v{1}",
-            TranslateAppearance(package.Appearance), package.Definition.FormatVersion);
+            PackageAppearanceLabel(package), package.Definition.FormatVersion);
         SelectedImageDimensions.ToolTip = package.ImagePath;
         SelectedImageDimensions.Text = AppLocalization.Get("正在解析背景…");
         OriginalImageSource.Source = null;
@@ -3147,7 +3190,7 @@ public partial class MainWindow : Window
     {
         SelectedId.Text = AppLocalization.Format("ID  {0} · 皮肤版本 {1}", package.Id, package.Version);
         SelectedAppearance.Text = AppLocalization.Format("适用外观：{0} · 包格式：v{1}",
-            TranslateAppearance(package.Appearance), package.Definition.FormatVersion);
+            PackageAppearanceLabel(package), package.Definition.FormatVersion);
         PreviewHeading.Text = AppLocalization.Get(_isEditing ? "草稿预览" : "预览");
         OriginalButton.Content = AppLocalization.Get(_showingOriginal ? "返回聊天预览" : "查看原图");
         if (_previewNeedsRefresh)

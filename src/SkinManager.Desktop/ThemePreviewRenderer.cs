@@ -263,7 +263,7 @@ public sealed class ThemePreviewRenderer : IDisposable
         ThrowIfDisposed();
 
         var scene = PreviewDocumentBuilder.NormalizeScene(options.Scene);
-        var appearance = PreviewDocumentBuilder.NormalizeAppearance(options.Appearance);
+        var appearance = PreviewDocumentBuilder.ResolveAppearance(package, options);
         var current = _currentDocument;
         if (!_currentDocumentReady || current?.Package is not { } currentPackage ||
             !string.Equals(currentPackage.Id, package.Id, StringComparison.OrdinalIgnoreCase) ||

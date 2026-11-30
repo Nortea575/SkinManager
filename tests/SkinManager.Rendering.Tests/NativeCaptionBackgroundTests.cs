@@ -201,6 +201,7 @@ internal static class NativeCaptionBackgroundTests
         }
 
         const app = createEnvironment();
+        app.document.documentElement.setAttribute("data-theme", "dark");
         let oldRuntimeWasRemoved = false;
         app.window.__SKIN_MANAGER_RUNTIME__ = {
           appearanceVersion: 4,
@@ -211,6 +212,7 @@ internal static class NativeCaptionBackgroundTests
         assert.equal(oldRuntimeWasRemoved, true, "The new runtime removes the previous injection implementation before starting.");
         assert.equal(app.window.__SKIN_MANAGER_RUNTIME__.appearanceVersion, 4);
         assert.equal(app.window.__SKIN_MANAGER_RUNTIME__.injectionVersion, 1);
+        assert.equal(app.document.documentElement.getAttribute("data-theme"), "light", "A v2 light-only skin pins the host to its authored appearance.");
         const manager = app.window.__SKIN_MANAGER_RUNTIME__;
         const styleElement = manager.styleElement;
         assert.ok(styleElement?.isConnected, "A runtime with active CSS inserts its style element in the document head.");
@@ -246,6 +248,7 @@ internal static class NativeCaptionBackgroundTests
 
         if (skinChangeRuntimeSource) {
           vm.runInContext(skinChangeRuntimeSource, app.context);
+          assert.equal(app.document.documentElement.getAttribute("data-theme"), "dark", "A v2 dark-only hot update switches the host to its authored appearance.");
           caption = app.captionElement();
           assert.ok(caption, "Applying a new skin keeps the measured backplate available.");
           assert.equal(caption.style.backgroundColor, expectedChangedForLightSymbolsBackground, "A skin hot update replaces the light-glyph contrast surface.");
@@ -282,6 +285,7 @@ internal static class NativeCaptionBackgroundTests
         caption = app.captionElement();
         assert.ok(caption, "A newly available measured region restores the backdrop.");
         app.window.__SKIN_MANAGER_RUNTIME__.remove();
+        assert.equal(app.document.documentElement.getAttribute("data-theme"), "dark", "Removing the skin restores the original host theme after both authored appearances.");
         assert.equal(app.captionElement(), null, "Runtime removal deletes the manager-owned backdrop.");
         assert.equal(app.overlay.listenerCount("geometrychange"), 0, "Runtime removal detaches the geometry listener.");
         assert.equal(app.window.listenerCount("resize"), 0, "Runtime removal detaches the resize listener.");

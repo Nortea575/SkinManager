@@ -23,10 +23,13 @@ public sealed record SkinMarketItem(
     int LikeCount = 0,
     int CommentCount = 0,
     bool LikedByMe = false,
-    long DownloadCount = 0)
+    long DownloadCount = 0,
+    IReadOnlyList<string>? AvailableAppearances = null)
 {
     public string EffectiveDescription => string.IsNullOrWhiteSpace(FullDescription) ? Description : FullDescription;
     public string? EffectiveThumbnailUrl => string.IsNullOrWhiteSpace(ThumbnailUrl) ? PreviewUrl : ThumbnailUrl;
+    public string EffectiveMinimumManagerVersion => SkinMarketClient.MinimumManagerVersionForPackage(
+        MinimumManagerVersion, [], SkinFormatVersion);
 }
 
 public sealed record SkinMarketTag(string Id, string Name);

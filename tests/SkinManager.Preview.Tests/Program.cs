@@ -48,13 +48,13 @@ internal static class Program
           --color-text-tertiary: color-mix(in srgb,#201a18 45%,transparent);
         }
         /* Minimal source-derived RichText rules from d926df36a3a1.css. */
-        ._TextBase_1ccqq_1 { display: var(--text-base-display,inline); color: var(--text-base-color,var(--color-text-prose)); }
-        ._Text_18604_1 { --text-base-color: var(--color-text-prose); --text-base-display: block; }
-        ._Caption_sef0d_1 { --text-base-color: var(--color-text-secondary); --text-base-display: block; }
+        ._TextBase_1ccqq_1, .TextBase-kDAqPL { display: var(--text-base-display,inline); color: var(--text-base-color,var(--color-text-prose)); }
+        ._Text_18604_1, .Text-dOmvsS { --text-base-color: var(--color-text-prose); --text-base-display: block; }
+        ._Caption_sef0d_1, .Caption-s5Z8Hg { --text-base-color: var(--color-text-secondary); --text-base-display: block; }
         ._Title_o98eq_1 { --text-base-color: var(--color-text-prose); --text-base-display: block; }
         ._List_1xyux_1 { color: var(--color-text-prose); }
         /* Measured local TextBase overrides, kept on real text nodes without data-theme. */
-        .chat-local-scope [class*="_TextBase_"] {
+        .chat-local-scope :is(._TextBase_1ccqq_1,[data-d-text-flow]) {
           --app-color-text-foreground: #201a18;
           --app-color-text-foreground-secondary: color-mix(in srgb,#201a18 65%,transparent);
           --app-color-text-foreground-tertiary: color-mix(in srgb,#201a18 45%,transparent);
@@ -75,11 +75,18 @@ internal static class Program
           --color-text-tertiary: color-mix(in srgb,#fcfcfc 45%,transparent);
           --color-border: rgba(252,252,252,.084);
         }
-        ._DilRenderer_i9fmn_1 { color: var(--color-text-prose); }
+        ._DilRenderer_i9fmn_1, .DilRenderer-temL23 { color: var(--color-text-prose); }
         .dil-box { border: 1px solid var(--color-border); }
         ._MarkdownRoot_xjxw3_2[data-markdown-text-tone=inherit] ._ExternalMarkdownLink_xjxw3_2 {
           color: var(--markdown-link-color,currentColor);
         }
+        /* Current Markdown inherits plain prose from its root independently of TextBase. */
+        .MarkdownRoot-rZKhxa { color: var(--color-text); }
+        .MarkdownRoot-rZKhxa[data-markdown-text-tone=inherit] { color: inherit; }
+        .MarkdownRoot-rZKhxa[data-markdown-text-tone=inherit] .ExternalMarkdownLink-WWBYg9 {
+          color: var(--markdown-link-color,currentColor);
+        }
+        #chat-modern-assistant { color: #201a18; }
         body { margin: 0; background: #13202b; font: 16px/1.5 system-ui,sans-serif; }
         #chat-ink-card { box-sizing: border-box; min-height: 100vh; padding: 28px 36px; background: #13202b; color: #e5efe9; }
         #chat-ink-step { margin: 0 0 22px; color: #afc6c0; font-size: 14px; font-weight: 600; }
@@ -134,12 +141,31 @@ internal static class Program
               </div>
             </div>
           </article>
+          <article id="chat-modern-assistant" hidden>
+            <div id="chat-modern-markdown" class="MarkdownRoot-rZKhxa message-bubble" data-orbit-message-text-part="true" data-markdown-text-style="assistant-message" data-markdown-text-tone="inherit" style="--markdown-link-color:#1878d4">
+              <p id="chat-modern-paragraph" class="Paragraph-kKnbIo">Assistant reply paragraph</p>
+              <h2 id="chat-modern-heading" class="Heading-Ro3lZr">A response heading</h2>
+              <ul class="List-kOVW5V"><li id="chat-modern-list-body">A list item body</li></ul>
+              <a class="ExternalMarkdownLink-WWBYg9" href="#modern-link"><span id="chat-modern-link" class="TextBase-kDAqPL" data-d-text-flow data-d-component="text" style="--color-text-prose:var(--markdown-link-color)">Explicit Markdown link</span></a>
+              <pre><code><span id="chat-modern-code" class="TextBase-kDAqPL" data-d-text-flow data-d-component="text" style="--color-text-prose:rgb(203,85,20)">Code token</span></code></pre>
+              <div class="_PortalBoundary_1q7hk_2" data-theme="dark">
+                <div id="chat-modern-dil" class="DilRenderer-temL23 DilResponseRoot-fdCmoC" data-dil-response>
+                  <section id="chat-modern-local-scope" class="chat-local-scope">
+                    <span id="chat-modern-text" class="TextBase-kDAqPL Text-dOmvsS" data-d-text-flow data-d-component="text">Response text</span>
+                    <span id="chat-modern-caption" class="TextBase-kDAqPL Caption-s5Z8Hg" data-d-text-flow data-d-component="caption">Response caption</span>
+                    <span id="chat-modern-disabled" class="TextBase-kDAqPL" data-d-text-flow data-d-component="text" aria-disabled="true" style="--text-base-color:var(--color-text-tertiary)">Unavailable detail</span>
+                  </section>
+                </div>
+              </div>
+            </div>
+          </article>
           <div id="dil-global-probes" aria-hidden="true">
             <span id="dil-global-surface" style="background-color:var(--color-surface)"></span>
             <span id="dil-global-secondary" style="background-color:var(--color-surface-secondary)"></span>
             <span id="dil-global-tertiary" style="background-color:var(--color-surface-tertiary)"></span>
             <span id="dil-global-elevated" style="background-color:var(--color-surface-elevated,var(--app-color-background-elevated-tertiary-opaque))"></span>
             <span id="dil-global-border" style="border:1px solid var(--color-border)"></span>
+            <span id="chat-global-disabled" style="color:var(--color-text-disabled)"></span>
           </div>
         </main>
         """;
@@ -155,6 +181,7 @@ internal static class Program
         var marketUiOnly = args.Contains("--market-ui-only", StringComparer.OrdinalIgnoreCase);
         var marketCommunityOnly = args.Contains("--market-community-only", StringComparer.OrdinalIgnoreCase);
         var feedbackUiOnly = args.Contains("--feedback-ui-only", StringComparer.OrdinalIgnoreCase);
+        var desktopShellOnly = args.Contains("--desktop-shell-only", StringComparer.OrdinalIgnoreCase);
         var localizationUiOnly = args.Contains("--localization-ui-only", StringComparer.OrdinalIgnoreCase);
         var settingsLanguageOnly = args.Contains("--settings-language-only", StringComparer.OrdinalIgnoreCase);
         var mainLanguageOnly = args.Contains("--main-language-only", StringComparer.OrdinalIgnoreCase);
@@ -200,6 +227,10 @@ internal static class Program
                 else if (feedbackUiOnly)
                 {
                     await FeedbackUiChecks.RunAsync();
+                }
+                else if (desktopShellOnly)
+                {
+                    await DesktopShellChecks.RunAsync();
                 }
                 else if (beta2UiOnly)
                 {
@@ -536,9 +567,9 @@ internal static class Program
     private static async Task RunReviewUiAsync(bool captureScreenshots)
     {
         var appAssembly = typeof(MainWindow).Assembly;
-        Check(UpdateCoordinator.ReadCurrentVersion(appAssembly) == new Version(1, 1, 5) &&
-              UpdateCoordinator.ReadCurrentVersionTag(appAssembly) == "1.1.5",
-            "更新比较读取正式版的数值版本和标记 1.1.5");
+        Check(UpdateCoordinator.ReadCurrentVersion(appAssembly) == new Version(1, 1, 6) &&
+              UpdateCoordinator.ReadCurrentVersionTag(appAssembly) == "1.1.6",
+            "更新比较读取正式版本 1.1.6");
         var reviewRoot = Path.Combine(Path.GetTempPath(), "SkinManagerPreviewReview", Guid.NewGuid().ToString("N"));
         _cleanupRoot = reviewRoot;
         Directory.CreateDirectory(reviewRoot);
@@ -1868,6 +1899,9 @@ internal static class Program
             "冻结的 2.3.4 root-only 颜色别名保留根色，但 Chat 正文、标题和列表仍复现局部黑字");
         Check(oldProbe["caption"] != sayaSecondary,
             "旧 root-only 颜色别名未覆盖 Chat TextBase 的 Caption 局部变量");
+        Check(oldProbe["modernParagraph"] == "rgb(32, 26, 24)" && oldProbe["modernText"] == "rgb(32, 26, 24)" &&
+              oldProbe["modernDil"] == "rgb(252, 252, 252)",
+            $"新版原生 Markdown、TextBase 和 DIL 分别复现原生颜色（{oldProbe["modernParagraph"]} / {oldProbe["modernText"]} / {oldProbe["modernDil"]}）");
         var nativeDilProbe = await ReadObjectAsync(renderer, ChatAssistantDilPaletteProbeScript);
         Check(nativeDilProbe["portalTheme"] == "dark" && nativeDilProbe["surface"] == "rgb(33, 33, 33)" &&
               nativeDilProbe["secondary"] == "rgb(14, 14, 14)" && nativeDilProbe["tertiary"] == "rgb(33, 33, 33)" &&
@@ -1884,14 +1918,22 @@ internal static class Program
             "Saya 深色的正文、标题与列表文本跟随 Chat 局部 TextBase 变量桥接");
         Check(sayaProbe["caption"] == sayaSecondary,
             "Saya 深色 secondary token 更新 Chat Caption 文本");
+        Check(sayaProbe["modernParagraph"] == sayaPrimary && sayaProbe["modernHeading"] == sayaPrimary &&
+              sayaProbe["modernListBody"] == sayaPrimary && sayaProbe["modernDil"] == sayaPrimary &&
+              sayaProbe["modernText"] == sayaPrimary && sayaProbe["modernCaption"] == sayaSecondary &&
+              sayaProbe["modernDisabled"] == sayaProbe["globalDisabled"] &&
+              sayaProbe["modernDisabled"] != sayaPrimary && sayaProbe["modernDisabled"] != sayaSecondary,
+            "Saya 深色更新新版 Markdown 正文、DIL 标签、次级和禁用文字");
         var sayaDilProbe = await ReadObjectAsync(renderer, ChatAssistantDilPaletteProbeScript);
         VerifyAssistantDilPalette(sayaDilProbe, sayaPrimary, sayaSecondary, "Saya深色", nativeDilProbe);
         Check(sayaDilProbe["secondary"] == CssColorToBrowserValue(SkinResolver.Resolve(saya, SkinAppearance.Dark, SkinScene.Conversation).Colors["color.surface.sidebar"]),
             "DIL secondary显式surface.sidebar优先于派生palette");
         Check(sayaProbe["markdownLink"] == "rgb(24, 120, 212)" &&
               sayaProbe["codeToken"] == "rgb(203, 85, 20)" &&
+              sayaProbe["modernLink"] == "rgb(24, 120, 212)" &&
+              sayaProbe["modernCode"] == "rgb(203, 85, 20)" &&
               sayaProbe["userText"] == "rgb(32, 26, 24)",
-            "Chat 文字桥接保留显式 Markdown 链接色、代码语法色和同级用户消息局部色");
+            "新版与旧版 Chat 均保留显式 Markdown 链接色、代码语法色和同级用户消息色");
         Check(sayaProbe["localScopeHasTheme"] == "false",
             "Chat 离线结构的 TextBase 局部作用域不依赖 data-theme 属性");
 
@@ -1902,11 +1944,17 @@ internal static class Program
               paragraph.className = '_TextBase_1ccqq_1 _Text_18604_1 streamed';
               paragraph.textContent = 'Streamed response text';
               document.getElementById('chat-local-scope').appendChild(paragraph);
-              return { color: getComputedStyle(paragraph).color };
+              const text = document.createElement('span');
+              text.className = 'TextBase-kDAqPL Text-dOmvsS';
+              text.setAttribute('data-d-text-flow', '');
+              text.setAttribute('data-d-component', 'text');
+              text.textContent = 'Streamed DIL response text';
+              document.getElementById('chat-modern-local-scope').appendChild(text);
+              return { color: getComputedStyle(paragraph).color, modern: getComputedStyle(text).color };
             })()
             """);
-        Check(streamedProbe["color"] == sayaPrimary,
-            "Chat 文字桥接覆盖皮肤应用后流式追加的 TextBase 节点");
+        Check(streamedProbe["color"] == sayaPrimary && streamedProbe["modern"] == sayaPrimary,
+            "Chat 文字桥接覆盖皮肤应用后流式追加的新版与旧版 TextBase 节点");
 
         var ayanamiLight = SkinResolver.Resolve(ayanami, SkinAppearance.Light, SkinScene.Conversation);
         var ayanamiPrimary = CssColorToBrowserValue(ayanamiLight.Colors["color.text.primary"]);
@@ -1914,7 +1962,9 @@ internal static class Program
         await renderer.ExecuteScriptAsync("document.documentElement.setAttribute('data-theme', 'light'); true;");
         await renderer.ExecuteScriptAsync(NativeSkinStyleBuilder.BuildApplyScript(BuildChatInkPayload(ayanami, SkinAppearance.Light)));
         var ayanamiProbe = await ReadObjectAsync(renderer, ChatAssistantInkProbeScript);
-        Check(ayanamiProbe["paragraph"] == ayanamiPrimary && ayanamiProbe["caption"] == ayanamiSecondary,
+        Check(ayanamiProbe["paragraph"] == ayanamiPrimary && ayanamiProbe["caption"] == ayanamiSecondary &&
+              ayanamiProbe["modernParagraph"] == ayanamiPrimary && ayanamiProbe["modernCaption"] == ayanamiSecondary &&
+              ayanamiProbe["modernDil"] == ayanamiPrimary,
             "热更新到 Ayanami 浅色后 Chat 正文与 secondary Caption 同步更新");
         var ayanamiDilProbe = await ReadObjectAsync(renderer, ChatAssistantDilPaletteProbeScript);
         VerifyAssistantDilPalette(ayanamiDilProbe, ayanamiPrimary, ayanamiSecondary, "Ayanami浅色", nativeDilProbe);
@@ -1964,14 +2014,17 @@ internal static class Program
 
         await renderer.ExecuteScriptAsync(NativeSkinStyleBuilder.BuildApplyScript(BuildChatInkPayload(assistantColorFixture, SkinAppearance.Light)));
         var assistantColorProbe = await ReadObjectAsync(renderer, ChatAssistantInkProbeScript);
-        Check(assistantColorProbe["paragraph"] == CssColorToBrowserValue("#8d2b9d") &&
-              assistantColorProbe["userText"] == "rgb(32, 26, 24)",
+        var assistantPrimary = CssColorToBrowserValue("#8d2b9d");
+        Check(assistantColorProbe["paragraph"] == assistantPrimary && assistantColorProbe["modernParagraph"] == assistantPrimary &&
+              assistantColorProbe["modernText"] == assistantPrimary && assistantColorProbe["userText"] == "rgb(32, 26, 24)",
             "message.assistant 显式 color 优先于全局 primary，且不影响用户消息颜色");
 
         await renderer.ExecuteScriptAsync("document.documentElement.setAttribute('data-theme', 'dark'); true;");
         await renderer.ExecuteScriptAsync(NativeSkinStyleBuilder.BuildApplyScript(BuildChatInkPayload(native, SkinAppearance.Dark)));
         var nativeProbe = await ReadObjectAsync(renderer, ChatAssistantInkProbeScript);
-        Check(nativeProbe["paragraph"] == "rgb(32, 26, 24)",
+        Check(nativeProbe["paragraph"] == "rgb(32, 26, 24)" &&
+              nativeProbe["modernParagraph"] == oldProbe["modernParagraph"] &&
+              nativeProbe["modernText"] == oldProbe["modernText"] && nativeProbe["modernDil"] == oldProbe["modernDil"],
             "应用空 Native 配置后 Chat 正文恢复原生局部颜色");
         var nativeRestoredDilProbe = await ReadObjectAsync(renderer, ChatAssistantDilPaletteProbeScript);
         Check(nativeRestoredDilProbe["portalTheme"] == "dark" &&
@@ -1987,7 +2040,7 @@ internal static class Program
             "移除样式前确认活动 Saya 规则已将 Chat 正文改为浅色");
         await renderer.ExecuteScriptAsync("document.getElementById('skin-manager-native-style')?.remove(); true;");
         var removedProbe = await ReadObjectAsync(renderer, ChatAssistantInkProbeScript);
-        Check(removedProbe["paragraph"] == "rgb(32, 26, 24)",
+        Check(removedProbe["paragraph"] == "rgb(32, 26, 24)" && removedProbe["modernParagraph"] == oldProbe["modernParagraph"],
             "移除 Native 样式节点后 Chat 正文恢复原生局部颜色");
         var removedDilProbe = await ReadObjectAsync(renderer, ChatAssistantDilPaletteProbeScript);
         Check(removedDilProbe["surface"] == nativeDilProbe["surface"] &&
@@ -2051,6 +2104,16 @@ internal static class Program
             markdownLink: color('chat-link-text'),
             codeToken: color('chat-code-token'),
             userText: color('chat-user-text'),
+            modernParagraph: color('chat-modern-paragraph'),
+            modernHeading: color('chat-modern-heading'),
+            modernListBody: color('chat-modern-list-body'),
+            modernDil: color('chat-modern-dil'),
+            modernText: color('chat-modern-text'),
+            modernCaption: color('chat-modern-caption'),
+            modernDisabled: color('chat-modern-disabled'),
+            globalDisabled: color('chat-global-disabled'),
+            modernLink: color('chat-modern-link'),
+            modernCode: color('chat-modern-code'),
             localScopeHasTheme: String(localScope?.hasAttribute('data-theme') ?? false)
           };
         })()

@@ -63,6 +63,7 @@ public partial class SettingsWindow : Window
         _startupPreferencesService = startupPreferencesService;
 
         InitializeComponent();
+        CloseToTrayCheckBox.IsChecked = AppThemeService.CloseToTray;
         SetLanguageSelection(AppLocalization.Preference);
         _languageModeReady = true;
         _themeModeReady = true;
@@ -94,6 +95,20 @@ public partial class SettingsWindow : Window
         {
             SetLanguageSelection(AppLocalization.Preference);
             WindowStatusText.Text = AppLocalization.Format("无法保存界面语言：{0}", exception.Message);
+        }
+    }
+
+    private void CloseToTrayCheckBox_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            AppThemeService.SetCloseToTray(CloseToTrayCheckBox.IsChecked == true);
+            WindowStatusText.Text = string.Empty;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            CloseToTrayCheckBox.IsChecked = AppThemeService.CloseToTray;
+            WindowStatusText.Text = AppLocalization.Format("无法保存系统托盘设置：{0}", exception.Message);
         }
     }
 

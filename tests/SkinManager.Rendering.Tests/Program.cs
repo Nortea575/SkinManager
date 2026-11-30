@@ -10,7 +10,59 @@ var package = SkinPackageReader.ReadFolder(ayanamiDirectory);
 var runtimeScript = SkinRuntimeCompiler.BuildRuntimeScript(package);
 GifRuntimeChecks.Run();
 var sayaPackage = SkinPackageReader.ReadFolder(Path.Combine(AppContext.BaseDirectory, "skin", "saya"));
-var sayaRuntimeScript = SkinRuntimeCompiler.BuildRuntimeScript(sayaPackage);
+var changedAppearanceScripts = new Dictionary<string, string>();
+foreach (var (sample, authored, other) in new[]
+{
+    (package, "light", "dark"),
+    (sayaPackage, "dark", "light")
+})
+{
+    var manifest = JsonNode.Parse(sample.Files["skin.json"])!.AsObject();
+    manifest["formatVersion"] = 2;
+    manifest["appearance"] = "system";
+    manifest["variants"] = new JsonObject
+    {
+        [authored] = manifest["variants"]?[authored]?.DeepClone() ?? new JsonObject()
+    };
+    var files = new Dictionary<string, byte[]>(sample.Files, StringComparer.OrdinalIgnoreCase)
+    {
+        ["skin.json"] = JsonSerializer.SerializeToUtf8Bytes(manifest)
+    };
+    var v2 = SkinPackageReader.ReadFiles(files);
+    var opposite = other == "dark" ? SkinAppearance.Dark : SkinAppearance.Light;
+    var oppositeRuntime = SkinRuntimeCompiler.BuildRuntimeScript(v2, userTransparency: 35, appearanceOverride: opposite);
+    using var live = JsonDocument.Parse(ExtractRuntimePackage(oppositeRuntime));
+    var liveStyles = live.RootElement.GetProperty("styles");
+    Require(live.RootElement.GetProperty("appearance").GetString() == authored &&
+            liveStyles.EnumerateObject().Count() == 1 &&
+            liveStyles.GetProperty(authored).EnumerateObject().Count() == 2 &&
+            Math.Abs(liveStyles.GetProperty(authored).GetProperty("home").GetProperty("fillOpacity")
+                .GetProperty("composer").GetProperty("default").GetDouble() - 0.65) < 0.0001,
+        "A single v2 runtime pins the host and both scenes to the authored appearance while applying transparency.");
+    changedAppearanceScripts.Add(authored, oppositeRuntime);
+
+    var preview = SkinRuntimeCompiler.BuildPreviewRuntimePackage(v2, (key, _, _) => $"images/{key}");
+    Require(preview.Appearance == authored && preview.Images.Count == 1 &&
+            ReferenceEquals(preview.Styles[authored], preview.Styles[other]) &&
+            ReferenceEquals(preview.PanelFillTargets[authored], preview.PanelFillTargets[other]),
+        "A single v2 preview shares both compatibility keys with the authored styles and panel fill targets.");
+
+    var original = JsonNode.Parse(sample.Files["skin.json"])!.AsObject()["variants"]?[other]?.DeepClone() ?? new JsonObject();
+    manifest["variants"]![other] = original;
+    files["skin.json"] = JsonSerializer.SerializeToUtf8Bytes(manifest);
+    var dual = SkinPackageReader.ReadFiles(files);
+    foreach (var (requested, expected) in new[] { (SkinAppearance.System, "system"), (opposite, other) })
+    {
+        using var dualRuntime = JsonDocument.Parse(ExtractRuntimePackage(
+            SkinRuntimeCompiler.BuildRuntimeScript(dual, appearanceOverride: requested)));
+        var dualStyles = dualRuntime.RootElement.GetProperty("styles");
+        Require(dualRuntime.RootElement.GetProperty("appearance").GetString() == expected &&
+                dualStyles.EnumerateObject().Count() == 2 &&
+                dualStyles.GetProperty("light").GetProperty("home").GetProperty("css").GetString() !=
+                dualStyles.GetProperty("dark").GetProperty("home").GetProperty("css").GetString(),
+            "A dual v2 runtime compiles both authored appearances and honors the selected host mode.");
+    }
+}
 var nativeCaptionLog = new List<string>
 {
     "离线 native caption 配色验证：仅构建器与 fake DOM/bridge；未启动 Codex、未注入、未改宿主主题。",
@@ -181,10 +233,10 @@ finally
 }
 
 NativeCaptionBackgroundTests.VerifyRuntime(
-    runtimeScript,
+    changedAppearanceScripts["light"],
     expectedForDarkSymbolsBackground: "#F5F7FB",
     expectedForLightSymbolsBackground: "#5875A7",
-    skinChangeRuntimeScript: sayaRuntimeScript,
+    skinChangeRuntimeScript: changedAppearanceScripts["dark"],
     expectedChangedForDarkSymbolsBackground: "#91C7B0",
     expectedChangedForLightSymbolsBackground: "#13202B",
     noCaptionRuntimeScript: nativeRuntimeScript,
@@ -218,18 +270,20 @@ NativeFooterBackdropTests.VerifyRuntimeUpgrade(runtimeScript);
 var chatTextCss = NativeSkinStyleBuilder.Build(
     SkinResolver.Resolve(package, SkinAppearance.Light, SkinScene.Conversation),
     imageUrl: null).Css;
-Require(chatTextCss.Contains(":root[data-theme] [data-markdown-text-style=\"assistant-message\"]", StringComparison.Ordinal),
-    "Assistant Markdown text aliases are scoped to the native assistant-message root.");
+Require(chatTextCss.Contains(":root[data-theme] [data-markdown-text-style=\"assistant-message\"] {color:#202b3e !important;}", StringComparison.Ordinal),
+    "Assistant Markdown prose inherits the skin ink from the native assistant-message root.");
 Require(chatTextCss.Contains("--color-text-prose:#202b3e !important", StringComparison.Ordinal) &&
         chatTextCss.Contains("--color-text-emphasis:#202b3e !important", StringComparison.Ordinal),
     "Primary skin ink feeds the native prose and emphasis variables used by TextBase.");
 Require(chatTextCss.Contains("--color-text-secondary:#61708b !important", StringComparison.Ordinal),
     "Secondary skin ink feeds the native Caption variable inside Chat assistant content.");
-Require(chatTextCss.Contains("[class*=\"_TextBase_\"]", StringComparison.Ordinal) &&
+Require(chatTextCss.Contains(":is([data-d-text-flow], [class*=\"_TextBase_\"])", StringComparison.Ordinal) &&
         chatTextCss.Contains(":not(:where(a, a *, [role=\"link\"]", StringComparison.Ordinal) &&
         chatTextCss.Contains("[data-d-component=\"link\"]", StringComparison.Ordinal) &&
         chatTextCss.Contains("code, code *, pre, pre *", StringComparison.Ordinal),
-    "Chat text aliases target the stable TextBase class prefix while excluding link and code trees.");
+    "Chat text aliases support the current TextBase attribute and legacy class while excluding link and code trees.");
+Require(chatTextCss.Contains("[data-markdown-text-style=\"assistant-message\"] :is([data-dil-response], [class*=\"_DilResponseRoot_\"])", StringComparison.Ordinal),
+    "Chat DIL aliases support the current response attribute and legacy response class.");
 Require(!chatTextCss.Contains("TextBase_1ccqq_1", StringComparison.Ordinal) &&
         !chatTextCss.Contains("data-markdown-text-style=\"user-message\"", StringComparison.Ordinal) &&
         !chatTextCss.Contains("[data-markdown-text-style=\"assistant-message\"] [data-theme]", StringComparison.Ordinal),

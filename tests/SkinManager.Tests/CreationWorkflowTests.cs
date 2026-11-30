@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json.Nodes;
 using SkinManager.Core;
 
 internal static class CreationWorkflowTests
@@ -14,6 +15,8 @@ internal static class CreationWorkflowTests
         Pass("深色转浅色时内置填充与遮罩透明度联动");
         VerifyAppearanceChangePreservesIndependentEdits();
         Pass("切换外观只联动内置主色并保留独立编辑");
+        VerifyAddAppearance();
+        Pass("添加第二外观套用独立默认配色，保留原分支和共享图片");
         VerifyCopyIsDetachedAndComplete();
         Pass("复制保留第三方作者与资源，并与原包隔离");
         VerifyExportImportRoundTrip();
@@ -41,7 +44,9 @@ internal static class CreationWorkflowTests
                 "material.fillOpacity", "radius.control", "radius.panel"
             };
 
-            Assert(package.Appearance == appearance, "清单记录所选外观");
+            Assert(package.Appearance == appearance && package.Definition.FormatVersion == 2 &&
+                   package.Definition.Variants.Keys.Single() == appearance,
+                "新建主题清单只声明选中的 skin v2 变体");
             Assert(package.Definition.Tokens.Keys.Order(StringComparer.Ordinal).SequenceEqual(expectedTokens.Order(StringComparer.Ordinal)),
                 "新主题只保存基础令牌");
             Assert(resolved.Colors.TryGetValue("color.surface.window", out var windowColor) &&
@@ -90,7 +95,8 @@ internal static class CreationWorkflowTests
     {
         var draft = SkinCreation.Create("opacity-light-dark", "Opacity", SkinAppearance.Light);
         var changed = SkinCreation.ChangeAppearance(draft, SkinAppearance.Dark).BuildPackage();
-        Assert(changed.Definition.Tokens["material.fillOpacity"].Number == 0.40 &&
+        Assert(changed.Definition.Variants.Keys.Single() == SkinAppearance.Dark &&
+               changed.Definition.Tokens["material.fillOpacity"].Number == 0.40 &&
                SkinResolver.Resolve(changed, SkinAppearance.Dark, SkinScene.Home).Background?.OverlayOpacity == 0.35,
             "浅色默认填充与遮罩透明度切换为深色默认值");
     }
@@ -99,9 +105,29 @@ internal static class CreationWorkflowTests
     {
         var draft = SkinCreation.Create("opacity-dark-light", "Opacity", SkinAppearance.Dark);
         var changed = SkinCreation.ChangeAppearance(draft, SkinAppearance.Light).BuildPackage();
-        Assert(changed.Definition.Tokens["material.fillOpacity"].Number == 0.28 &&
+        Assert(changed.Definition.Variants.Keys.Single() == SkinAppearance.Light &&
+               changed.Definition.Tokens["material.fillOpacity"].Number == 0.28 &&
                SkinResolver.Resolve(changed, SkinAppearance.Light, SkinScene.Home).Background?.OverlayOpacity == 0.08,
             "深色默认填充与遮罩透明度切换为浅色默认值");
+    }
+
+    private static void VerifyAddAppearance()
+    {
+        var draft = SkinCreation.Create("add-appearance", "Add appearance");
+        draft.SetBackgroundImage(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory,
+            "skin", "ayanami", "assets", "ayanami-background.png")), "ayanami-background.png");
+        draft.Manifest["variants"]!["light"]!["tokens"] = new JsonObject { ["color.accent"] = "#456789" };
+        var before = draft.BuildPackage();
+        SkinCreation.AddAppearance(draft, SkinAppearance.Dark);
+        var after = draft.BuildPackage();
+        var dark = SkinResolver.Resolve(after, SkinAppearance.Dark, SkinScene.Home);
+        var light = SkinResolver.Resolve(after, SkinAppearance.Light, SkinScene.Home);
+        Assert(after.IsDualAppearance && after.Appearance == SkinAppearance.Light &&
+               light.Colors["color.accent"] == before.Colors["color.accent"] &&
+               dark.Colors["color.accent"] == "#9AB3DF" && dark.Colors["color.surface.window"] == "#202735" &&
+               dark.Tokens["material.fillOpacity"].Number == 0.40 &&
+               dark.Background?.OverlayOpacity == 0.35 && dark.Background.ImagePath == light.Background?.ImagePath,
+            "新变体继承共享图片并使用深色默认样式，保留浅色自定义");
     }
 
     private static void VerifyCopyIsDetachedAndComplete()
@@ -112,8 +138,9 @@ internal static class CreationWorkflowTests
         var copyPackage = copy.BuildPackage();
 
         Assert(copyPackage.Id == "external-copy" && copyPackage.Name == "External copy" &&
-               copyPackage.Definition.Author == "External Artist",
-            "副本仅替换身份字段并保留第三方作者");
+               copyPackage.Definition.Author == "External Artist" && copyPackage.Definition.FormatVersion == 2 &&
+               copyPackage.Appearance == SkinAppearance.Light && copyPackage.IsDualAppearance,
+            "副本替换身份字段，升级 v2 时显式启用原外观并保留第三方作者");
         Assert(copyPackage.Definition.Components.ContainsKey("button.primary") &&
                copyPackage.Definition.Variants.ContainsKey(SkinAppearance.Dark) &&
                copyPackage.Definition.Scenes.ContainsKey(SkinScene.Conversation) &&
@@ -124,6 +151,20 @@ internal static class CreationWorkflowTests
 
         copyPackage.Files["assets/reference.png"][0] ^= 0xff;
         Assert(sourceResource[0] != copyPackage.Files["assets/reference.png"][0], "修改副本资源不影响原包");
+
+        var systemDraft = SkinDraft.FromPackage(package);
+        systemDraft.Manifest["appearance"] = "system";
+        systemDraft.Manifest.Remove("variants");
+        var systemCopy = SkinCreation.CreateCopy(systemDraft.BuildPackage(), "system-copy", "System copy").BuildPackage();
+        Assert(systemCopy.IsDualAppearance && systemCopy.Appearance == SkinAppearance.System,
+            "跟随系统的 v1 皮肤副本显式保留浅色和深色");
+
+        var nativeSource = SkinDraft.CreateNew("native-source", "Native source").BuildPackage();
+        var nativeCopy = SkinCreation.CreateCopy(nativeSource, "native-copy", "Native copy");
+        nativeCopy.Manifest["tokens"] = new JsonObject { ["color.accent"] = "#456789" };
+        var styledCopy = nativeCopy.BuildPackage();
+        Assert(styledCopy.IsDualAppearance && styledCopy.Colors["color.accent"] == "#456789",
+            "仅含元数据的 v1 皮肤仍可打开为副本并补充 v2 样式");
     }
 
     private static void VerifyExportImportRoundTrip()

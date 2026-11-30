@@ -327,7 +327,8 @@ public sealed partial class SkinMarketClient
             }
 
             var package = SkinPackageReader.ReadZipBytes(packageBytes);
-            minimumManagerVersion = MinimumManagerVersionForPackage(draft.MinimumManagerVersion, package.Files.Keys);
+            minimumManagerVersion = MinimumManagerVersionForPackage(
+                draft.MinimumManagerVersion, package.Files.Keys, package.Definition.FormatVersion);
         }
         catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
         {

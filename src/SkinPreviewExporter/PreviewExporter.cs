@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using SkinManager.Core;
 using SkinManager.Rendering;
 
@@ -8,7 +9,7 @@ internal static class PreviewExporter
 {
     private const int FormatVersion = 1;
     private const string BaseVersion = "26.1027.3384.0";
-    private const string RendererVersion = "1.1.0";
+    private const string RendererVersion = "1.2.0";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
     internal static PreviewSkin Export(string packageZip, string outputDirectory) =>
@@ -23,7 +24,27 @@ internal static class PreviewExporter
                 File.WriteAllBytes(Path.Combine(imagesDirectory, filename), bytes);
                 return $"images/{filename}";
             });
-            var skin = new PreviewSkin(package.Id, package.Name, package.Version, runtime.Appearance);
+            string[]? available = package.Definition.FormatVersion == 2
+                ? new[] { SkinAppearance.Light, SkinAppearance.Dark }
+                    .Where(package.SupportsAppearance)
+                    .Select(mode => mode.ToString().ToLowerInvariant()).ToArray()
+                : null;
+            if (available is { Length: 1 })
+            {
+                var mode = available[0];
+                runtime = runtime with
+                {
+                    Styles = runtime.Styles.Where(pair => pair.Key == mode).ToDictionary(pair => pair.Key, pair => pair.Value),
+                    PanelFillTargets = runtime.PanelFillTargets.Where(pair => pair.Key == mode)
+                        .ToDictionary(pair => pair.Key, pair => pair.Value)
+                };
+            }
+            else if (available is { Length: 2 })
+            {
+                runtime = runtime with { Appearance = "system" };
+            }
+
+            var skin = new PreviewSkin(package.Id, package.Name, package.Version, runtime.Appearance, available);
             var manifest = new PreviewManifest(FormatVersion, BaseVersion, RendererVersion, skin, runtime);
             WriteJson(Path.Combine(staging, "preview.json"), manifest);
             return skin;
@@ -106,4 +127,9 @@ internal static class PreviewExporter
     private sealed record PreviewRenderer(int FormatVersion, string BaseVersion, string RendererVersion);
 }
 
-internal sealed record PreviewSkin(string Id, string Name, string Version, string Appearance);
+internal sealed record PreviewSkin(
+    string Id,
+    string Name,
+    string Version,
+    string Appearance,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? AvailableAppearances);

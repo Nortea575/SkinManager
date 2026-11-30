@@ -17,6 +17,7 @@ internal static class AppThemeService
     private static bool _initialized;
 
     internal static AppThemeMode Mode => _mode;
+    internal static bool CloseToTray { get; private set; }
 
     internal static event EventHandler? ThemeChanged;
 
@@ -26,10 +27,11 @@ internal static class AppThemeService
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "SkinManager",
             "app-preferences.json");
-        var nextMode = ReadMode(nextPath);
+        var (nextMode, closeToTray) = ReadPreferences(nextPath);
         var changed = _initialized && _mode != nextMode;
         _settingsPath = nextPath;
         _mode = nextMode;
+        CloseToTray = closeToTray;
         ApplyPalette();
         _initialized = true;
         if (changed)
@@ -51,36 +53,52 @@ internal static class AppThemeService
             return;
         }
 
-        SaveMode(mode);
+        SavePreferences(mode, CloseToTray);
         _mode = mode;
         ApplyPalette();
         ThemeChanged?.Invoke(null, EventArgs.Empty);
     }
 
-    private static AppThemeMode ReadMode(string path)
+    internal static void SetCloseToTray(bool closeToTray)
+    {
+        if (CloseToTray == closeToTray)
+        {
+            return;
+        }
+
+        SavePreferences(_mode, closeToTray);
+        CloseToTray = closeToTray;
+    }
+
+    private static (AppThemeMode Mode, bool CloseToTray) ReadPreferences(string path)
     {
         try
         {
             if (File.Exists(path))
             {
                 using var document = JsonDocument.Parse(File.ReadAllText(path));
+                var mode = AppThemeMode.Night;
                 if (document.RootElement.TryGetProperty("Mode", out var modeElement) &&
                     modeElement.ValueKind == JsonValueKind.String &&
-                    Enum.TryParse<AppThemeMode>(modeElement.GetString(), ignoreCase: true, out var mode) &&
-                    Enum.IsDefined(mode))
+                    Enum.TryParse<AppThemeMode>(modeElement.GetString(), ignoreCase: true, out var savedMode) &&
+                    Enum.IsDefined(savedMode))
                 {
-                    return mode;
+                    mode = savedMode;
                 }
+
+                var closeToTray = document.RootElement.TryGetProperty("CloseToTray", out var trayElement) &&
+                                  trayElement.ValueKind == JsonValueKind.True;
+                return (mode, closeToTray);
             }
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)
         {
         }
 
-        return AppThemeMode.Night;
+        return (AppThemeMode.Night, false);
     }
 
-    private static void SaveMode(AppThemeMode mode)
+    private static void SavePreferences(AppThemeMode mode, bool closeToTray)
     {
         if (_settingsPath is null)
         {
@@ -93,7 +111,7 @@ internal static class AppThemeService
             Directory.CreateDirectory(directory);
         }
 
-        File.WriteAllText(_settingsPath, JsonSerializer.Serialize(new ThemePreference(mode.ToString())));
+        File.WriteAllText(_settingsPath, JsonSerializer.Serialize(new AppPreferences(mode.ToString(), closeToTray)));
     }
 
     private static void ApplyPalette()
@@ -146,5 +164,5 @@ internal static class AppThemeService
         }
     }
 
-    private sealed record ThemePreference(string Mode);
+    private sealed record AppPreferences(string Mode, bool CloseToTray);
 }

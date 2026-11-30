@@ -23,6 +23,10 @@ public interface IStartupPreferencesService
     StartupPreferencesState SetApplyLastSelectedSkin(bool enabled);
 
     void RecordLastSelectedSkin(string skinId);
+
+    SkinAppearance ReadSkinAppearance(string skinId);
+
+    void SetSkinAppearance(string skinId, SkinAppearance appearance);
 }
 
 public interface IStartupRunRegistration
@@ -95,6 +99,34 @@ public sealed class StartupPreferencesService : IStartupPreferencesService
         SavePreferences(current with { LastSelectedSkinId = skinId.Trim() });
     }
 
+    public SkinAppearance ReadSkinAppearance(string skinId)
+    {
+        var choices = LoadPreferences().SkinAppearances;
+        return choices?.GetValueOrDefault(skinId.ToLowerInvariant()) switch
+        {
+            "light" => SkinAppearance.Light,
+            "dark" => SkinAppearance.Dark,
+            _ => SkinAppearance.System
+        };
+    }
+
+    public void SetSkinAppearance(string skinId, SkinAppearance appearance)
+    {
+        var current = LoadPreferences();
+        var choices = current.SkinAppearances ?? new Dictionary<string, string>(StringComparer.Ordinal);
+        var id = skinId.ToLowerInvariant();
+        if (appearance == SkinAppearance.System)
+        {
+            choices.Remove(id);
+        }
+        else
+        {
+            choices[id] = appearance.ToString().ToLowerInvariant();
+        }
+
+        SavePreferences(current with { SkinAppearances = choices.Count == 0 ? null : choices });
+    }
+
     private StoredStartupPreferences LoadPreferences()
     {
         if (!File.Exists(_preferencesPath))
@@ -131,7 +163,10 @@ public sealed class StartupPreferencesService : IStartupPreferencesService
         }
     }
 
-    private sealed record StoredStartupPreferences(bool ApplyLastSelectedSkin = false, string? LastSelectedSkinId = null);
+    private sealed record StoredStartupPreferences(
+        bool ApplyLastSelectedSkin = false,
+        string? LastSelectedSkinId = null,
+        Dictionary<string, string>? SkinAppearances = null);
 
     private sealed class DisabledStartupRunRegistration : IStartupRunRegistration
     {

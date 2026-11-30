@@ -97,6 +97,10 @@
         </Grid.RowDefinitions>
 
         <Grid Grid.Row="0">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
             <StackPanel>
                 <TextBlock x:Name="EditorTitle" Text="{local:Loc '新建皮肤'}" FontSize="20" Style="{StaticResource PageTitle}" />
                 <TextBlock x:Name="DirtyStateText" Text="{local:Loc '草稿已保存'}" FontSize="11"
@@ -108,6 +112,8 @@
                 <Button x:Name="RedoButton" Content="{local:Loc '重做'}" Padding="8,5" MinHeight="30"
                         Margin="5,0,0,0" Click="RedoButton_Click" ToolTip="{local:Loc '重做已撤销的修改'}" />
             </StackPanel>
+            <Button x:Name="AddAppearanceButton" Grid.Row="1" HorizontalAlignment="Left" Margin="0,8,0,0"
+                    Padding="9,5" MinHeight="30" Visibility="Collapsed" Click="AddAppearanceButton_Click" />
         </Grid>
 
         <TabControl x:Name="EditorModeTabs" Grid.Row="2" BorderThickness="0" Background="Transparent"

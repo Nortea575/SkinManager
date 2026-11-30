@@ -1,0 +1,14 @@
+{
+  "仅浅色": "Light only",
+  "仅深色": "Dark only",
+  "深浅双模式": "Light and dark",
+  "跟随客户端": "Follow client",
+  "应用皮肤外观": "Applied skin appearance",
+  "添加浅色外观": "Add light appearance",
+  "添加深色外观": "Add dark appearance",
+  "无法读取皮肤外观选择：{0}": "Could not read the skin appearance preference: {0}",
+  "无法保存皮肤外观选择。": "Could not save the skin appearance preference.",
+  "市场投稿需要背景图片。": "Market submissions require a background image.",
+  "市场目录中的 Skin v2 外观列表无效。": "The market catalog contains an invalid Skin v2 appearance list.",
+  "皮肤包中的可用外观与市场目录不一致。": "The skin's available appearances do not match the market catalog."
+}

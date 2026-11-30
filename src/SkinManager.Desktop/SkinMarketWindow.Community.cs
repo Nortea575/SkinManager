@@ -1031,9 +1031,9 @@ public partial class SkinMarketWindow
                 var packageBytes = File.ReadAllBytes(path);
                 cancellation.Token.ThrowIfCancellationRequested();
                 var skin = SkinPackageReader.ReadZipBytes(packageBytes);
-                if (skin.ImagePath is null)
+                if (!SkinMarketClient.HasSubmissionBackground(skin))
                 {
-                    throw new InvalidDataException(AppLocalization.Get("市场投稿需要在整体范围添加背景图片。"));
+                    throw new InvalidDataException(AppLocalization.Get("市场投稿需要背景图片。"));
                 }
 
                 return skin;
@@ -1063,6 +1063,12 @@ public partial class SkinMarketWindow
             LocalizedUiText.SetRawText(UploadPackageSummary,
                 $"{package.Name} · {package.Id} · v{package.Version} · skin v{package.Definition.FormatVersion}");
             UploadAuthorBox.Text = package.Definition.Author ?? string.Empty;
+            if (package.Definition.FormatVersion == 2 &&
+                (!Version.TryParse(UploadMinimumVersionBox.Text.Trim(), out var minimumVersion) ||
+                 minimumVersion < Version.Parse(SkinMarketClient.SkinV2MinimumManagerVersion)))
+            {
+                UploadMinimumVersionBox.Text = SkinMarketClient.SkinV2MinimumManagerVersion;
+            }
             SetUploadStatus("包已读取；ID、名称和版本来自包清单。", isError: false);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)

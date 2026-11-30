@@ -15,7 +15,10 @@ public static class SkinRuntimeCompiler
 {
     private static readonly JsonSerializerOptions RuntimeJsonOptions = new(JsonSerializerDefaults.Web);
 
-    public static string BuildRuntimeScript(SkinPackage package, double? userTransparency = null)
+    public static string BuildRuntimeScript(
+        SkinPackage package,
+        double? userTransparency = null,
+        SkinAppearance? appearanceOverride = null)
     {
         ArgumentNullException.ThrowIfNull(package);
         if (userTransparency.HasValue && (!double.IsFinite(userTransparency.Value) || userTransparency.Value is < 0 or > 100))
@@ -25,7 +28,8 @@ public static class SkinRuntimeCompiler
 
         var panelOpacity = userTransparency.HasValue ? (100 - userTransparency.Value) / 100 : (double?)null;
         var runtime = CompilePackage(package, panelOpacity,
-            (_, imagePath, bytes) => $"data:{SkinPackageReader.GetImageMediaType(imagePath)};base64,{Convert.ToBase64String(bytes)}");
+            (_, imagePath, bytes) => $"data:{SkinPackageReader.GetImageMediaType(imagePath)};base64,{Convert.ToBase64String(bytes)}",
+            appearanceOverride);
         return BuildRuntimeSource(JsonSerializer.Serialize(runtime, RuntimeJsonOptions), keepEmptyPackage: false);
     }
 
@@ -35,7 +39,7 @@ public static class SkinRuntimeCompiler
         ArgumentNullException.ThrowIfNull(imageReference);
 
         var panelFillTargets = new Dictionary<string, IReadOnlyDictionary<string, IReadOnlyDictionary<string, NativeFillOpacity>>>(StringComparer.Ordinal);
-        var runtime = CompilePackage(package, panelOpacity: null, imageReference, panelFillTargets);
+        var runtime = CompilePackage(package, panelOpacity: null, imageReference, appearanceOverride: null, panelFillTargets);
         return new PreviewRuntimePackage(runtime.Enabled, runtime.Appearance, runtime.Styles, runtime.Images, panelFillTargets);
     }
 
@@ -48,12 +52,13 @@ public static class SkinRuntimeCompiler
         SkinPackage package,
         double? panelOpacity,
         Func<string, string, byte[], string> imageReference,
+        SkinAppearance? appearanceOverride,
         Dictionary<string, IReadOnlyDictionary<string, IReadOnlyDictionary<string, NativeFillOpacity>>>? panelFillTargets = null)
     {
         var images = new Dictionary<string, string>(StringComparer.Ordinal);
         var styles = new Dictionary<string, IReadOnlyDictionary<string, NativeSkinStylePayload>>(StringComparer.Ordinal);
 
-        foreach (var appearance in new[] { SkinAppearance.Light, SkinAppearance.Dark })
+        foreach (var appearance in new[] { SkinAppearance.Light, SkinAppearance.Dark }.Where(package.SupportsAppearance))
         {
             var appearanceKey = appearance == SkinAppearance.Light ? "light" : "dark";
             var scenes = new Dictionary<string, NativeSkinStylePayload>(StringComparer.Ordinal);
@@ -88,10 +93,19 @@ public static class SkinRuntimeCompiler
             if (sceneTargets is not null) panelFillTargets!.Add(appearanceKey, sceneTargets);
         }
 
-        var hasOverrides = package.Appearance != SkinAppearance.System || styles.Values
+        var effectiveAppearance = package.ResolveAppearance(appearanceOverride ?? package.Appearance);
+        var appearanceName = effectiveAppearance.ToString().ToLowerInvariant();
+        if (panelFillTargets is not null && styles.Count == 1)
+        {
+            var fallbackName = effectiveAppearance == SkinAppearance.Light ? "dark" : "light";
+            styles.Add(fallbackName, styles[appearanceName]);
+            panelFillTargets.Add(fallbackName, panelFillTargets[appearanceName]);
+        }
+
+        var hasOverrides = effectiveAppearance != SkinAppearance.System || styles.Values
             .SelectMany(sceneStyles => sceneStyles.Values)
             .Any(payload => payload.Css.Length > 0 || payload.FillOpacity.Count > 0 || payload.Background is not null);
-        return new RuntimePackage(hasOverrides, package.Appearance.ToString().ToLowerInvariant(), styles, images);
+        return new RuntimePackage(hasOverrides, appearanceName, styles, images);
     }
 
     private static string BuildRuntimeSource(string packageExpression, bool keepEmptyPackage) => RuntimeScriptTemplate

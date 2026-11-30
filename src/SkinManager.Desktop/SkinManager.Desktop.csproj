@@ -13,6 +13,7 @@
     <DebugSymbols>false</DebugSymbols>
   </PropertyGroup>
   <ItemGroup>
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App.WindowsForms" />
     <ProjectReference Include="..\SkinManager.Core\SkinManager.Core.csproj" />
     <ProjectReference Include="..\SkinManager.Market\SkinManager.Market.csproj" />
     <ProjectReference Include="..\SkinManager.Rendering\SkinManager.Rendering.csproj" />

@@ -19,6 +19,9 @@ public static partial class SkinPackageReader
     private const uint MaxImageDimension = 16_000;
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
     private static readonly StringComparer PathComparer = StringComparer.OrdinalIgnoreCase;
+    private static readonly SkinAppearance[] ConcreteAppearances = [SkinAppearance.Light, SkinAppearance.Dark];
+    private static readonly SkinScene[] Scenes = [SkinScene.Home, SkinScene.Conversation];
+
     public static SkinPackage ReadZipFile(string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
@@ -125,70 +128,39 @@ public static partial class SkinPackageReader
             throw Invalid("$.skin.json", "为空或超过 1 MB。");
         }
 
-        string json;
-        try
+        var manifestBytes = File.ReadAllBytes(manifestPath);
+        using var document = ParseManifest(manifestBytes);
+        var properties = ReadManifestProperties(document.RootElement);
+        var formatVersion = ReadFormatVersion(properties);
+        var id = RequiredString(properties, "id", "$").Trim();
+        if (!SkinIdRegex().IsMatch(id) || !id.Equals(folderId, StringComparison.OrdinalIgnoreCase))
         {
-            json = StrictUtf8.GetString(File.ReadAllBytes(manifestPath));
-        }
-        catch (DecoderFallbackException exception)
-        {
-            throw new InvalidDataException(AppLocalization.Get("$.skin.json: 不是有效的 UTF-8 文本。 "), exception);
-        }
-
-        JsonDocument document;
-        try
-        {
-            document = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 32, AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow });
-        }
-        catch (JsonException exception)
-        {
-            throw new InvalidDataException(AppLocalization.Format("$.skin.json: JSON 格式错误（第 {0} 行）。", exception.LineNumber + 1), exception);
+            throw Invalid("$.id", "皮肤 ID 无效，或与皮肤目录名称不一致。");
         }
 
-        using (document)
+        var name = RequiredString(properties, "name", "$").Trim();
+        ValidateRequiredText(name, "$.name", 120);
+        var version = RequiredString(properties, "version", "$").Trim();
+        ValidateRequiredText(version, "$.version", 64);
+        var appearance = ReadAppearance(properties);
+
+        if (formatVersion == 2)
         {
-            var root = document.RootElement;
-            RejectDuplicateProperties(root, "$");
-            var properties = CheckObject(root, "$", ["formatVersion", "id", "name", "version", "author", "appearance", "tokens", "components", "background", "variants", "scenes"]);
-            if (RequiredInt(properties, "formatVersion", "$") != 1)
-            {
-                throw Invalid("$.formatVersion", "仅支持值 1。");
-            }
-
-            var id = RequiredString(properties, "id", "$").Trim();
-            if (!SkinIdRegex().IsMatch(id) || !id.Equals(folderId, StringComparison.OrdinalIgnoreCase))
-            {
-                throw Invalid("$.id", "皮肤 ID 无效，或与皮肤目录名称不一致。");
-            }
-
-            var name = RequiredString(properties, "name", "$").Trim();
-            ValidateRequiredText(name, "$.name", 120);
-            var version = RequiredString(properties, "version", "$").Trim();
-            ValidateRequiredText(version, "$.version", 64);
-            var appearanceText = properties.TryGetValue("appearance", out var appearanceElement)
-                ? ReadString(appearanceElement, "$.appearance")
-                : "system";
-            var appearance = appearanceText switch
-            {
-                "system" => SkinAppearance.System,
-                "light" => SkinAppearance.Light,
-                "dark" => SkinAppearance.Dark,
-                _ => throw Invalid("$.appearance", "只能是 system、light 或 dark。")
-            };
-
-            string? imagePath = null;
-            double? focusX = null;
-            double? focusY = null;
-            if (properties.TryGetValue("background", out var backgroundElement))
-            {
-                var background = ReadBackground(backgroundElement, "$.background");
-                imagePath = background.Properties.GetValueOrDefault("image")?.Text;
-                focusX = background.Properties.GetValueOrDefault("focusX")?.Number;
-                focusY = background.Properties.GetValueOrDefault("focusY")?.Number;
-            }
-
-            return new SkinCatalogEntry(id, name, version, appearance, imagePath, focusX, focusY);
+            var definition = ReadDefinition(properties, formatVersion);
+            // The library loads thumbnail bytes separately through ReadCatalogImage.
+            var package = new SkinPackage(id, name, version, appearance, definition, new Dictionary<string, byte[]>());
+            ValidateScenes(package);
+            return new SkinCatalogEntry(id, name, version, package.ResolveAppearance(appearance),
+                package.ImagePath, package.FocusX, package.FocusY);
         }
+
+        var background = properties.TryGetValue("background", out var backgroundElement)
+            ? ReadBackground(backgroundElement, "$.background")
+            : null;
+        return new SkinCatalogEntry(id, name, version, appearance,
+            background?.Properties.GetValueOrDefault("image")?.Text,
+            background?.Properties.GetValueOrDefault("focusX")?.Number,
+            background?.Properties.GetValueOrDefault("focusY")?.Number);
     }
 
     private static SkinPackage ReadZipStream(Stream stream)
@@ -392,97 +364,127 @@ public static partial class SkinPackageReader
             ValidateImage(pair.Key, pair.Value, $"$.files.{pair.Key}");
         }
 
+        using var document = ParseManifest(jsonBytes);
+        var rootProperties = ReadManifestProperties(document.RootElement);
+        var formatVersion = ReadFormatVersion(rootProperties);
+        var id = RequiredString(rootProperties, "id", "$").Trim();
+        if (!SkinIdRegex().IsMatch(id))
+        {
+            throw Invalid("$.id", "只能由字母、数字、点、下划线和连字符组成，且必须以字母或数字开头。");
+        }
+
+        var name = RequiredString(rootProperties, "name", "$").Trim();
+        ValidateRequiredText(name, "$.name", 120);
+        var version = RequiredString(rootProperties, "version", "$").Trim();
+        ValidateRequiredText(version, "$.version", 64);
+        var appearance = ReadAppearance(rootProperties);
+        var definition = ReadDefinition(rootProperties, formatVersion);
+        ValidateBackgroundFiles(
+            files,
+            definition.Background,
+            "$.background",
+            definition.Variants.Select(pair => (pair.Value, $"$.variants.{pair.Key.ToString().ToLowerInvariant()}.background"))
+                .Concat(definition.Scenes.Select(pair => (pair.Value, $"$.scenes.{pair.Key.ToString().ToLowerInvariant()}.background"))));
+        var package = new SkinPackage(id, name, version, appearance, definition, files);
+        ValidateScenes(package);
+        return package;
+    }
+
+    private static JsonDocument ParseManifest(byte[] bytes)
+    {
         string json;
         try
         {
-            json = StrictUtf8.GetString(jsonBytes);
+            json = StrictUtf8.GetString(bytes);
         }
         catch (DecoderFallbackException exception)
         {
             throw new InvalidDataException(AppLocalization.Get("$.skin.json: 不是有效的 UTF-8 文本。 "), exception);
         }
 
-        JsonDocument document;
         try
         {
-            document = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 32, AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow });
+            return JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 32, AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow });
         }
         catch (JsonException exception)
         {
             throw new InvalidDataException(AppLocalization.Format("$.skin.json: JSON 格式错误（第 {0} 行）。", exception.LineNumber + 1), exception);
         }
 
-        using (document)
+    }
+
+    private static Dictionary<string, JsonElement> ReadManifestProperties(JsonElement root)
+    {
+        RejectDuplicateProperties(root, "$");
+        return CheckObject(root, "$", ["formatVersion", "id", "name", "version", "author", "appearance", "tokens", "components", "background", "variants", "scenes"]);
+    }
+
+    private static int ReadFormatVersion(IReadOnlyDictionary<string, JsonElement> properties)
+    {
+        var formatVersion = RequiredInt(properties, "formatVersion", "$");
+        return formatVersion is 1 or 2 ? formatVersion : throw Invalid("$.formatVersion", "仅支持值 1 或 2。");
+    }
+
+    private static SkinAppearance ReadAppearance(IReadOnlyDictionary<string, JsonElement> properties)
+    {
+        var appearance = properties.TryGetValue("appearance", out var element) ? ReadString(element, "$.appearance") : "system";
+        return appearance switch
         {
-            var root = document.RootElement;
-            RejectDuplicateProperties(root, "$");
-            var rootProperties = CheckObject(root, "$", ["formatVersion", "id", "name", "version", "author", "appearance", "tokens", "components", "background", "variants", "scenes"]);
-            var formatVersion = RequiredInt(rootProperties, "formatVersion", "$");
-            if (formatVersion != 1)
-            {
-                throw Invalid("$.formatVersion", "仅支持值 1。");
-            }
+            "system" => SkinAppearance.System,
+            "light" => SkinAppearance.Light,
+            "dark" => SkinAppearance.Dark,
+            _ => throw Invalid("$.appearance", "只能是 system、light 或 dark。")
+        };
+    }
 
-            var id = RequiredString(rootProperties, "id", "$").Trim();
-            if (!SkinIdRegex().IsMatch(id))
-            {
-                throw Invalid("$.id", "只能由字母、数字、点、下划线和连字符组成，且必须以字母或数字开头。");
-            }
+    private static SkinDefinition ReadDefinition(IReadOnlyDictionary<string, JsonElement> properties, int formatVersion)
+    {
+        var author = OptionalString(properties, "author", "$");
+        if (author is not null)
+        {
+            ValidateRequiredText(author, "$.author", 120);
+        }
 
-            var name = RequiredString(rootProperties, "name", "$").Trim();
-            ValidateRequiredText(name, "$.name", 120);
-            var version = RequiredString(rootProperties, "version", "$").Trim();
-            ValidateRequiredText(version, "$.version", 64);
-            var author = OptionalString(rootProperties, "author", "$");
-            if (author is not null)
-            {
-                ValidateRequiredText(author, "$.author", 120);
-            }
+        var tokens = properties.TryGetValue("tokens", out var tokensElement)
+            ? ReadTokens(tokensElement, "$.tokens")
+            : EmptyTokens();
+        var components = properties.TryGetValue("components", out var componentsElement)
+            ? ReadComponents(componentsElement, "$.components")
+            : EmptyComponents();
+        var background = properties.TryGetValue("background", out var backgroundElement)
+            ? ReadBackground(backgroundElement, "$.background")
+            : null;
+        var variants = properties.TryGetValue("variants", out var variantsElement)
+            ? ReadVariants(variantsElement)
+            : new Dictionary<SkinAppearance, SkinPatch>();
+        if (formatVersion == 2 && variants.Count == 0)
+        {
+            throw Invalid("$.variants", "至少需要声明一个 light 或 dark 变体。");
+        }
 
-            var appearanceText = rootProperties.TryGetValue("appearance", out var appearanceElement)
-                ? ReadString(appearanceElement, "$.appearance")
-                : "system";
-            var appearance = appearanceText switch
-            {
-                "system" => SkinAppearance.System,
-                "light" => SkinAppearance.Light,
-                "dark" => SkinAppearance.Dark,
-                _ => throw Invalid("$.appearance", "只能是 system、light 或 dark。")
-            };
+        var scenes = properties.TryGetValue("scenes", out var scenesElement)
+            ? ReadScenes(scenesElement)
+            : new Dictionary<SkinScene, SkinPatch>();
+        return new SkinDefinition(formatVersion, author, tokens, components, background, variants, scenes);
+    }
 
-            var tokens = rootProperties.TryGetValue("tokens", out var tokensElement)
-                ? ReadTokens(tokensElement, "$.tokens")
-                : EmptyTokens();
-            var components = rootProperties.TryGetValue("components", out var componentsElement)
-                ? ReadComponents(componentsElement, "$.components")
-                : EmptyComponents();
-            var background = rootProperties.TryGetValue("background", out var backgroundElement)
-                ? ReadBackground(backgroundElement, "$.background")
-                : null;
-            var variants = rootProperties.TryGetValue("variants", out var variantsElement)
-                ? ReadVariants(variantsElement)
-                : new Dictionary<SkinAppearance, SkinPatch>();
-            var scenes = rootProperties.TryGetValue("scenes", out var scenesElement)
-                ? ReadScenes(scenesElement)
-                : new Dictionary<SkinScene, SkinPatch>();
-
-            ValidateBackgroundFiles(
-                files,
-                background,
-                "$.background",
-                variants.Select(pair => (pair.Value, $"$.variants.{pair.Key.ToString().ToLowerInvariant()}.background"))
-                    .Concat(scenes.Select(pair => (pair.Value, $"$.scenes.{pair.Key.ToString().ToLowerInvariant()}.background"))));
-            var definition = new SkinDefinition(formatVersion, author, tokens, components, background, variants, scenes);
-            var package = new SkinPackage(id, name, version, appearance, definition, files);
-            foreach (var mode in new[] { SkinAppearance.Light, SkinAppearance.Dark })
+    private static void ValidateScenes(SkinPackage package)
+    {
+        foreach (var mode in ConcreteAppearances.Where(package.SupportsAppearance))
+        {
+            foreach (var scene in Scenes)
             {
-                foreach (var scene in new[] { SkinScene.Home, SkinScene.Conversation })
+                var resolved = SkinResolver.Resolve(package, mode, scene);
+                if (package.Definition.FormatVersion == 2 &&
+                    resolved.Tokens.Count == 0 &&
+                    !resolved.Components.Values.Any(component =>
+                        component.Properties.Count > 0 || component.States.Values.Any(state => state.Count > 0)) &&
+                    resolved.Background is not ({ Color: not null } or { ImagePath: not null } or { OverlayColor: not (null or "none") }))
                 {
-                    _ = SkinResolver.Resolve(package, mode, scene);
+                    throw InvalidFormat($"$.variants.{mode.ToString().ToLowerInvariant()}",
+                        "{0} 场景必须包含可用的样式。", scene.ToString().ToLowerInvariant());
                 }
             }
-
-            return package;
         }
     }
 

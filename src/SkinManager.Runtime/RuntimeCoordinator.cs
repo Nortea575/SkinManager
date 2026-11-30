@@ -446,7 +446,9 @@ internal sealed class RuntimeCoordinator : IAsyncDisposable
             status.IsDebugPortOpen,
             status.AppliedTargetCount,
             status.ConnectedInstance,
-            compatibilityResult);
+            compatibilityResult,
+            status.State == RuntimeStatusState.Connected && status.SkinId is not null
+                ? Volatile.Read(ref _session)?.UserTransparency : null);
         Volatile.Write(ref _status, status);
         return status;
     }

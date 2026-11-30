@@ -47,10 +47,13 @@ internal sealed class SkinMarketRow(SkinMarketItem item, Version managerVersion)
     public SkinMarketItem Item { get; } = item;
     public string Id => Item.Id;
     public string Name => Item.Name;
-    public string AppearanceLabel => Item.Appearance switch
+    public string AppearanceLabel => (Item.SkinFormatVersion, Item.Appearance) switch
     {
-        "light" => AppLocalization.Get("浅色"),
-        "dark" => AppLocalization.Get("深色"),
+        (2, "light") => AppLocalization.Get("仅浅色"),
+        (2, "dark") => AppLocalization.Get("仅深色"),
+        (2, _) => AppLocalization.Get("深浅双模式"),
+        (_, "light") => AppLocalization.Get("浅色"),
+        (_, "dark") => AppLocalization.Get("深色"),
         _ => AppLocalization.Get("系统")
     };
     public string SummaryLabel => AppLocalization.Format("{0}外观 · skin v{1} · v{2}", AppearanceLabel, Item.SkinFormatVersion, Item.Version);
@@ -94,14 +97,14 @@ internal sealed class SkinMarketRow(SkinMarketItem item, Version managerVersion)
         CommentCount);
     public string DownloadCountLabel => AppLocalization.Format("下载量 · {0:N0}", Item.DownloadCount);
     public string CompatibilityLabel => SkinMarketClient.IsManagerCompatible(
-        Item.MinimumManagerVersion, managerVersion, out var message)
+        Item, managerVersion, out var message)
         ? AppLocalization.Get("兼容管理器")
         : message;
     public string DetailTechnical => string.Join("\n", new[]
     {
         AppLocalization.Format("外观：{0}", AppearanceLabel),
         AppLocalization.Format("皮肤版本：v{0} · skin 格式 v{1}", Item.Version, Item.SkinFormatVersion),
-        AppLocalization.Format("最低管理器版本：{0}", Item.MinimumManagerVersion),
+        AppLocalization.Format("最低管理器版本：{0}", Item.EffectiveMinimumManagerVersion),
         AppLocalization.Format("安装包：{0}", SkinMarketWindow.FormatSize(Item.Size)),
         AppLocalization.Format("兼容状态：{0}", CompatibilityLabel),
         string.IsNullOrWhiteSpace(Item.UpdatedAt) ? string.Empty : AppLocalization.Format("更新时间：{0}", SkinMarketWindow.FormatUpdatedAt(Item.UpdatedAt)),
@@ -879,13 +882,7 @@ public partial class SkinMarketWindow : Window
 
     private bool CanDownload(SkinMarketRow row, out string reason)
     {
-        if (row.Item.SkinFormatVersion != 1)
-        {
-            reason = AppLocalization.Format("该皮肤格式版本 {0} 当前不受支持。", row.Item.SkinFormatVersion);
-            return false;
-        }
-
-        if (!SkinMarketClient.IsManagerCompatible(row.Item.MinimumManagerVersion, _managerVersion, out reason))
+        if (!SkinMarketClient.IsManagerCompatible(row.Item, _managerVersion, out reason))
         {
             return false;
         }

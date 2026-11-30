@@ -11,7 +11,7 @@ public partial class SkinEditorView
     private ResolvedSkin? _canvasPreview;
     private CanvasSurfaceStyle? _canvasStyle;
     private bool _updatingCanvas;
-    private string CanvasScope => (CanvasScopeInput.SelectedItem as ComboBoxItem)?.Tag as string ?? "base";
+    private string CanvasScope => CanvasScopeInput.SelectedItem is ComboBoxItem { IsEnabled: true, Tag: string scope } ? scope : "base";
 
     internal static bool IsCanvasComponent(string? id) => id is "composer" or "sidebar" or "message.user" or "message.assistant";
 
@@ -230,7 +230,7 @@ public partial class SkinEditorView
         _loading = true;
         try
         {
-            SelectCanvasScope(ScopeInput, CanvasScope);
+            SelectEditingScope(ScopeInput, CanvasScope);
             ComponentInput.SelectedValue = SelectedCanvasComponent;
             ComponentStateInput.SelectedIndex = 0;
             LoadTokenFields();
@@ -245,6 +245,7 @@ public partial class SkinEditorView
         }
     }
 
-    private static void SelectCanvasScope(ComboBox input, string scope) =>
-        input.SelectedItem = input.Items.OfType<ComboBoxItem>().First(item => Equals(item.Tag, scope));
+    private static void SelectEditingScope(ComboBox input, string scope) =>
+        input.SelectedItem = input.Items.OfType<ComboBoxItem>().FirstOrDefault(item => item.IsEnabled && Equals(item.Tag, scope))
+            ?? input.Items[0];
 }

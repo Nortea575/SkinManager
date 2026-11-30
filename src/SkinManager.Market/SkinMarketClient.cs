@@ -14,6 +14,7 @@ public sealed partial class SkinMarketClient : IDisposable
     public const long MaxDownloadBytes = 64L * 1024 * 1024;
     public const int MaxThumbnailBytes = 4 * 1024 * 1024;
     public const string GifMinimumManagerVersion = "1.1.4";
+    public const string SkinV2MinimumManagerVersion = "1.1.6";
     private const int MaxCatalogBytes = 1024 * 1024;
     private static readonly Uri SiteRoot = new("https://blog.ancimen.top/");
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(20);
@@ -261,12 +262,7 @@ public sealed partial class SkinMarketClient : IDisposable
             throw new InvalidDataException(AppLocalization.Get("市场目录中的 SHA-256 校验值格式无效。"));
         }
 
-        if (item.SkinFormatVersion != 1)
-        {
-            throw new InvalidDataException(AppLocalization.Format("该皮肤使用不受支持的格式版本 {0}。", item.SkinFormatVersion));
-        }
-
-        if (!IsManagerCompatible(item.MinimumManagerVersion, managerVersion, out var compatibilityMessage))
+        if (!IsManagerCompatible(item, managerVersion, out var compatibilityMessage))
         {
             throw new InvalidDataException(compatibilityMessage);
         }
@@ -310,6 +306,13 @@ public sealed partial class SkinMarketClient : IDisposable
                 throw new InvalidDataException(AppLocalization.Get("皮肤包 manifest 格式版本与市场目录不一致。"));
             }
 
+            if (item.AvailableAppearances is { } expectedAppearances &&
+                !expectedAppearances.ToHashSet(StringComparer.Ordinal).SetEquals(
+                    package.Definition.Variants.Keys.Select(appearance => appearance.ToString().ToLowerInvariant())))
+            {
+                throw new InvalidDataException(AppLocalization.Get("皮肤包中的可用外观与市场目录不一致。"));
+            }
+
             return package;
         }
         catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
@@ -323,6 +326,17 @@ public sealed partial class SkinMarketClient : IDisposable
                 File.Delete(temporaryPath);
             }
         }
+    }
+
+    public static bool IsManagerCompatible(SkinMarketItem item, Version managerVersion, out string message)
+    {
+        if (item.SkinFormatVersion is not (1 or 2))
+        {
+            message = AppLocalization.Format("该皮肤使用不受支持的格式版本 {0}。", item.SkinFormatVersion);
+            return false;
+        }
+
+        return IsManagerCompatible(item.EffectiveMinimumManagerVersion, managerVersion, out message);
     }
 
     public static bool IsManagerCompatible(string minimumVersionText, Version managerVersion, out string message)
@@ -344,21 +358,28 @@ public sealed partial class SkinMarketClient : IDisposable
         return true;
     }
 
-    internal static string MinimumManagerVersionForPackage(string minimumVersionText, IEnumerable<string> packagePaths)
+    internal static string MinimumManagerVersionForPackage(
+        string minimumVersionText, IEnumerable<string> packagePaths, int formatVersion = 1)
     {
-        ArgumentNullException.ThrowIfNull(packagePaths);
-        if (!packagePaths.Any(path => Path.GetExtension(path).Equals(".gif", StringComparison.OrdinalIgnoreCase)))
+        var minimum = formatVersion == 2
+            ? SkinV2MinimumManagerVersion
+            : packagePaths.Any(path => Path.GetExtension(path).Equals(".gif", StringComparison.OrdinalIgnoreCase))
+                ? GifMinimumManagerVersion
+                : null;
+        if (minimum is null ||
+            Version.TryParse(minimumVersionText, out var declaredVersion) && declaredVersion >= Version.Parse(minimum))
         {
             return minimumVersionText;
         }
 
-        if (Version.TryParse(minimumVersionText, out var minimumVersion) && minimumVersion >= new Version(1, 1, 4))
-        {
-            return minimumVersionText;
-        }
-
-        return GifMinimumManagerVersion;
+        return minimum;
     }
+
+    public static bool HasSubmissionBackground(SkinPackage package) =>
+        package.ImagePath is not null ||
+        package.Definition.FormatVersion == 2 &&
+        package.Definition.Variants.Values.Concat(package.Definition.Scenes.Values)
+            .Any(patch => patch.Background?.Properties.ContainsKey("image") == true);
 
     public void Dispose()
     {
@@ -541,6 +562,13 @@ public sealed partial class SkinMarketClient : IDisposable
             throw new InvalidDataException(AppLocalization.Format("皮肤“{0}”声明了无效的外观类型。", id));
         }
 
+        var formatVersion = RequiredInt32(element, "skinFormatVersion");
+        var availableAppearances = formatVersion == 2 ? ReadV2Appearances(element) : null;
+        if (availableAppearances is not null)
+        {
+            appearance = availableAppearances.Count == 2 ? "system" : availableAppearances[0];
+        }
+
         return new SkinMarketItem(
             id,
             RequiredString(element, "name", 120),
@@ -553,7 +581,7 @@ public sealed partial class SkinMarketClient : IDisposable
             RequiredString(element, "downloadUrl", 2048),
             RequiredString(element, "sha256", 64),
             RequiredInt64(element, "size"),
-            RequiredInt32(element, "skinFormatVersion"),
+            formatVersion,
             RequiredString(element, "minManagerVersion", 64),
             OptionalString(element, "updatedAt", 64),
             OptionalNullableString(element, "thumbnailUrl", 2048),
@@ -564,7 +592,26 @@ public sealed partial class SkinMarketClient : IDisposable
             OptionalInt32(element, "likeCount"),
             OptionalInt32(element, "commentCount"),
             OptionalBoolean(element, "likedByMe"),
-            ReadDownloadCount(element));
+            ReadDownloadCount(element),
+            availableAppearances);
+    }
+
+    private static IReadOnlyList<string> ReadV2Appearances(JsonElement element)
+    {
+        if (element.TryGetProperty("availableAppearances", out var value) &&
+            value.ValueKind == JsonValueKind.Array && value.GetArrayLength() is 1 or 2)
+        {
+            var modes = value.EnumerateArray()
+                .Select(mode => mode.ValueKind == JsonValueKind.String ? mode.GetString() : null)
+                .ToArray();
+            if (modes.All(mode => mode is "light" or "dark") &&
+                modes.Distinct(StringComparer.Ordinal).Count() == modes.Length)
+            {
+                return modes.Select(mode => mode!).ToArray();
+            }
+        }
+
+        throw new InvalidDataException(AppLocalization.Get("市场目录中的 Skin v2 外观列表无效。"));
     }
 
     private static IReadOnlyList<SkinMarketTag> ReadTags(JsonElement element, string propertyName)

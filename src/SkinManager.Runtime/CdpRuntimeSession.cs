@@ -24,6 +24,7 @@ internal sealed class CdpRuntimeSession : IAsyncDisposable
     public int AppliedTargetCount => Volatile.Read(ref _appliedTargetCount);
     public CodexProcessIdentity? ConnectedInstance => _browser.ConnectedInstance;
     public bool HasSkin => _activeRequest is not null;
+    public double? UserTransparency => Volatile.Read(ref _activeRequest)?.UserTransparency;
     public event Action<string>? Disconnected;
     public event Action<int>? AppliedTargetCountChanged;
 

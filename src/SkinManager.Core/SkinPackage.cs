@@ -21,11 +21,24 @@ public sealed class SkinPackage
         // Package readers transfer ownership of their buffers to this package. Keep a
         // private dictionary snapshot while sharing the byte arrays with resolved views.
         Files = new ReadOnlyDictionary<string, byte[]>(new Dictionary<string, byte[]>(files, StringComparer.OrdinalIgnoreCase));
-        ImagePath = ReadBaseString("image");
-        ImageBytes = ImagePath is not null && Files.TryGetValue(ImagePath, out var bytes) ? bytes : null;
-        FocusX = ReadBaseNumber("focusX");
-        FocusY = ReadBaseNumber("focusY");
-        Colors = SkinResolver.Resolve(this, appearance == SkinAppearance.Dark ? SkinAppearance.Dark : SkinAppearance.Light, SkinScene.Home).Colors;
+        var home = SkinResolver.Resolve(this,
+            appearance == SkinAppearance.Dark ? SkinAppearance.Dark : SkinAppearance.Light, SkinScene.Home);
+        if (definition.FormatVersion == 2)
+        {
+            ImagePath = home.Background?.ImagePath;
+            ImageBytes = home.Background?.ImageBytes;
+            FocusX = home.Background?.FocusX;
+            FocusY = home.Background?.FocusY;
+        }
+        else
+        {
+            ImagePath = ReadBaseString("image");
+            ImageBytes = ImagePath is not null && Files.TryGetValue(ImagePath, out var bytes) ? bytes : null;
+            FocusX = ReadBaseNumber("focusX");
+            FocusY = ReadBaseNumber("focusY");
+        }
+
+        Colors = home.Colors;
     }
 
     public string Id { get; }
@@ -39,6 +52,20 @@ public sealed class SkinPackage
     public double? FocusX { get; }
     public double? FocusY { get; }
     public IReadOnlyDictionary<string, string> Colors { get; }
+    public bool IsDualAppearance => Definition.FormatVersion == 2 && Definition.Variants.Count == 2;
+
+    public bool SupportsAppearance(SkinAppearance appearance) => appearance switch
+    {
+        SkinAppearance.System => Definition.FormatVersion == 1 || IsDualAppearance,
+        SkinAppearance.Light or SkinAppearance.Dark => Definition.FormatVersion == 1 || Definition.Variants.ContainsKey(appearance),
+        _ => false
+    };
+
+    public SkinAppearance ResolveAppearance(SkinAppearance appearance) =>
+        Definition.FormatVersion == 2 && !IsDualAppearance &&
+        appearance is SkinAppearance.System or SkinAppearance.Light or SkinAppearance.Dark
+            ? Definition.Variants.Keys.Single()
+            : appearance;
 
     public bool TryGetColor(string key, out string value) => Colors.TryGetValue(key, out value!);
 

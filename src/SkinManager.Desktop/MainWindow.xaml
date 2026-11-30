@@ -95,6 +95,9 @@
             </StackPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right"
                         VerticalAlignment="Center">
+                <Button x:Name="AnnouncementButton" Margin="0,0,6,0" Padding="9,5"
+                        Content="{local:Loc '公告'}" Style="{StaticResource PrimaryButton}"
+                        Click="AnnouncementButton_Click" />
                 <Button x:Name="SupportAuthorButton" Margin="0,0,6,0" Padding="9,5"
                         Click="SupportAuthorButton_Click" ToolTip="{local:Loc '向作者提交建议或查看支持方式。'}"
                         AutomationProperties.Name="{local:Loc '提出建议'}">
@@ -364,7 +367,7 @@
                             <Button x:Name="SubmitSavedSkinButton" Content="{local:Loc '前往投稿'}" Click="SubmitSavedSkinButton_Click"
                                     Padding="9,5" Margin="0,0,10,0"
                                     ToolTipService.ShowOnDisabled="True" ToolTip="{Binding Text, ElementName=SavedSkinMarketHint}" />
-                            <TextBlock x:Name="SavedSkinMarketHint" Text="{local:Loc '市场投稿需要在整体范围添加背景图片。'}"
+                            <TextBlock x:Name="SavedSkinMarketHint" Text="{local:Loc '市场投稿需要背景图片。'}"
                                        VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource SecondaryText}" />
                         </WrapPanel>
                     </Grid>
@@ -410,8 +413,8 @@
                                           SelectedIndex="0" SelectionChanged="PreviewOptions_SelectionChanged"
                                           AutomationProperties.Name="{local:Loc '预览明暗'}">
                                     <ComboBoxItem Content="{local:Loc '跟随皮肤'}" Tag="skin" />
-                                    <ComboBoxItem Content="{local:Loc '浅色'}" Tag="light" />
-                                    <ComboBoxItem Content="{local:Loc '深色'}" Tag="dark" />
+                                    <ComboBoxItem x:Name="PreviewLightAppearanceItem" Content="{local:Loc '浅色'}" Tag="light" />
+                                    <ComboBoxItem x:Name="PreviewDarkAppearanceItem" Content="{local:Loc '深色'}" Tag="dark" />
                                     <ComboBoxItem Content="{local:Loc '跟随系统'}" Tag="system" />
                                 </ComboBox>
                                 <CheckBox x:Name="PreviewSidebarCheckBox" Content="{local:Loc '侧栏'}" IsChecked="True"
@@ -601,6 +604,13 @@
                                            AutomationProperties.Name="{local:Loc '当前连接的桌面应用实例'}" />
                             </Grid>
                             <WrapPanel Grid.Row="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,5,0,0">
+                                <ComboBox x:Name="SkinAppearanceBox" MinWidth="112" Margin="0,0,6,0"
+                                          Visibility="Collapsed" SelectionChanged="SkinAppearanceBox_SelectionChanged"
+                                          AutomationProperties.Name="{local:Loc '应用皮肤外观'}">
+                                    <ComboBoxItem Content="{local:Loc '跟随客户端'}" Tag="system" />
+                                    <ComboBoxItem Content="{local:Loc '浅色'}" Tag="light" />
+                                    <ComboBoxItem Content="{local:Loc '深色'}" Tag="dark" />
+                                </ComboBox>
                                 <Button x:Name="SelectRuntimeTargetButton" Content="{local:Loc '选择窗口'}" Padding="10,6"
                                         Margin="0,0,6,0" Click="SelectRuntimeTargetButton_Click"
                                         ToolTip="{local:Loc '查看正在运行的 Codex 实例并选择连接目标。'}" />

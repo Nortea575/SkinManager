@@ -73,6 +73,14 @@ internal sealed class RuntimeApplyWorkflow
             preserveRequestEndpoint: resolution.PreserveRequestEndpoint).ConfigureAwait(false);
     }
 
+    internal Task<RuntimeStatus> ApplyToConnectedInstanceAsync(
+        RuntimeApplyRequest request, RuntimeStatus connectedStatus, CancellationToken cancellationToken) =>
+        _apply(request with
+        {
+            Endpoint = connectedStatus.Endpoint!,
+            ExpectedInstance = connectedStatus.ConnectedInstance
+        }, cancellationToken);
+
     internal async Task<RuntimeStatus> StartOrConnectAsync(
         int port,
         CodexInstance? selectedTarget,
@@ -608,7 +616,7 @@ internal sealed class RuntimeApplyWorkflow
         status.SkinId == skinId
             ? status
             : new RuntimeStatus(status.State, skinId, status.Endpoint, status.Message, status.IsDebugPortOpen,
-                status.AppliedTargetCount, status.ConnectedInstance, status.CompatibilityResult);
+                status.AppliedTargetCount, status.ConnectedInstance, status.CompatibilityResult, status.UserTransparency);
 
     private static List<CodexInstance> GetRunningInstances(IReadOnlyList<CodexInstance> instances) =>
         instances.Where(instance => !instance.IsExitResidual).ToList();

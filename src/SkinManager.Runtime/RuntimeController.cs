@@ -29,8 +29,11 @@ public sealed class RuntimeStatus : EventArgs
     public int AppliedTargetCount { get; }
     public CodexProcessIdentity? ConnectedInstance { get; }
     public RuntimeCompatibilityResult? CompatibilityResult { get; }
+    public double? UserTransparency { get; }
 
-    public RuntimeStatus(RuntimeStatusState state, string? skinId, string? endpoint, string? message, bool? isDebugPortOpen, int appliedTargetCount = 0, CodexProcessIdentity? connectedInstance = null, RuntimeCompatibilityResult? compatibilityResult = null)
+    public RuntimeStatus(RuntimeStatusState state, string? skinId, string? endpoint, string? message, bool? isDebugPortOpen,
+        int appliedTargetCount = 0, CodexProcessIdentity? connectedInstance = null,
+        RuntimeCompatibilityResult? compatibilityResult = null, double? userTransparency = null)
     {
         State = state;
         SkinId = skinId;
@@ -40,6 +43,7 @@ public sealed class RuntimeStatus : EventArgs
         AppliedTargetCount = appliedTargetCount;
         ConnectedInstance = connectedInstance;
         CompatibilityResult = compatibilityResult;
+        UserTransparency = userTransparency;
     }
 
     internal static RuntimeStatus Stopped(string? message = null) => new(RuntimeStatusState.Stopped, null, null, message, null);
@@ -54,6 +58,7 @@ public sealed record RuntimeApplyRequest
     public string Endpoint { get; init; } = "http://127.0.0.1:9335";
     public CodexProcessIdentity? ExpectedInstance { get; init; }
     public RuntimeCompatibilityOptions? Compatibility { get; init; }
+    public double? UserTransparency { get; init; }
 }
 
 public sealed record DebugClientLaunchOptions(int Port = 9335);
@@ -392,7 +397,7 @@ public sealed class RuntimeController
             status.CompatibilityResult is null ? null : status.CompatibilityResult with
             {
                 Message = status.CompatibilityResult.Message is null ? null : AppLocalization.Get(status.CompatibilityResult.Message)
-            });
+            }, status.UserTransparency);
         _lastStatus = status;
         var handlers = StatusChanged;
         if (handlers is not null)

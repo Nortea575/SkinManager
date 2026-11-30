@@ -32,10 +32,12 @@ internal sealed class AgentResponse
     public string? Message { get; init; }
     public bool? IsDebugPortOpen { get; init; }
     public int AppliedTargetCount { get; init; }
+    public double? UserTransparency { get; init; }
     public CodexProcessIdentity? ConnectedInstance { get; init; }
     public RuntimeCompatibilityResult? CompatibilityResult { get; init; }
 
-    public RuntimeStatus ToStatus() => new(State, SkinId, Endpoint, Message, IsDebugPortOpen, AppliedTargetCount, ConnectedInstance, CompatibilityResult);
+    public RuntimeStatus ToStatus() => new(State, SkinId, Endpoint, Message, IsDebugPortOpen, AppliedTargetCount,
+        ConnectedInstance, CompatibilityResult, UserTransparency);
 
     public static AgentResponse From(Guid requestId, RuntimeStatus status) => new()
     {
@@ -46,6 +48,7 @@ internal sealed class AgentResponse
         Message = status.Message,
         IsDebugPortOpen = status.IsDebugPortOpen,
         AppliedTargetCount = status.AppliedTargetCount,
+        UserTransparency = status.UserTransparency,
         ConnectedInstance = status.ConnectedInstance,
         CompatibilityResult = status.CompatibilityResult
     };
@@ -59,6 +62,7 @@ internal sealed class AgentResponse
         Message = status.Message,
         IsDebugPortOpen = status.IsDebugPortOpen,
         AppliedTargetCount = status.AppliedTargetCount,
+        UserTransparency = status.UserTransparency,
         ConnectedInstance = status.ConnectedInstance,
         CompatibilityResult = compatibilityResult
     };
