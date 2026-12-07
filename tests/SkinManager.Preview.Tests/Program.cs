@@ -197,6 +197,7 @@ internal static class Program
         var motionOnly = args.Contains("--motion-only", StringComparer.OrdinalIgnoreCase);
         var chatReplyOnly = args.Contains("--chat-reply-only", StringComparer.OrdinalIgnoreCase);
         var creationOnly = args.Contains("--creation-only", StringComparer.OrdinalIgnoreCase);
+        var previewViewportOnly = args.Contains("--preview-viewport-only", StringComparer.OrdinalIgnoreCase);
         var connectionOnly = args.Contains("--connection-only", StringComparer.OrdinalIgnoreCase);
         var backdropOnly = args.Contains("--backdrop-only", StringComparer.OrdinalIgnoreCase);
         AppLocalization.Initialize(Path.Combine(FindTestOutputDirectory(), "language-harness", "language.json"));
@@ -314,6 +315,11 @@ internal static class Program
                 {
                     await MotionBehaviorChecks.RunAsync();
                 }
+                else if (previewViewportOnly)
+                {
+                    _cleanupRoot = Path.Combine(Path.GetTempPath(), "SkinManagerPreviewViewport", Guid.NewGuid().ToString("N"));
+                    await PreviewViewportChecks.RunAsync(_cleanupRoot);
+                }
                 else if (creationOnly)
                 {
                     await RunCreationOnlyAsync();
@@ -388,6 +394,7 @@ internal static class Program
         var screenshotDirectory = FindTestOutputDirectory();
         Directory.CreateDirectory(screenshotDirectory);
         BackgroundCropChecks.Run();
+        await PreviewViewportChecks.RunAsync(testRoot);
         await CreationWorkflowChecks.RunAsync(
             testRoot,
             App.ReadEmbeddedBasePackage(),
@@ -422,6 +429,7 @@ internal static class Program
             1,
             connectedTarget.Identity);
         var fakeStatusReadCount = 0;
+        var runtimeStatus = staleConnectedStatus;
         var window = new MainWindow(
             store,
             App.ReadEmbeddedBasePackage(),
@@ -431,7 +439,7 @@ internal static class Program
             runtimeStatusReader: _ =>
             {
                 fakeStatusReadCount++;
-                return Task.FromResult(staleConnectedStatus);
+                return Task.FromResult(runtimeStatus);
             })
         {
             Width = 1240,
@@ -470,8 +478,13 @@ internal static class Program
             await WaitUntilAsync(() => Task.FromResult(
                     fakeStatusReadCount > readsBeforeAlternateAddress &&
                     FindNamed<TextBlock>(window, "RuntimeStatusText").Text == "已连接并已应用" &&
+                    FindNamed<TextBlock>(window, "RuntimeTargetText").Text.Contains("[::1]:9335", StringComparison.Ordinal)),
+                "后台状态刷新保留已选择的目标快照，不扫描进程地址");
+            await InvokeWindowAsync(window, "RefreshRuntimeStatusAsync", true);
+            await WaitUntilAsync(() => Task.FromResult(
+                    FindNamed<TextBlock>(window, "RuntimeStatusText").Text == "已连接并已应用" &&
                     FindNamed<TextBlock>(window, "RuntimeTargetText").Text.Contains("127.0.0.1:9335", StringComparison.Ordinal)),
-                "同一进程发现另一个可用地址时保留当前 IPv6 连接状态");
+                "显式核验更新同一进程的候选地址并保留当前 IPv6 连接状态");
             Check(FindNamed<TextBlock>(window, "RuntimeConnectedTargetText").Text == $"PID {connectedTarget.Identity.ProcessId}",
                 "同进程地址变化不会清除仍有效的当前连接身份");
 
@@ -480,15 +493,35 @@ internal static class Program
                       System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic) is null,
                 "主窗口不再注册 Codex 语言兼容设置路径");
 
+            runtimeStatus = new RuntimeStatus(RuntimeStatusState.Stopped, null, null,
+                "Codex browser WebSocket 已断开；皮肤连接已停止。", null);
+            await WaitUntilAsync(() => Task.FromResult(
+                    FindNamed<TextBlock>(window, "RuntimeStatusText").Text == "未连接" &&
+                    FindNamed<TextBlock>(window, "RuntimeStatusMessage").Text.Contains("WebSocket 已断开", StringComparison.Ordinal)),
+                "后台状态刷新接收运行时报告的 WebSocket 断开");
+            Check(!FindNamed<Button>(window, "LocateConnectedWindowButton").IsEnabled,
+                "断开后不能定位原连接窗口");
+
+            runtimeStatus = staleConnectedStatus;
             fakeInstances.Instances = [];
+            await InvokeWindowAsync(window, "RefreshRuntimeStatusAsync", true);
             await WaitUntilAsync(() => Task.FromResult(
                     FindNamed<TextBlock>(window, "RuntimeStatusText").Text == "未连接" &&
                     FindNamed<TextBlock>(window, "RuntimePrimaryActionText").Text == "启动并应用"),
-                "主窗轮询发现目标退出后清除旧连接并恢复启动按钮");
-            Check(FindNamed<TextBlock>(window, "RuntimeStatusMessage").Text.Contains("已退出", StringComparison.Ordinal),
-                "目标退出后主窗说明连接目标已退出");
+                "显式核验发现目标退出后清除旧连接并恢复启动按钮");
+            Check(FindNamed<TextBlock>(window, "RuntimeStatusMessage").Text.Contains("已不在实例列表中", StringComparison.Ordinal),
+                "目标退出后主窗说明原进程已不存在");
             await SaveManagerWindowScreenshotAsync(
                 window, browser, Path.Combine(screenshotDirectory, "02-实例退出-可启动.png"));
+
+            fakeInstances.Instances = [connectedTarget with
+            {
+                Identity = connectedTarget.Identity with { StartedAtUtc = connectedTarget.Identity.StartedAtUtc.AddSeconds(1) }
+            }];
+            await InvokeWindowAsync(window, "RefreshRuntimeStatusAsync", true);
+            Check(FindNamed<TextBlock>(window, "RuntimeStatusText").Text == "未连接" &&
+                  FindNamed<TextBlock>(window, "RuntimeStatusMessage").Text.Contains("完整身份已变化", StringComparison.Ordinal),
+                "显式核验拒绝沿用由不同进程复用的 PID");
         }
         finally
         {
@@ -1605,12 +1638,13 @@ internal static class Program
             """);
         var inputX = double.Parse(inputBounds["x"], System.Globalization.CultureInfo.InvariantCulture);
         var inputY = double.Parse(inputBounds["y"], System.Globalization.CultureInfo.InvariantCulture);
+        var point = (await PreviewViewportChecks.ReadGeometryAsync(browser)).ToHostPoint(inputX, inputY);
         await browser.CoreWebView2!.CallDevToolsProtocolMethodAsync(
             "Input.dispatchMouseEvent",
-            JsonSerializer.Serialize(new { type = "mousePressed", x = inputX, y = inputY, button = "left", clickCount = 1 }));
+            JsonSerializer.Serialize(new { type = "mousePressed", x = point.X, y = point.Y, button = "left", clickCount = 1 }));
         await browser.CoreWebView2.CallDevToolsProtocolMethodAsync(
             "Input.dispatchMouseEvent",
-            JsonSerializer.Serialize(new { type = "mouseReleased", x = inputX, y = inputY, button = "left", clickCount = 1 }));
+            JsonSerializer.Serialize(new { type = "mouseReleased", x = point.X, y = point.Y, button = "left", clickCount = 1 }));
         Check(await renderer.ExecuteScriptAsync("document.activeElement?.id === 'offline-github-login'") == "true",
             "浏览器 portal 可命中并聚焦本地假登录输入框");
 
@@ -2289,11 +2323,10 @@ internal static class Program
         var source = BitmapFrame.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
         var converted = new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
         converted.Freeze();
-        var viewport = await ReadObjectAsync(renderer, "({ width: String(innerWidth), height: String(innerHeight) })");
-        var viewportWidth = double.Parse(viewport["width"], System.Globalization.CultureInfo.InvariantCulture);
-        var viewportHeight = double.Parse(viewport["height"], System.Globalization.CultureInfo.InvariantCulture);
-        var pixelX = Math.Clamp((int)Math.Floor(cssX * converted.PixelWidth / viewportWidth), 0, converted.PixelWidth - 1);
-        var pixelY = Math.Clamp((int)Math.Floor(cssY * converted.PixelHeight / viewportHeight), 0, converted.PixelHeight - 1);
+        var geometry = await PreviewViewportChecks.ReadGeometryAsync(browser);
+        var point = geometry.ToHostPoint(cssX, cssY);
+        var pixelX = Math.Clamp((int)Math.Floor(point.X * converted.PixelWidth / geometry.HostWidth), 0, converted.PixelWidth - 1);
+        var pixelY = Math.Clamp((int)Math.Floor(point.Y * converted.PixelHeight / geometry.HostHeight), 0, converted.PixelHeight - 1);
         var stride = converted.PixelWidth * 4;
         var pixels = new byte[stride * converted.PixelHeight];
         converted.CopyPixels(pixels, stride, 0);
@@ -2425,7 +2458,7 @@ internal static class Program
         };
         manager.Show();
         await manager.Dispatcher.InvokeAsync(() => manager.UpdateLayout());
-        FindNamed<Button>(manager, "NewSkinButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        FindNamed<MenuItem>(manager, "NewSkinButton").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         var editor = FindNamed<SkinEditorView>(manager, "SkinEditor");
         FindNamed<TextBox>(editor, "NameInput").Text = "待安装交接草稿";
         Check(editor.IsDirty, "安装交接测试准备未保存草稿");
@@ -2523,7 +2556,7 @@ internal static class Program
         };
         Check(FindNamed<StackPanel>(emptyWindow, "ListEmptyState").Visibility == Visibility.Visible &&
               FindNamed<Border>(emptyWindow, "DetailsEmptyState").Visibility == Visibility.Visible &&
-              FindNamed<Button>(emptyWindow, "ListEmptyImportButton").IsEnabled,
+              FindNamed<Button>(emptyWindow, "ImportButton").IsEnabled,
             "空库时侧栏与详情区显示可继续导入的空状态");
         var emptyRuntimeControls = FindNamed<Border>(emptyWindow, "RuntimeControlsBorder");
         var emptyTargetButton = FindNamed<Button>(emptyWindow, "SelectRuntimeTargetButton");
@@ -2560,7 +2593,7 @@ internal static class Program
         await WaitUntilAsync(() => Task.FromResult(!emptyInstanceDialog.IsVisible), "关闭空实例选择窗口");
         await openEmptyInstanceSelection;
 
-        FindNamed<Button>(emptyWindow, "NewSkinButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        FindNamed<MenuItem>(emptyWindow, "NewSkinButton").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         var emptyLibraryEditor = FindNamed<SkinEditorView>(emptyWindow, "SkinEditor");
         await WaitUntilAsync(() => Task.FromResult(emptyLibraryEditor.Visibility == Visibility.Visible && emptyLibraryEditor.Opacity >= 0.999),
             "空库中新建皮肤后打开制作器");
@@ -2639,6 +2672,8 @@ internal static class Program
                   FindNamed<CheckBox>(window, "PreviewSidebarCheckBox").Template is not null &&
                   transparencyInput.TextAlignment == TextAlignment.Right && !transparencyInput.IsEnabled,
                 "圆角选择器保留双向下拉部件，数字透明度输入沿用统一文本框样式并在跟随主题时禁用");
+            await WaitUntilAsync(() => Task.FromResult(list.Items.Cast<object>().Any(item => GetRowId(item) == ayanami.Id)),
+                "等待皮肤库异步加载 Ayanami");
             var ayanamiRow = list.Items.Cast<object>().Single(item => GetRowId(item) == ayanami.Id);
             list.SelectedItem = ayanamiRow;
             await WaitUntilAsync(() =>
@@ -2981,7 +3016,8 @@ internal static class Program
                     Math.Abs(browser.Height - previewViewport.ActualHeight) < 1);
             }, "预览浏览器尺寸匹配最小窗口中的实际可用视口");
             var compactViewport = new Size(previewViewport.ActualWidth, previewViewport.ActualHeight);
-            Check(compactViewport.Width > 400 && compactViewport.Height >= 150,
+            await PreviewViewportChecks.WaitForFitAsync(browser);
+            Check(compactViewport.Width > 400 && compactViewport.Height >= previewViewport.MinHeight - 1,
                 $"最小窗口仍保留可用预览视口：{compactViewport.Width:0} × {compactViewport.Height:0}");
             window.Width = 1240;
             window.Height = 840;
@@ -3094,7 +3130,7 @@ internal static class Program
                            GetWindowBounds(window, FindNamed<Border>(window, "RuntimeControlsBorder")));
             });
             Check(controlsRemainVisible && IsWithinBounds(GetWindowBounds(window, previewViewport), windowClientBounds) &&
-                  previewViewport.ActualWidth > 400 && previewViewport.ActualHeight >= 150,
+                  previewViewport.ActualWidth > 400 && previewViewport.ActualHeight >= previewViewport.MinHeight - 1,
                 "最小窗口连接/恢复入口完整可见，预览视口保持可操作尺寸");
             var originalButton = FindNamed<Button>(window, "OriginalButton");
             originalButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -3315,13 +3351,16 @@ internal static class Program
               return { x: String(rect.x + rect.width / 2), y: String(rect.y + rect.height / 2) };
             })()
             """);
+        var point = (await PreviewViewportChecks.ReadGeometryAsync(browser)).ToHostPoint(
+            double.Parse(bounds["x"], System.Globalization.CultureInfo.InvariantCulture),
+            double.Parse(bounds["y"], System.Globalization.CultureInfo.InvariantCulture));
         await browser.CoreWebView2!.CallDevToolsProtocolMethodAsync(
             "Input.dispatchMouseEvent",
             JsonSerializer.Serialize(new
             {
                 type = "mouseMoved",
-                x = double.Parse(bounds["x"], System.Globalization.CultureInfo.InvariantCulture),
-                y = double.Parse(bounds["y"], System.Globalization.CultureInfo.InvariantCulture)
+                x = point.X,
+                y = point.Y
             }));
 
         var hover = await ReadObjectAsync(renderer, """
@@ -4354,9 +4393,8 @@ internal static class Program
                 if (dialog != IntPtr.Zero)
                 {
                     var button = GetDlgItem(dialog, buttonId);
-                    if (button != IntPtr.Zero)
+                    if (button != IntPtr.Zero && PostMessage(dialog, 0x0111, (IntPtr)buttonId, button))
                     {
-                        _ = SendMessage(button, 0x00F5, IntPtr.Zero, IntPtr.Zero);
                         return;
                     }
                 }
@@ -4374,7 +4412,7 @@ internal static class Program
         EnumWindows((window, parameter) =>
         {
             _ = GetWindowThreadProcessId(window, out var processId);
-            if (processId != expectedProcessId)
+            if (processId != expectedProcessId || !IsWindowVisible(window))
             {
                 return true;
             }
@@ -4407,7 +4445,10 @@ internal static class Program
     private static extern IntPtr GetDlgItem(IntPtr dialog, int controlId);
 
     [DllImport("user32.dll", SetLastError = true)]
-    private static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+    private static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr window);
 
     private static ResourceDictionary LoadOfflineApplicationResources()
     {
@@ -4684,19 +4725,26 @@ internal static class Program
 
         var differingPixels = 0;
         var firstDifferentPixel = -1;
+        var largestChannelDifference = 0;
         for (var offset = 0; offset < left.Bytes.Length; offset += 4)
         {
             if (!left.Bytes.AsSpan(offset, 4).SequenceEqual(right.Bytes.AsSpan(offset, 4)))
             {
                 differingPixels++;
                 firstDifferentPixel = firstDifferentPixel < 0 ? offset / 4 : firstDifferentPixel;
+                for (var channel = 0; channel < 4; channel++)
+                {
+                    largestChannelDifference = Math.Max(largestChannelDifference,
+                        Math.Abs(left.Bytes[offset + channel] - right.Bytes[offset + channel]));
+                }
             }
         }
 
         var firstX = firstDifferentPixel % left.Width;
         var firstY = firstDifferentPixel / left.Width;
         Console.WriteLine($"PNG 像素差异：{Path.GetFileName(leftPath)} vs {Path.GetFileName(rightPath)}，{differingPixels} 个像素不同，首个位置({firstX},{firstY})，rgba {PixelToString(left.Bytes, firstDifferentPixel * 4)} -> {PixelToString(right.Bytes, firstDifferentPixel * 4)}");
-        return false;
+        // Compositing a fractional-scale iframe can round isolated color samples by one level.
+        return differingPixels <= left.Width * left.Height / 10_000 && largestChannelDifference <= 1;
     }
 
     private static string PixelToString(byte[] pixels, int offset) =>
@@ -4910,10 +4958,11 @@ internal static class Program
             return string.Empty;
         }
 
-        var json = await browser.CoreWebView2.ExecuteScriptAsync("""
-            (() => `${document.documentElement.getAttribute('data-skin-preview-mode') || ''}:${
-              document.querySelector('[data-fixture-page="task"]') ? 'conversation' : 'home'
-            }`)()
+        var json = await browser.CoreWebView2.ExecuteScriptAsync($$"""
+            (() => {
+              const root = document.querySelector('iframe[name="{{PreviewDocumentBuilder.FrameName}}"]')?.contentDocument?.documentElement;
+              return root ? `${root.dataset.skinPreviewMode || ''}:${root.dataset.fixturePage === 'task' ? 'conversation' : 'home'}` : '';
+            })()
             """);
         return JsonSerializer.Deserialize<string>(json) ?? string.Empty;
     }

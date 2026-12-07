@@ -39,8 +39,7 @@ internal sealed class LocaleOverrideSnapshotStore
     public LocaleOverrideSnapshotStore(string? path = null)
     {
         _path = Path.GetFullPath(path ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "SkinManager",
+            SkinManagerPaths.UserDataDirectory,
             "locale-restore-state.json"));
     }
 

@@ -551,6 +551,30 @@ try
     Assert(catalogImage is { Length: > 0 } && catalogImage.SequenceEqual(ayanami.Files[catalogAyanami.BackgroundImagePath!]),
         "ReadCatalogImage 只读所选皮肤的安全包内背景资源");
     Assert(store.LoadSkin("ayanami").ImageBytes is { Length: > 0 }, "LoadSkin 按 ID 完整读取并验证选中的皮肤包");
+    Assert(ReferenceEquals(catalog, store.GetCatalog()), "市场、启动和桌面刷新可复用同一个目录快照");
+    var folderPath = Path.Combine(store.DataDirectory, ".skin-folders.json");
+    var folders = new SkinFolderStore(folderPath);
+    var archive = folders.Create(" 收藏 ");
+    var secondFolder = folders.Create("Backgrounds");
+    folders.MoveSkin("AYANAMI", archive.Id);
+    folders.MoveSkin("native", secondFolder.Id);
+    folders.Rename(secondFolder.Id, "Portraits");
+    ExpectThrows<ArgumentException>(() => folders.Create(" portraits "),
+        "文件夹名称会去掉首尾空白并按不区分大小写查重");
+    var savedFolders = new SkinFolderStore(folderPath);
+    Assert(savedFolders.FolderFor("ayanami") == archive.Id &&
+           savedFolders.FolderFor("NATIVE") == secondFolder.Id &&
+           savedFolders.Folders.Any(folder => folder.Id == secondFolder.Id && folder.Name == "Portraits"),
+        "文件夹改名保留归属，文件夹和皮肤归属可以从磁盘恢复");
+    var originalAyanami = store.LoadSkin("ayanami");
+    store.Save(originalAyanami, replaceExisting: true);
+    Assert(!ReferenceEquals(catalog, store.GetCatalog()) &&
+           new SkinFolderStore(folderPath).FolderFor("ayanami") == archive.Id,
+        "按 ID 替换皮肤会重新建立共享目录快照并保留分类");
+    savedFolders.Delete(archive.Id);
+    Assert(savedFolders.FolderFor("ayanami") is null && store.ContainsId("ayanami") &&
+           savedFolders.FolderFor("native") == secondFolder.Id,
+        "删除分类只将该文件夹的皮肤移回未分类，不删除皮肤或其他归属");
     ExpectThrows<InvalidDataException>(() => store.ReadCatalogImage(catalogAyanami with { BackgroundImagePath = "../secret.png" }),
         "缩略图入口拒绝越出皮肤目录的路径");
     Pass("目录元数据、按需缩略图与按 ID 加载");

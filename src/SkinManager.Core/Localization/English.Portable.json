@@ -1,0 +1,5 @@
+{
+  "便携版的皮肤与设置保存在程序所在目录，开机启动由安装版管理。": "This portable copy stores skins and settings beside the app. Windows sign-in startup is managed by the installed edition.",
+  "打开便携更新包": "Open portable update",
+  "关闭管理器，将更新包解压到当前便携目录。已有皮肤与设置会保留。": "Close SkinManager and extract the update into this portable folder to keep your skins and settings."
+}

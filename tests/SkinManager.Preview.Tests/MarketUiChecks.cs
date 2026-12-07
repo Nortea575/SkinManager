@@ -14,6 +14,7 @@ using System.Windows.Media.Imaging;
 using SkinManager.Core;
 using SkinManager.Desktop;
 using SkinManager.Market;
+using SkiaSharp;
 
 namespace SkinManager.Preview.Tests;
 
@@ -102,9 +103,8 @@ internal static class MarketUiChecks
             Check(marketWindow.IsCatalogVisible && !marketWindow.IsDetailsVisible && !marketWindow.IsListView,
                 "默认进入网格目录视图");
             Check(source.ZipRequestCount == 0, "打开目录和下载封面缩略图不下载任何 ZIP 包");
-            Check(marketWindow.AccountCookieBridgeForTests.Visibility == Visibility.Hidden &&
-                  !FindVisualChildren<Microsoft.Web.WebView2.Wpf.WebView2>(marketWindow).Any(browser => browser.IsVisible),
-                "市场目录只保留隐藏账号 Cookie 桥接，不创建效果预览视图");
+            Check(!FindVisualChildren<Microsoft.Web.WebView2.Wpf.WebView2>(marketWindow).Any(),
+                "市场目录不创建账号或预览 WebView");
             Check(FindMarketButton(marketWindow, marketWindow.Rows[0], "下载并安装皮肤").IsEnabled,
                 "兼容且未安装的皮肤可以下载");
 
@@ -158,8 +158,7 @@ internal static class MarketUiChecks
             Check(sayaRow.Item.EffectiveDescription.Contains("完整说明", StringComparison.Ordinal),
                 "详情页数据包含完整说明");
             Check(source.ZipRequestCount == initialZipRequestCount, "打开皮肤详情不下载 ZIP");
-            Check(marketWindow.AccountCookieBridgeForTests.Visibility == Visibility.Hidden &&
-                  !FindVisualChildren<Microsoft.Web.WebView2.Wpf.WebView2>(marketWindow).Any(browser => browser.IsVisible),
+            Check(!FindVisualChildren<Microsoft.Web.WebView2.Wpf.WebView2>(marketWindow).Any(),
                 "原生皮肤详情不创建可见效果预览视图");
             await SaveWindowScreenshotAsync(
                 marketWindow,
@@ -327,7 +326,12 @@ internal static class MarketUiChecks
     private static MarketSkinFixture CreateSkinFixture(byte[] packageBytes, byte[]? thumbnailBytes = null)
     {
         var package = SkinPackageReader.ReadZipBytes(packageBytes);
-        thumbnailBytes ??= package.ImageBytes ?? Encoding.UTF8.GetBytes("skin has no cover image");
+        if (thumbnailBytes is null)
+        {
+            using var bitmap = SKBitmap.Decode(package.ImageBytes ?? throw new InvalidDataException("Missing fixture cover."));
+            using var encoded = bitmap.Encode(SKEncodedImageFormat.Webp, 78);
+            thumbnailBytes = encoded.ToArray();
+        }
         return new MarketSkinFixture(package, packageBytes, thumbnailBytes);
     }
 
@@ -401,15 +405,15 @@ internal static class MarketUiChecks
                     author = "Ancimen",
                     submitter = "Ancimen",
                     licenseNotes = "保留所有权利。",
-                    previewUrl = $"https://blog.ancimen.top/wp-content/uploads/legacy-{package.Id}.png",
-                    thumbnailUrl = $"https://blog.ancimen.top/wp-content/uploads/market-ui-{package.Id}.png",
-                    detailUrl = $"https://blog.ancimen.top/skins/{package.Id}",
+                    previewUrl = $"https://ancimen.top/media/legacy-{package.Id}.png",
+                    thumbnailUrl = $"https://ancimen.top/media/market-ui-{package.Id}.webp",
+                    detailUrl = $"https://ancimen.top/market/{package.Id}",
                     tags = new[] { new { id = isSaya ? 18 : 12, name = isSaya ? "深色" : "浅色" } },
                     likeCount = isSaya ? 23 : 11,
                     commentCount = isSaya ? 5 : 2,
                     downloadCount = isSaya ? 789 : 2048,
                     likedByMe = false,
-                    downloadUrl = $"https://blog.ancimen.top/?rest_route=/skin-manager/v1/skins/{package.Id}/download",
+                    downloadUrl = $"https://ancimen.top/api/v1/skins/{package.Id}/download",
                     sha256 = Convert.ToHexString(SHA256.HashData(skin.PackageBytes)).ToLowerInvariant(),
                     size = skin.PackageBytes.LongLength,
                     skinFormatVersion = package.Definition.FormatVersion,
@@ -630,11 +634,11 @@ internal static class MarketUiChecks
         {
             cancellationToken.ThrowIfCancellationRequested();
             var uri = request.RequestUri ?? throw new InvalidDataException("测试 HTTP 请求缺少 URI。");
-            var route = Uri.UnescapeDataString(uri.Query).Replace('+', ' ');
+            var route = uri.AbsolutePath;
             var skins = source.Snapshot();
-            if (route.Contains("/skin-manager/v1/skins/", StringComparison.Ordinal) && route.Contains("/download", StringComparison.Ordinal))
+            if (route.Contains("/api/v1/skins/", StringComparison.Ordinal) && route.Contains("/download", StringComparison.Ordinal))
             {
-                var id = route.Split("/skin-manager/v1/skins/", StringSplitOptions.None).Last()
+                var id = route.Split("/api/v1/skins/", StringSplitOptions.None).Last()
                     .Split('/', StringSplitOptions.RemoveEmptyEntries)[0];
                 var skin = skins.FirstOrDefault(candidate => candidate.Package.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
                 if (skin is null)
@@ -646,7 +650,7 @@ internal static class MarketUiChecks
                 return ContentResponse(skin.PackageBytes, "application/zip");
             }
 
-            if (route.Contains("/skin-manager/v1/skins/", StringComparison.Ordinal) && route.Contains("/comments", StringComparison.Ordinal))
+            if (route.Contains("/api/v1/skins/", StringComparison.Ordinal) && route.Contains("/comments", StringComparison.Ordinal))
             {
                 var query = ParseQuery(uri.Query);
                 var page = query.TryGetValue("page", out var pageText) && int.TryParse(pageText, out var parsedPage)
@@ -661,7 +665,7 @@ internal static class MarketUiChecks
                     "application/json");
             }
 
-            if (route.Contains("/skin-manager/v1/skins", StringComparison.Ordinal))
+            if (route.Contains("/api/v1/skins", StringComparison.Ordinal))
             {
                 source.RecordCatalogQuery(uri.Query);
                 await source.WaitAtCatalogGateAsync(cancellationToken);
@@ -703,13 +707,13 @@ internal static class MarketUiChecks
                     "application/json");
             }
 
-            if (uri.AbsolutePath.StartsWith("/wp-content/uploads/market-ui-", StringComparison.OrdinalIgnoreCase))
+            if (uri.AbsolutePath.StartsWith("/media/market-ui-", StringComparison.OrdinalIgnoreCase))
             {
                 var id = Path.GetFileNameWithoutExtension(uri.AbsolutePath).Replace("market-ui-", string.Empty, StringComparison.OrdinalIgnoreCase);
                 var skin = skins.FirstOrDefault(candidate => candidate.Package.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
                 return skin is null
                     ? new HttpResponseMessage(HttpStatusCode.NotFound)
-                    : ContentResponse(skin.ThumbnailBytes, "image/png");
+                    : ContentResponse(skin.ThumbnailBytes, "image/webp");
             }
 
             return new HttpResponseMessage(HttpStatusCode.NotFound);

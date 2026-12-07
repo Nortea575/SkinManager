@@ -112,10 +112,7 @@ public static class AppLocalization
 
     private static bool _systemUsesChinese;
 
-    private static string GetDefaultSettingsPath() => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "SkinManager",
-        "language.json");
+    private static string GetDefaultSettingsPath() => Path.Combine(SkinManagerPaths.UserDataDirectory, "language.json");
 
     private static LocalizationState CreateState(AppLanguage preference, bool systemUsesChinese)
     {

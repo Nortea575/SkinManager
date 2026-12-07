@@ -1,0 +1,143 @@
+using System.ComponentModel;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using SkinManager.Core;
+
+namespace SkinManager.Desktop;
+
+public partial class MainWindow
+{
+    private readonly SemaphoreSlim _thumbnailDecodeGate = new(1);
+    private SkinCard[] _thumbnailTargets = [];
+    private CancellationTokenSource? _thumbnailBatch;
+    private DispatcherOperation? _queuedThumbnailUpdate;
+
+    private void SkinListViewportChanged(object sender, ScrollChangedEventArgs e) =>
+        QueueLibraryThumbnailLoading();
+
+    private void QueueLibraryThumbnailLoading()
+    {
+        if (!_windowClosed && SkinList is { IsVisible: true } && !_isBusy && !_isEditing && _queuedThumbnailUpdate is null)
+        {
+            _queuedThumbnailUpdate = Dispatcher.BeginInvoke(new Action(StartVisibleLibraryThumbnails), DispatcherPriority.Background);
+        }
+    }
+
+    private void StopLibraryThumbnailLoading()
+    {
+        _queuedThumbnailUpdate?.Abort();
+        _queuedThumbnailUpdate = null;
+        _thumbnailBatch?.Cancel();
+        _thumbnailBatch = null;
+        _thumbnailTargets = [];
+    }
+
+    private void StartVisibleLibraryThumbnails()
+    {
+        _queuedThumbnailUpdate = null;
+        if (_windowClosed || !SkinList.IsVisible || _isBusy || _isEditing ||
+            FindVisualChildren<ScrollContentPresenter>(SkinList).FirstOrDefault() is not { } viewport)
+        {
+            return;
+        }
+
+        var viewportBounds = new Rect(viewport.RenderSize);
+        var visibleCards = FindVisualChildren<ListBoxItem>(viewport)
+            .Where(item => item.IsVisible && item.IsArrangeValid &&
+                           item.TransformToAncestor(viewport).TransformBounds(new Rect(item.RenderSize)).IntersectsWith(viewportBounds))
+            .Select(item => item.DataContext)
+            .OfType<SkinCard>()
+            .Where(card => !card.ThumbnailSettled && card.Entry.BackgroundImagePath is not null)
+            .ToArray();
+        if (_thumbnailTargets.Where(card => !card.ThumbnailSettled).SequenceEqual(visibleCards))
+        {
+            return;
+        }
+
+        StopLibraryThumbnailLoading();
+        if (visibleCards.Length > 0)
+        {
+            _thumbnailTargets = visibleCards;
+            var cancellation = new CancellationTokenSource();
+            _thumbnailBatch = cancellation;
+            _ = LoadLibraryThumbnailsAsync(visibleCards, VisualTreeHelper.GetDpi(SkinList), cancellation);
+        }
+    }
+
+    private async Task LoadLibraryThumbnailsAsync(SkinCard[] cards, DpiScale dpi, CancellationTokenSource cancellation)
+    {
+        var token = cancellation.Token;
+        try
+        {
+            await _thumbnailDecodeGate.WaitAsync(token);
+            try
+            {
+                foreach (var card in cards)
+                {
+                    try
+                    {
+                        var thumbnail = await Task.Run(() =>
+                        {
+                            var image = _store.ReadCatalogImage(card.Entry) ??
+                                        throw new FileNotFoundException(AppLocalization.Get("背景图片不存在。"));
+                            token.ThrowIfCancellationRequested();
+                            return PreviewImageCropper.CreateThumbnail(image, SkinThumbnailWidth, SkinThumbnailHeight,
+                                dpi.DpiScaleX, dpi.DpiScaleY, card.Entry.FocusX ?? 0.5, card.Entry.FocusY ?? 0.5);
+                        }, token);
+                        token.ThrowIfCancellationRequested();
+                        card.CompleteThumbnail(thumbnail);
+                    }
+                    catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException
+                                                        or NotSupportedException or ArgumentException or FormatException or InvalidOperationException)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        card.CompleteThumbnail(null);
+                        _imageReadWarning = true;
+                        UpdateLibraryWarning();
+                    }
+                }
+            }
+            finally
+            {
+                _thumbnailDecodeGate.Release();
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            if (ReferenceEquals(_thumbnailBatch, cancellation))
+            {
+                _thumbnailBatch = null;
+                _thumbnailTargets = [];
+            }
+
+            cancellation.Dispose();
+        }
+    }
+
+    private sealed class SkinCard(SkinCatalogEntry entry) : INotifyPropertyChanged
+    {
+        public SkinCatalogEntry Entry { get; } = entry;
+        public BitmapSource? Thumbnail { get; private set; }
+        public bool ThumbnailSettled { get; private set; }
+        public string ThumbnailPlaceholder => Entry.BackgroundImagePath is null
+            ? AppLocalization.Get("无背景图")
+            : ThumbnailSettled ? AppLocalization.Get("缩略图不可用") : string.Empty;
+        public string AppearanceLabel => $"{TranslateAppearance(Entry.Appearance)} · v{Entry.Version}";
+        public event PropertyChangedEventHandler? PropertyChanged;
+
+        public void CompleteThumbnail(BitmapSource? thumbnail)
+        {
+            Thumbnail = thumbnail;
+            ThumbnailSettled = true;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Thumbnail)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ThumbnailPlaceholder)));
+        }
+    }
+}

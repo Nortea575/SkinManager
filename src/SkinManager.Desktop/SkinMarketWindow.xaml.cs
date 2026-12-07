@@ -11,7 +11,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
-using Microsoft.Web.WebView2.Wpf;
+using SkiaSharp;
 using SkinManager.Core;
 using SkinManager.Market;
 
@@ -324,8 +324,6 @@ public partial class SkinMarketWindow : Window
     internal SkinMarketWindow(
         SkinMarketClient client,
         Version managerVersion,
-        BasePackage basePackage,
-        string unusedProfilePath,
         Func<SkinPackage, Task<bool>> installPackage,
         Func<IReadOnlyDictionary<string, string>> readInstalledVersions,
         IMarketAccountAuthProvider? accountAuthProvider = null,
@@ -338,8 +336,6 @@ public partial class SkinMarketWindow : Window
         _client = client ?? throw new ArgumentNullException(nameof(client));
         _ownsClient = accountSession is null;
         _managerVersion = managerVersion ?? throw new ArgumentNullException(nameof(managerVersion));
-        ArgumentNullException.ThrowIfNull(basePackage);
-        _ = unusedProfilePath;
         _installPackage = installPackage ?? throw new ArgumentNullException(nameof(installPackage));
         _readInstalledVersions = readInstalledVersions ?? throw new ArgumentNullException(nameof(readInstalledVersions));
         InitializeComponent();
@@ -403,7 +399,6 @@ public partial class SkinMarketWindow : Window
     internal TextBlock UploadPackageSummaryForTests => UploadPackageSummary;
     internal ComboBox LocalSkinBoxForTests => LocalSkinBox;
     internal bool IsUploadVisibleForTests => UploadPane.Visibility == Visibility.Visible;
-    internal WebView2 AccountCookieBridgeForTests => AccountCookieBridge;
     internal string? UploadPackagePathForTests => _uploadPackagePath;
     internal bool IsSubmittingForTests => _isSubmitting;
     internal Task LoadUploadPackageForTestsAsync(string path) => PrepareUploadPackageAsync(path, isTemporary: false);
@@ -426,7 +421,7 @@ public partial class SkinMarketWindow : Window
         var cancellation = new CancellationTokenSource();
         _catalogCancellation = cancellation;
         var sequence = Interlocked.Increment(ref _catalogSequence);
-        var requestUserId = _client.Account?.UserId ?? 0;
+        var requestUserId = _client.Account?.SessionId ?? 0;
         var requestAccountGeneration = _accountGeneration;
         _isLoading = true;
         SetCatalogStatus("正在读取市场目录…");
@@ -650,30 +645,28 @@ public partial class SkinMarketWindow : Window
 
     internal static BitmapSource DecodeThumbnail(byte[] bytes)
     {
-        using var stream = new MemoryStream(bytes, writable: false);
-        var decoder = BitmapDecoder.Create(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
-        if (decoder.Frames.Count == 0)
-        {
-            throw new InvalidDataException(AppLocalization.Get("封面缩略图没有可读取的帧。"));
-        }
-
-        var frame = decoder.Frames[0];
-        var width = frame.PixelWidth;
-        var height = frame.PixelHeight;
+        using var data = SKData.CreateCopy(bytes);
+        using var codec = SKCodec.Create(data)
+            ?? throw new InvalidDataException(AppLocalization.Get("封面缩略图没有可读取的帧。"));
+        var width = codec.Info.Width;
+        var height = codec.Info.Height;
         if (width <= 0 || height <= 0 || width > 16_000 || height > 16_000 || (long)width * height > 50_000_000)
-        {
             throw new InvalidDataException(AppLocalization.Get("封面缩略图尺寸无效或过大。"));
-        }
+
+        var sourceInfo = new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul);
+        using var bitmap = new SKBitmap(sourceInfo);
+        if (codec.GetPixels(sourceInfo, bitmap.GetPixels()) != SKCodecResult.Success)
+            throw new InvalidDataException(AppLocalization.Get("封面缩略图没有可读取的帧。"));
 
         var scale = Math.Min(1d, Math.Min(640d / width, 420d / height));
-        stream.Position = 0;
-        var image = new BitmapImage();
-        image.BeginInit();
-        image.CacheOption = BitmapCacheOption.OnLoad;
-        image.DecodePixelWidth = Math.Max(1, (int)Math.Round(width * scale));
-        image.DecodePixelHeight = Math.Max(1, (int)Math.Round(height * scale));
-        image.StreamSource = stream;
-        image.EndInit();
+        var outputInfo = sourceInfo.WithSize(Math.Max(1, (int)Math.Round(width * scale)),
+            Math.Max(1, (int)Math.Round(height * scale)));
+        using var resized = scale < 1
+            ? bitmap.Resize(outputInfo, new SKSamplingOptions(SKCubicResampler.Mitchell))
+                ?? throw new InvalidDataException(AppLocalization.Get("封面缩略图没有可读取的帧。"))
+            : null;
+        var output = resized ?? bitmap;
+        var image = BitmapSource.Create(output.Width, output.Height, 96, 96, PixelFormats.Pbgra32, null, output.Bytes, output.RowBytes);
         image.Freeze();
         return image;
     }

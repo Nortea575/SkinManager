@@ -82,6 +82,9 @@ internal static class BetaWorkspaceChecks
     {
         var managerRoot = Path.Combine(root, "manager");
         var store = CreateStore(Path.Combine(managerRoot, "skins"), ayanami, saya);
+        var folderStore = new SkinFolderStore(Path.Combine(store.DataDirectory, ".skin-folders.json"));
+        var favorites = folderStore.Create("收藏");
+        folderStore.MoveSkin(ayanami.Id, favorites.Id);
         var profile = Path.Combine(managerRoot, "preview-profile");
         var window = CreateMainWindow(store, native, profile, readRuntimeStatusOnLoad: false);
         window.Show();
@@ -91,6 +94,25 @@ internal static class BetaWorkspaceChecks
             var list = Find<ListBox>(window, "SkinList");
             Require(ReadVisibleSkinIds(list).SequenceEqual([ayanami.Id, saya.Id], StringComparer.OrdinalIgnoreCase),
                 "未自定义排序时按当前皮肤库目录顺序显示");
+            await WaitUntilAsync(() => FindVisualChildren<Image>(GetContainer(list, 0))
+                    .Any(image => image.Name == "ThumbnailImage" && image.Source is not null),
+                "异步加载可见皮肤的真实背景缩略图");
+            var folderBox = Find<ComboBox>(window, "LibraryFolderBox");
+            folderBox.IsDropDownOpen = true;
+            await WaitUntilAsync(() => folderBox.ItemContainerGenerator.ContainerFromIndex(2) is ComboBoxItem,
+                "分类列表的项目容器已生成");
+            var folderItem = (ComboBoxItem)folderBox.ItemContainerGenerator.ContainerFromIndex(2);
+            var folderPeer = UIElementAutomationPeer.CreatePeerForElement(folderItem);
+            Require(folderPeer?.GetName() == "收藏", "分类下拉项的辅助功能名称与显示的文件夹名称一致");
+            folderBox.IsDropDownOpen = false;
+            folderBox.SelectedIndex = 2;
+            Require(ReadVisibleSkinIds(list).SequenceEqual([ayanami.Id], StringComparer.OrdinalIgnoreCase),
+                "自建文件夹只显示该文件夹的皮肤");
+            folderBox.SelectedIndex = 1;
+            Require(ReadVisibleSkinIds(list).SequenceEqual([saya.Id], StringComparer.OrdinalIgnoreCase),
+                "未分类只显示没有文件夹归属的皮肤");
+            folderBox.SelectedIndex = 0;
+            list.SelectedIndex = 0;
             var itemStyle = list.ItemContainerStyle
                 ?? throw new InvalidOperationException("皮肤卡片没有直接列表样式。");
             var dragDown = itemStyle.Setters.OfType<EventSetter>()
@@ -174,13 +196,17 @@ internal static class BetaWorkspaceChecks
                 return window.ActualWidth >= 959 && window.ActualHeight >= 639 &&
                        Find<Grid>(window, "PreviewViewport").ActualHeight > 0;
             }, "主窗口最小 960×640 尺寸完成布局");
-            var entryNames = new[] { "SupportAuthorButton", "MarketEntryButton", "UpdateEntryButton", "SettingsEntryButton" };
+            var entryNames = new[] { "MarketEntryButton", "AppMenuButton" };
             var entryBounds = entryNames.Select(name => GetBounds(window, Find<Button>(window, name))).ToArray();
             Require(entryNames.All(name => Find<Button>(window, name).IsVisible) &&
                     Find<TextBlock>(window, "AppVersionLabel").IsVisible &&
                     entryBounds.All(bounds => IsWithinBounds(bounds, new Rect(0, 0, window.ActualWidth, window.ActualHeight))) &&
                     !entryBounds.Where((bounds, index) => entryBounds.Skip(index + 1).Any(bounds.IntersectsWith)).Any(),
-                "最小窗口的版本标签与支持作者、市场、更新、设置入口均完整且不重叠");
+                "最小窗口的版本标签、市场和应用菜单均完整且不重叠");
+            var appActions = Find<Button>(window, "AppMenuButton").ContextMenu.Items.OfType<MenuItem>().ToArray();
+            Require(appActions.Select(item => item.Name).SequenceEqual(
+                    ["SettingsEntryButton", "UpdateEntryButton", "AnnouncementButton", "SupportAuthorButton"]),
+                "应用菜单保留设置、更新、公告和提出建议入口");
             Require(Find<Button>(window, "SelectRuntimeTargetButton").IsVisible,
                 "连接区保留‘选择窗口’入口");
             await Program.SaveManagerWindowScreenshotAsync(
@@ -238,6 +264,7 @@ internal static class BetaWorkspaceChecks
             var previewBounds = GetBounds(window, previewContainer);
             var viewportBounds = GetBounds(window, previewViewport);
             var metadataBounds = GetBounds(window, selectedMetadata);
+            var previewStatus = Find<TextBlock>(window, "PreviewStatus");
             if (currentRenderer is null || ReferenceEquals(currentRenderer, oldRenderer) ||
                 currentBrowser is null || ReferenceEquals(currentBrowser, oldBrowser) ||
                 currentBrowser.CoreWebView2 is null ||
@@ -247,7 +274,7 @@ internal static class BetaWorkspaceChecks
                 previewRow.ActualHeight <= 0 || previewViewport.ActualHeight < previewViewport.MinHeight - 1 ||
                 !previewViewport.IsVisible ||
                 !IsWithinBounds(viewportBounds, previewBounds) || previewBounds.Bottom > metadataBounds.Top + 1 ||
-                Find<TextBlock>(window, "PreviewStatus").Text != "预览草稿 · 点击组件可切换编辑目标" ||
+                previewStatus.Text != "预览草稿 · 点击组件可切换编辑目标" || previewStatus.Opacity < 0.99 ||
                 editor.Visibility != Visibility.Visible)
             {
                 return false;
@@ -265,18 +292,22 @@ internal static class BetaWorkspaceChecks
                 return false;
             }
 
-            var pageJson = await currentBrowser.CoreWebView2.ExecuteScriptAsync("""
-                (() => `${document.documentElement.getAttribute('data-skin-preview-mode') || ''}:${
-                  document.querySelector('[data-fixture-page="task"]') ? 'conversation' : 'home'
-                }`)()
+            var pageJson = await currentRenderer.ExecuteScriptAsync($$"""
+                (() => document.documentElement.dataset.skinPreviewMode === 'package' &&
+                  document.documentElement.dataset.fixturePage === 'home' &&
+                  innerWidth === {{PreviewDocumentBuilder.CanvasWidth}} && innerHeight === {{PreviewDocumentBuilder.CanvasHeight}})()
                 """);
-            return JsonSerializer.Deserialize<string>(pageJson) == "package:home" &&
+            return pageJson == "true" &&
                    await currentRenderer.ExecuteScriptAsync(
                        "window.__SKIN_MANAGER_COMPONENT_PICKER__?.enabled === true;") == "true";
         }, "重开后重建 WebView2 并恢复 Ayanami 草稿");
         var renderer = GetRenderer(window);
         Require(await renderer.ExecuteScriptAsync("window.__SKIN_MANAGER_COMPONENT_PICKER__?.enabled === true;") == "true",
             "重开后的预览仍启用草稿组件选择");
+        await Program.SaveManagerWindowScreenshotAsync(
+            window,
+            Find<WebView2>(window, "PreviewBrowser"),
+            Path.Combine(Program.FindTestOutputDirectory(), "beta2-main-preview-draft-reopened-1240x840.png"));
         Find<Button>(editor, "CancelButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await WaitUntilAsync(() => editor.Visibility == Visibility.Collapsed, "取消草稿并回到皮肤库");
     }
@@ -302,7 +333,7 @@ internal static class BetaWorkspaceChecks
         try
         {
             await WaitForMainPreviewAsync(window, "设置迁移用主窗口加载");
-            Find<Button>(window, "SettingsEntryButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Find<MenuItem>(window, "SettingsEntryButton").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             var settings = await WaitForSettingsWindowAsync(window);
             Require(settings.Title == "设置" &&
                     Find<TabItem>(settings, "GeneralTab").Header?.ToString() == "常规" &&
@@ -406,13 +437,13 @@ internal static class BetaWorkspaceChecks
                 "缓存中的旧连接状态",
                 true,
                 1);
-            await InvokeTaskAsync(window, "RefreshRuntimeStatusAsync");
+            await InvokeTaskAsync(window, "RefreshRuntimeStatusAsync", true);
             Require(Find<TextBlock>(window, "RuntimeStatusText").Text == "本次操作未完成" &&
                     Find<TextBlock>(window, "RuntimeStatusMessage").Text == operationError,
                 "被动 oldConnected 状态不覆盖本次操作错误状态和原因");
 
             pollStatus = new RuntimeStatus(RuntimeStatusState.Stopped, null, null, "目标已断开", false);
-            await InvokeTaskAsync(window, "RefreshRuntimeStatusAsync");
+            await InvokeTaskAsync(window, "RefreshRuntimeStatusAsync", true);
             Require(Find<TextBlock>(window, "RuntimeStatusText").Text == "未连接" &&
                     Find<TextBlock>(window, "RuntimeStatusMessage").Text == operationError,
                 "真实断开状态可更新，同时保留本次操作结果直到新操作开始");

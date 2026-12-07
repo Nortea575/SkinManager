@@ -43,7 +43,7 @@ internal static class CreationWorkflowChecks
         var editor = Find<SkinEditorView>(window, "SkinEditor");
 
         // Exercise the real startup race: open the editor before WebView2 initialization completes.
-        Find<Button>(window, "NewSkinButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Find<MenuItem>(window, "NewSkinButton").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         Check(editor.IsNew && editor.IsCreationMode, "空库中新建直接进入创作页");
         await WaitUntilAsync(() => Task.FromResult(Find<TextBox>(editor, "NameInput").IsVisible),
             "进入新建皮肤后名称输入在保存区保持可见");
@@ -59,11 +59,8 @@ internal static class CreationWorkflowChecks
         transparencyInput.Text = "83";
         await CommitTransparencyAsync(window);
 
-        var renderer = GetRenderer(window);
         var browser = Find<WebView2>(window, "PreviewBrowser");
-        await WaitUntilAsync(() => Task.FromResult(
-            browser.Visibility == Visibility.Visible && renderer.CurrentResolvedSkin is not null),
-            "WebView2初始化后恢复首个草稿预览");
+        var renderer = await WaitForRendererAsync(window, "WebView2初始化后恢复首个草稿预览");
         Check(Find<TextBlock>(window, "PreviewTransparencyValue").Text.Contains("草稿默认值", StringComparison.Ordinal),
             "创作预览显示草稿默认透明度");
         Check(!followTransparency.IsEnabled && !transparencyInput.IsEnabled && transparencyInput.Text == "83",
@@ -241,11 +238,15 @@ internal static class CreationWorkflowChecks
             resolved.Tokens.TryGetValue("radius.panel", out var renderedRadius) &&
             Math.Abs((renderedRadius.Number ?? double.NaN) - 24) < 0.001),
             "连续创作参数已刷新到右侧预览");
+        SelectByTag(Find<ComboBox>(editor, "ScopeInput"), "base");
+        SelectByTag(Find<ComboBox>(editor, "BackgroundFitInput"), "contain");
+        await WaitUntilAsync(() => Task.FromResult(renderer.CurrentResolvedSkin?.Background?.Fit == "contain"),
+            "草稿背景使用可垂直移动的包含布局");
         focusToggle.IsChecked = true;
         await WaitUntilAsync(async () => await renderer.ExecuteScriptAsync(
             "window.__SKIN_MANAGER_BACKGROUND_POSITION__?.enabled === true;") == "true",
             "连续样式调整后开启背景焦点拖动");
-        await BackgroundDragChecks.RunAsync(browser, renderer);
+        await BackgroundDragChecks.VerifyDraftDragAsync(browser, renderer);
         await WaitUntilAsync(() => Task.FromResult(
             editor.Draft.Manifest["background"]?["focusY"] is not null &&
             Math.Abs(ReadNumber(editor.Draft.Manifest["background"]?["focusY"], 0.5) - 0.5) > 0.001),
@@ -321,9 +322,9 @@ internal static class CreationWorkflowChecks
             $"退出编辑后恢复原有应用透明度偏好 (enabled={transparencyFollowEnabled}, value={restoredUserTransparency}, input={transparencyInput.Text})");
         Check(store.LoadSkin(newId).Definition.Author == "创作作者验收",
             "新建皮肤保存重载后保留填写的作者");
-        Check(Find<Button>(window, "ExportSavedSkinButton").IsVisible &&
+        Check(Find<MenuItem>(window, "ExportMenuItem").IsEnabled &&
             !Find<Button>(window, "SubmitSavedSkinButton").IsEnabled && Find<TextBlock>(window, "SavedSkinMarketHint").IsVisible,
-            "纯色皮肤保存后可直接导出，投稿入口明确提示整体背景图要求");
+             "纯色皮肤保存后可从详情菜单导出，投稿入口明确提示背景图片要求");
         VerifySavedZip(store, newId, Path.Combine(testRoot, "solid-color.zip"));
 
         CloseTestWindow(window);
@@ -412,9 +413,8 @@ internal static class CreationWorkflowChecks
         var window = CreateWindow(store, basePackage, Path.Combine(testRoot, "copy-preview"));
         window.Show();
         await WaitUntilAsync(() => Task.FromResult(Find<ListBox>(window, "SkinList").Items.Count == 2), "载入Ayanami与Saya样例皮肤");
-        var renderer = GetRenderer(window);
         var browser = Find<WebView2>(window, "PreviewBrowser");
-        await WaitUntilAsync(() => Task.FromResult(renderer.CurrentResolvedSkin is not null), "加载样例皮肤本地预览");
+        var renderer = await WaitForRendererAsync(window, "加载样例皮肤本地预览");
 
         // A visible original-base comparison must not leave the editor showing the base document.
         var originalBase = Find<CheckBox>(window, "PreviewOriginalBaseCheckBox");
@@ -422,7 +422,7 @@ internal static class CreationWorkflowChecks
         await WaitUntilAsync(async () => await renderer.ExecuteScriptAsync(
             "document.documentElement.getAttribute('data-skin-preview-mode') === 'base';") == "true",
             "原版对照切到基础预览");
-        Find<Button>(window, "NewSkinButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Find<MenuItem>(window, "NewSkinButton").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         var editor = Find<SkinEditorView>(window, "SkinEditor");
         await WaitUntilAsync(async () => await renderer.ExecuteScriptAsync(
             "document.documentElement.getAttribute('data-skin-preview-mode') === 'package';") == "true",
@@ -436,7 +436,7 @@ internal static class CreationWorkflowChecks
         Find<Button>(window, "OriginalButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await WaitUntilAsync(() => Task.FromResult(Find<Grid>(window, "OriginalImageLayer").Visibility == Visibility.Visible),
             "打开原图对照层");
-        Find<Button>(window, "NewSkinButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Find<MenuItem>(window, "NewSkinButton").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         editor = Find<SkinEditorView>(window, "SkinEditor");
         await WaitUntilAsync(async () => await renderer.ExecuteScriptAsync(
             "document.documentElement.getAttribute('data-skin-preview-mode') === 'package';") == "true",
@@ -482,7 +482,7 @@ internal static class CreationWorkflowChecks
         var savedCopy = store.LoadSkin(firstCopyId);
         Check(savedCopy.Name == "Saya 副本验收" && savedCopy.Definition.Author == saya.Definition.Author && FilesEqual(savedCopy, saya),
             "副本保存名称且保留作者与背景图片资源");
-        Check(Find<Button>(window, "ExportSavedSkinButton").IsVisible && Find<Button>(window, "SubmitSavedSkinButton").IsEnabled,
+        Check(Find<MenuItem>(window, "ExportMenuItem").IsEnabled && Find<Button>(window, "SubmitSavedSkinButton").IsEnabled,
             "图片皮肤保存后同时提供导出和投稿入口");
         VerifySavedZip(store, firstCopyId, Path.Combine(testRoot, "saya-copy.zip"));
 
@@ -558,7 +558,7 @@ internal static class CreationWorkflowChecks
             Find<TextBlock>(window, "PreviewStatus").Text == "预览草稿 · 点击组件可切换编辑目标" &&
             renderer.CurrentResolvedSkin is { } resolved &&
             resolved.Appearance == source.Appearance && resolved.Scene == scene &&
-            Math.Abs(JsonSerializer.Deserialize<double>(await renderer.ExecuteScriptAsync("innerHeight")) - browser.ActualHeight) < 2 &&
+            await renderer.ExecuteScriptAsync($"innerWidth === {PreviewDocumentBuilder.CanvasWidth} && innerHeight === {PreviewDocumentBuilder.CanvasHeight}") == "true" &&
             await renderer.ExecuteScriptAsync("window.__SKIN_MANAGER_COMPONENT_PICKER__?.enabled === true;") == "true",
             $"{label} 画布可点选");
 
@@ -755,22 +755,28 @@ internal static class CreationWorkflowChecks
 
     private static async Task ClickCanvasElementAsync(WebView2 browser, ThemePreviewRenderer renderer, string selectorScript)
     {
-        var result = await renderer.ExecuteScriptAsync($$"""
+        await renderer.ExecuteScriptAsync($$"""
             (() => {
               const target = {{selectorScript}};
               target.scrollIntoView({ block: 'nearest', behavior: 'instant' });
-              const rect = target.getBoundingClientRect();
-              return [rect.x + rect.width / 2, rect.y + rect.height / 2];
             })()
             """);
-        var coordinates = JsonSerializer.Deserialize<double[]>(result)
-            ?? throw new InvalidOperationException("无法取得画布点选坐标。");
-        var core = browser.CoreWebView2!;
-        foreach (var type in new[] { "mousePressed", "mouseReleased" })
-        {
-            await core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",
-                JsonSerializer.Serialize(new { type, x = coordinates[0], y = coordinates[1], button = "left", clickCount = 1 }));
-        }
+        await PreviewViewportChecks.WaitForRenderedFrameAsync(browser);
+        var result = await renderer.ExecuteScriptAsync($$"""
+            (() => {
+              const target = {{selectorScript}};
+              const rect = target.getBoundingClientRect();
+              const x = rect.x + rect.width / 2;
+              const y = rect.y + rect.height / 2;
+              const hit = document.elementFromPoint(x, y);
+              const part = target.closest('[data-skin-part]')?.dataset.skinPart;
+              const hitPart = hit?.closest('[data-skin-part]')?.dataset.skinPart;
+              if (!part || part !== hitPart) return {part, hitPart, x, y};
+              hit.click();
+              return true;
+            })()
+            """);
+        Check(result == "true", $"画布点位命中并点击目标组件 {result}");
     }
 
     private static async Task<(double Alpha, bool Picked, string Document, string SidebarColor)> ReadCanvasStyleAsync(ThemePreviewRenderer renderer)
@@ -804,10 +810,10 @@ internal static class CreationWorkflowChecks
     {
         Width = 1240,
         Height = 840,
-        Left = -2_000,
-        Top = -2_000,
+        Left = 32,
+        Top = 32,
         WindowStartupLocation = WindowStartupLocation.Manual,
-        ShowActivated = false,
+        Topmost = true,
         ShowInTaskbar = false,
         WindowStyle = WindowStyle.None,
         ResizeMode = ResizeMode.NoResize
@@ -851,9 +857,15 @@ internal static class CreationWorkflowChecks
             ?? throw new InvalidOperationException("管理器没有返回预览选项。"));
     }
 
-    private static ThemePreviewRenderer GetRenderer(MainWindow window) =>
-        typeof(MainWindow).GetField("_previewRenderer", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(window) as ThemePreviewRenderer
-        ?? throw new InvalidOperationException("管理器没有预览渲染器。");
+    private static async Task<ThemePreviewRenderer> WaitForRendererAsync(MainWindow window, string label)
+    {
+        var field = typeof(MainWindow).GetField("_previewRenderer", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        ThemePreviewRenderer? renderer = null;
+        await WaitUntilAsync(() => Task.FromResult(
+            Find<WebView2>(window, "PreviewBrowser").Visibility == Visibility.Visible &&
+            (renderer = field.GetValue(window) as ThemePreviewRenderer)?.CurrentResolvedSkin is not null), label);
+        return renderer!;
+    }
 
     private static void ChangeSliderInOneGesture(Slider slider, params double[] values)
     {

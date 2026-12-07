@@ -10,14 +10,14 @@
   <a href="https://github.com/Nortea575/SkinManager/releases/latest">下载正式版</a> ·
   <a href="https://github.com/Nortea575/SkinManager/releases">查看全部版本</a> ·
   <a href="#快速开始">快速开始</a> ·
-  <a href="https://blog.ancimen.top/?page_id=39">皮肤市场</a> ·
+  <a href="https://ancimen.top/market">皮肤市场</a> ·
   <a href="CHANGELOG.md">更新日志</a> ·
   <a href="CHANGELOG.en.md">Changelog (English)</a>
 </p>
 
 SkinManager 让你为 Codex 桌面版更换背景、颜色与透明度，并在应用前预览效果。你可以从皮肤市场下载现成主题，也可以从一张图片或纯色背景开始，制作自己的皮肤。
 
-**1.1.6 正式版**支持 Skin v2，同一款皮肤可包含浅色和深色外观。你也可以在关闭窗口后从托盘切换外观，或在管理器中查看市场公告。本版修复了新版 ChatGPT 模式下助手文字颜色未跟随皮肤的问题。[更新日志](CHANGELOG.md)
+**2.0.0** 已接入 Ancimen 新站。你可以用文件夹整理本地皮肤，在不同窗口大小下预览完整构图，也可以解压便携包单独试用。[更新日志](CHANGELOG.md)
 
 ## 效果展示
 
@@ -37,7 +37,7 @@ SkinManager 让你为 Codex 桌面版更换背景、颜色与透明度，并在�
 
 ## 主要功能
 
-- **皮肤管理**：搜索皮肤，直接拖动卡片调整顺序，导入文件夹或 ZIP，导出备份并删除不再使用的皮肤。
+- **皮肤管理**支持自建分类文件夹、跨文件夹搜索、拖动排序，以及文件夹或 ZIP 的导入导出。
 - **快速创作**：使用 PNG、JPG、JPEG 或 GIF 背景（保留 GIF 动画），也可从纯色或已有皮肤开始，调整整体配色、透明度、圆角与背景位置。
 - **画布编辑**支持在预览中点选输入面板、侧栏或消息，直接调整所选组件的颜色、透明度和圆角。
 - **自由调色**：通过色相环与饱和度、明度区域调整颜色，支持 HEX、RGB 和颜色透明度；实时预览，确认或取消整次调整。
@@ -80,7 +80,7 @@ SkinManager 让你为 Codex 桌面版更换背景、颜色与透明度，并在�
 
 市场投稿需要至少一张背景图片。Skin v2 可以使用共用背景，也可以为每种外观指定图片。纯色皮肤可以在本地保存、应用和导出。
 
-市场中的 Skin v2 皮肤需要 SkinManager **1.1.6** 或更新版本。SkinManager 1.1.6 也可以导入已有的 v1 皮肤。
+SkinManager 2.0.0 可导入 Skin v1 和 v2 皮肤，并在市场中显示每款作品的最低管理器版本。
 
 ![皮肤市场界面示例：登录注册、搜索和皮肤封面](docs/images/market.png)
 
@@ -100,8 +100,8 @@ SkinManager 让你为 Codex 桌面版更换背景、颜色与透明度，并在�
 
 ### 安装与应用皮肤
 
-1. 打开 [GitHub Releases](https://github.com/Nortea575/SkinManager/releases)，选择正式版或测试版，下载 Windows x64 安装包并安装。
-2. 打开“皮肤市场”下载皮肤，或通过“导入皮肤”导入已有文件夹或 ZIP。
+1. 使用 Windows x64 安装包，或把便携 ZIP 完整解压到可写目录，双击 `SkinManager.exe`。便携版将皮肤保存在同目录的 `skin`，将设置和浏览器缓存保存在 `data`。
+2. 打开“皮肤市场”下载皮肤，或通过“添加”导入已有文件夹或 ZIP。
 3. 选择要使用的皮肤，点击“启动并应用”。管理器会等待调试连接就绪并应用所选皮肤；如果检测到已运行的普通版 Codex，可按提示确认退出该实例并切换到调试模式。
 4. 应用双模式皮肤后，可在应用区选择“跟随客户端”“浅色”或“深色”。仅提供一种外观的皮肤会使用该外观。
 5. 需要恢复原生外观时，点击“恢复原生”。
@@ -110,7 +110,7 @@ SkinManager 让你为 Codex 桌面版更换背景、颜色与透明度，并在�
 
 ### 制作自己的皮肤
 
-1. 点击“新建皮肤”，选择或拖入背景图片，也可以直接使用纯色背景。
+1. 点击“添加 → 新建皮肤”，选择或拖入背景图片，也可以直接使用纯色背景。
 2. 在“整体”选择浅色或深色，再调整主色、面板透明度和圆角。
 3. 要为同一款皮肤制作另一种外观，点击“添加浅色外观”或“添加深色外观”。在精细编辑中选择对应的写入范围，调整这档的背景、颜色和组件。
 4. 需要单独修改一个组件时，在右侧预览点选它，并在左侧调整对应属性。
@@ -144,6 +144,8 @@ Magpie 修改 `~/.codex/config.toml` 中的模型配置后启动普通 Codex。�
 
 直接拖动皮肤卡片调整顺序，重启后仍会保留。新导入或创建的皮肤追加到末尾，排序不会改写皮肤包。搜索期间暂停排序，清空搜索后即可继续调整。
 
+在“添加”里新建、重命名或删除分类文件夹。选中皮肤后用“更多 → 移动到文件夹”归类，搜索框会查找所有分类。删除分类会将其中的皮肤移回“未分类”。皮肤文件始终保存在原来的 `skin/<id>` 目录。
+
 ### 管理器外观
 
 在“设置”中选择夜间或白昼模式，即时切换并在重启后保留。此选项控制管理器窗口、菜单和提示，皮肤内容及预览外观继续按作品和预览选项显示。
@@ -152,7 +154,7 @@ Magpie 修改 `~/.codex/config.toml` 中的模型配置后启动普通 Codex。�
 
 在“设置 → 常规”开启“关闭窗口时留在系统托盘”。关闭窗口后，单击托盘图标可切换所选皮肤的浅色和深色，或点恢复图标返回主窗口。右键托盘图标可退出管理器。
 
-点击主窗口顶部的“公告”读取市场网站发布的信息。每次重新打开公告会读取一次。
+点击主窗口的“应用菜单 → 公告”读取市场网站发布的信息。每次重新打开公告会读取一次。
 
 ### 透明度与预览
 
@@ -190,7 +192,7 @@ dotnet build .\SkinManager.sln -c Release --no-restore
 <details>
 <summary>构建安装包</summary>
 
-还需安装 Inno Setup 6.7.4，并将 `ISCC.exe` 所在目录加入 `PATH`。在仓库根目录执行：
+安装 Inno Setup，并将 `ISCC.exe` 所在目录加入 `PATH`。在仓库根目录执行
 
 ```powershell
 dotnet publish .\src\SkinManager.Desktop\SkinManager.Desktop.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o .\artifacts\publish\desktop
@@ -198,13 +200,13 @@ dotnet publish .\src\SkinManager.Agent\SkinManager.Agent.csproj -c Release -r wi
 .\build\Build-Installer.ps1
 ```
 
-安装包输出到 `artifacts/release`。如果编译器未加入 `PATH`，可为 [build/Build-Installer.ps1](build/Build-Installer.ps1) 传入 `-CompilerPath` 参数指定 `ISCC.exe`。
+Setup 安装包和 Windows x64 便携 ZIP 输出到 `artifacts/release`。如果编译器未加入 `PATH`，可给构建脚本传入 `-CompilerPath` 指定 `ISCC.exe`。[构建脚本](build/Build-Installer.ps1)
 
 </details>
 
 ## 反馈与贡献
 
-欢迎通过 [GitHub Issues](https://github.com/Nortea575/SkinManager/issues) 反馈问题，或通过 **Pull Request** 贡献改进。登录皮肤市场账号后，可在软件内依次打开“提出建议 → 反馈”，或在网站“我的投稿”旁点击“反馈”，填写标题和内容。可附上一个不超过 5 MiB 的 PNG、JPEG 截图或 TXT、LOG 文本文件。邮件会附带账号信息和来源。软件内提交还会附上 SkinManager 版本，并使用账号邮箱作为回复地址。
+登录市场账号后，打开“应用菜单 → 提出建议 → 反馈”，填写标题和内容。可附上一个不超过 5 MiB 的 PNG、JPEG 截图或 TXT、LOG 文本文件。也欢迎通过 GitHub 反馈问题或贡献改进。[GitHub Issues](https://github.com/Nortea575/SkinManager/issues)
 
 反馈问题时，请提供 SkinManager 版本、Codex 版本、皮肤名称和复现步骤，便于定位。
 
@@ -212,7 +214,7 @@ dotnet publish .\src\SkinManager.Agent\SkinManager.Agent.csproj -c Release -r wi
 
 作者：**Ancimen**。
 
-SkinManager 免费分发。支持项目开发可访问[赞助页](https://blog.ancimen.top/?page_id=170)，或在软件内打开“提出建议 → 支持作者”。
+SkinManager 免费分发。支持项目开发可在软件内打开“应用菜单 → 提出建议 → 支持作者”。[赞助页](https://ancimen.top/support)
 
 官方皮肤由 Ancimen 发布，**保留所有权利**。第三方皮肤及素材遵循各自的授权声明。
 

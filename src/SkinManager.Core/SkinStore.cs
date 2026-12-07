@@ -5,6 +5,9 @@ namespace SkinManager.Core;
 public sealed class SkinStore
 {
     private static readonly StringComparer IdComparer = StringComparer.OrdinalIgnoreCase;
+    private readonly object _catalogLock = new();
+    private IReadOnlyList<SkinCatalogEntry>? _catalog;
+    private string? _catalogWarning;
 
     public SkinStore(string skinsDirectory)
     {
@@ -77,6 +80,29 @@ public sealed class SkinStore
 
     public IReadOnlyList<SkinCatalogEntry> GetCatalog()
     {
+        lock (_catalogLock)
+        {
+            if (_catalog is null)
+            {
+                _catalog = ReadCatalog();
+                _catalogWarning = LastLoadWarning;
+            }
+
+            LastLoadWarning = _catalogWarning;
+            return _catalog;
+        }
+    }
+
+    public void InvalidateCatalog()
+    {
+        lock (_catalogLock)
+        {
+            _catalog = null;
+        }
+    }
+
+    private IReadOnlyList<SkinCatalogEntry> ReadCatalog()
+    {
         LastLoadWarning = null;
         if (!Directory.Exists(SkinsDirectory))
         {
@@ -113,7 +139,7 @@ public sealed class SkinStore
         }
 
         SetUnreadableWarning(unreadableCount, firstUnreadableName);
-        return entries.OrderBy(entry => entry.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
+        return Array.AsReadOnly(entries.OrderBy(entry => entry.Name, StringComparer.CurrentCultureIgnoreCase).ToArray());
     }
 
     public SkinPackage LoadSkin(string id)
@@ -196,25 +222,29 @@ public sealed class SkinStore
     {
         ArgumentNullException.ThrowIfNull(package);
         ValidateId(package.Id);
-        CommitPackage(package, replaceExisting);
+        lock (_catalogLock)
+        {
+            _catalog = null;
+            CommitPackage(package, replaceExisting);
+        }
     }
 
     public void Delete(string id)
     {
         ValidateId(id);
-        var directory = GetSkinDirectory(id);
-        if (!Directory.Exists(directory) && !File.Exists(directory))
+        lock (_catalogLock)
         {
-            return;
+            _catalog = null;
+            var directory = GetSkinDirectory(id);
+            if (Directory.Exists(directory))
+            {
+                SafeDeleteTree(directory);
+            }
+            else if (File.Exists(directory))
+            {
+                File.Delete(directory);
+            }
         }
-
-        if (File.Exists(directory) && !Directory.Exists(directory))
-        {
-            File.Delete(directory);
-            return;
-        }
-
-        SafeDeleteTree(directory);
     }
 
     public void ExportZip(string id, string destinationPath, bool overwriteExisting = false)

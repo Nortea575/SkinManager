@@ -16,7 +16,7 @@ public sealed partial class SkinMarketClient : IDisposable
     public const string GifMinimumManagerVersion = "1.1.4";
     public const string SkinV2MinimumManagerVersion = "1.1.6";
     private const int MaxCatalogBytes = 1024 * 1024;
-    private static readonly Uri SiteRoot = new("https://blog.ancimen.top/");
+    public static Uri SiteOrigin { get; } = new("https://ancimen.top/");
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan DownloadTimeout = TimeSpan.FromSeconds(90);
     private readonly HttpClient _httpClient;
@@ -76,9 +76,9 @@ public sealed partial class SkinMarketClient : IDisposable
         }
 
         sort = string.IsNullOrWhiteSpace(sort) ? "latest" : sort.Trim();
-        if (sort is not ("latest" or "likes"))
+        if (sort is not ("latest" or "likes" or "downloads"))
         {
-            throw new ArgumentException(AppLocalization.Get("排序方式只能是 latest 或 likes。"), nameof(sort));
+            throw new ArgumentException(AppLocalization.Get("排序方式只能是 latest、likes 或 downloads。"), nameof(sort));
         }
 
         tag = string.IsNullOrWhiteSpace(tag) ? null : tag.Trim();
@@ -89,7 +89,6 @@ public sealed partial class SkinMarketClient : IDisposable
 
         var queryParts = new List<string>
         {
-            $"rest_route={Uri.EscapeDataString("/skin-manager/v1/skins")}",
             $"page={page.ToString(CultureInfo.InvariantCulture)}",
             $"per_page={perPage.ToString(CultureInfo.InvariantCulture)}",
             $"sort={Uri.EscapeDataString(sort)}"
@@ -109,7 +108,7 @@ public sealed partial class SkinMarketClient : IDisposable
             queryParts.Add($"tag={Uri.EscapeDataString(tag)}");
         }
 
-        var uri = new Uri(SiteRoot, "/?" + string.Join('&', queryParts));
+        var uri = new Uri(SiteOrigin, "/api/v1/skins?" + string.Join('&', queryParts));
         using var operationCancellation = CreateOperationCancellation(cancellationToken);
         try
         {
@@ -184,11 +183,11 @@ public sealed partial class SkinMarketClient : IDisposable
 
         var uri = ValidateSameOrigin(item.EffectiveThumbnailUrl, "封面缩略图");
         var path = Uri.UnescapeDataString(uri.AbsolutePath);
-        if (!path.StartsWith("/wp-content/uploads/", StringComparison.OrdinalIgnoreCase) ||
-            !(path.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ||
-              path.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) ||
-              path.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase)) ||
-            path.Split('/').Any(segment => segment is "." or ".."))
+        if ((!path.StartsWith("/media/", StringComparison.Ordinal) &&
+             !path.StartsWith($"/market/{item.Id}/cover/", StringComparison.Ordinal)) ||
+            !string.IsNullOrEmpty(uri.Query) ||
+            Path.GetExtension(path).ToLowerInvariant() is not (".webp" or ".png" or ".jpg" or ".jpeg" or ".gif") ||
+            path.Split('/').Any(segment => segment is "." or "..") || path.Contains('\\'))
         {
             throw new InvalidDataException(AppLocalization.Get("市场封面缩略图地址无效。"));
         }
@@ -395,22 +394,7 @@ public sealed partial class SkinMarketClient : IDisposable
 
     private async Task<HttpResponseMessage> SendAsync(Uri uri, CancellationToken cancellationToken)
     {
-        uri = MarketLanguageUri.ForPublicRest(uri);
-        using var request = new HttpRequestMessage(HttpMethod.Get, uri);
-        request.Version = HttpVersion.Version20;
-        request.VersionPolicy = HttpVersionPolicy.RequestVersionOrLower;
-        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-        var session = CaptureCurrentSession();
-        if (session.CookieHeader is not null)
-        {
-            request.Headers.TryAddWithoutValidation("Cookie", session.CookieHeader);
-        }
-
-        if (session.Nonce is not null)
-        {
-            request.Headers.TryAddWithoutValidation("X-WP-Nonce", session.Nonce);
-        }
-
+        using var request = NewRequest(HttpMethod.Get, uri, session: null);
         var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
             .ConfigureAwait(false);
         if ((int)response.StatusCode is >= 300 and < 400)
@@ -425,7 +409,7 @@ public sealed partial class SkinMarketClient : IDisposable
             {
                 var errorBody = await ReadBoundedAsync(response, MaxCatalogBytes, cancellationToken)
                     .ConfigureAwait(false);
-                throw CreateHttpException(response.StatusCode, errorBody, session);
+                throw CreateHttpException(response.StatusCode, errorBody, session: null);
             }
         }
 
@@ -571,12 +555,12 @@ public sealed partial class SkinMarketClient : IDisposable
 
         return new SkinMarketItem(
             id,
-            RequiredString(element, "name", 120),
+            RequiredString(element, "name", 255),
             RequiredString(element, "version", 64),
             appearance,
             OptionalString(element, "description", 2000),
-            OptionalString(element, "author", 160),
-            OptionalString(element, "licenseNotes", 1000),
+            OptionalString(element, "author", 2000),
+            OptionalString(element, "licenseNotes", 10000),
             OptionalNullableString(element, "previewUrl", 2048),
             RequiredString(element, "downloadUrl", 2048),
             RequiredString(element, "sha256", 64),
@@ -586,7 +570,7 @@ public sealed partial class SkinMarketClient : IDisposable
             OptionalString(element, "updatedAt", 64),
             OptionalNullableString(element, "thumbnailUrl", 2048),
             OptionalString(element, "fullDescription", 20_000),
-            OptionalString(element, "submitter", 160),
+            OptionalString(element, "submitter", 250),
             ReadTags(element, "tags"),
             OptionalNullableString(element, "detailUrl", 2048),
             OptionalInt32(element, "likeCount"),
@@ -711,9 +695,8 @@ public sealed partial class SkinMarketClient : IDisposable
     private static Uri ValidateDownloadUri(string raw, string skinId)
     {
         var uri = ValidateSameOrigin(raw, "皮肤包");
-        var route = GetQueryValue(uri, "rest_route");
-        var expectedRoute = $"/skin-manager/v1/skins/{skinId}/download";
-        if (uri.AbsolutePath != "/" || !string.Equals(route, expectedRoute, StringComparison.Ordinal))
+        ValidateSkinId(skinId);
+        if (uri.AbsolutePath != $"/api/v1/skins/{skinId}/download" || uri.Query.Length != 0)
         {
             throw new InvalidDataException(AppLocalization.Get("市场皮肤包地址与当前条目不匹配。"));
         }
@@ -723,54 +706,20 @@ public sealed partial class SkinMarketClient : IDisposable
 
     private static Uri ValidateSameOrigin(string raw, string purpose)
     {
-        Uri? uri = null;
-        if (Uri.TryCreate(raw, UriKind.Absolute, out var absoluteUri))
-        {
-            uri = absoluteUri;
-        }
-        else if (Uri.TryCreate(SiteRoot, raw, out var relativeUri))
-        {
-            uri = relativeUri;
-        }
-
-        if (uri is null)
+        if (!Uri.TryCreate(SiteOrigin, raw, out var uri))
         {
             throw new InvalidDataException(AppLocalization.Format("市场{0}地址无效。", AppLocalization.Get(purpose)));
         }
 
         if (!uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
-            !uri.Host.Equals(SiteRoot.Host, StringComparison.OrdinalIgnoreCase) ||
-            uri.Port != SiteRoot.Port || !string.IsNullOrEmpty(uri.UserInfo) || !string.IsNullOrEmpty(uri.Fragment))
+            !uri.Host.Equals(SiteOrigin.Host, StringComparison.OrdinalIgnoreCase) ||
+            uri.Port != SiteOrigin.Port || !string.IsNullOrEmpty(uri.UserInfo) || !string.IsNullOrEmpty(uri.Fragment))
         {
             throw new InvalidDataException(AppLocalization.Format(
-                "市场{0}地址必须来自 {1} 的 HTTPS 同源地址。", AppLocalization.Get(purpose), SiteRoot.Host));
+                "市场{0}地址必须来自 {1} 的 HTTPS 同源地址。", AppLocalization.Get(purpose), SiteOrigin.Host));
         }
 
         return uri;
-    }
-
-    private static string? GetQueryValue(Uri uri, string name)
-    {
-        string? result = null;
-        foreach (var part in uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
-        {
-            var separator = part.IndexOf('=');
-            var key = separator < 0 ? part : part[..separator];
-            if (!Uri.UnescapeDataString(key).Equals(name, StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            if (result is not null)
-            {
-                return null;
-            }
-
-            var value = separator < 0 ? string.Empty : part[(separator + 1)..];
-            result = Uri.UnescapeDataString(value.Replace('+', ' '));
-        }
-
-        return result;
     }
 
     private static string RequiredString(JsonElement element, string name, int maxLength)

@@ -17,10 +17,24 @@ internal static partial class Program
     private const string SayaPackageResource = "SkinManager.Market.Tests.Resources.Saya.zip";
     private const string GifResource = "SkinManager.Market.Tests.Resources.transparent-animation.gif";
 
-    private static async Task<int> Main()
+    private static async Task<int> Main(string[] args)
     {
         try
         {
+            if (args is ["--live"])
+            {
+                using var live = new SkinMarketClient();
+                var gallery = await live.GetPageAsync(perPage: 50);
+                Check(gallery.Items.Count == gallery.Pagination.Total && gallery.Items.Count > 0, "正式站原生市场目录与条目数量一致");
+                foreach (var entry in gallery.Items)
+                {
+                    var image = await live.GetThumbnailImageAsync(entry);
+                    Check(image is { Length: > 12 } && image.AsSpan(0, 4).SequenceEqual("RIFF"u8) &&
+                          image.AsSpan(8, 4).SequenceEqual("WEBP"u8), $"正式站 WebP：{entry.Id}");
+                }
+                Console.WriteLine($"正式站读取 {gallery.Items.Count} 个 WebP 封面。");
+                return 0;
+            }
             var zipBytes = ReadEmbeddedPackage();
             var package = SkinPackageReader.ReadZipBytes(zipBytes);
             await CatalogContractAsync(package, zipBytes);
@@ -55,13 +69,8 @@ internal static partial class Program
             var gifPackage = SkinPackageReader.ReadZipBytes(gifZipBytes);
             await CommunitySessionAndActionsAsync(gifPackage, gifZipBytes, "1.0.0", "1.1.4");
             await CommunitySessionAndActionsAsync(gifPackage, gifZipBytes, "2.6.0", "2.6.0");
-            await AnonymousCommunityReadAndUnauthenticatedWritesAsync();
-            await RejectInvalidNonceWithoutRetryAsync();
-            await DirectoryNonceExpiryClearsAccountAsync();
-            await RejectCrossOriginAccountConfigAsync();
-            await CancelAccountRefreshAsync();
+            await NativeAuthenticationFailuresAsync();
             await IgnoreLateAccountRefreshAsync();
-            await FeedbackContractAsync();
             Console.WriteLine("市场客户端离线验收通过。");
             return 0;
         }
@@ -87,7 +96,7 @@ internal static partial class Program
         Check(page.Pagination is { Page: 2, PerPage: 50, Total: 68, TotalPages: 2 }, "读取分页数据");
         Check(page.AvailableTags is { Count: 0 }, "旧目录缺少标签列表时按空列表兼容");
         var query = received?.RequestUri?.Query ?? string.Empty;
-        Check(query.Contains("rest_route=%2Fskin-manager%2Fv1%2Fskins", StringComparison.OrdinalIgnoreCase) &&
+        Check(received?.RequestUri?.AbsolutePath == "/api/v1/skins" &&
               query.Contains("page=2", StringComparison.Ordinal) && query.Contains("per_page=50", StringComparison.Ordinal) &&
               query.Contains("appearance=dark", StringComparison.Ordinal) && query.Contains("sort=latest", StringComparison.Ordinal) &&
               query.Contains("q=Ayanami%20%2B%20light", StringComparison.OrdinalIgnoreCase),
@@ -100,11 +109,11 @@ internal static partial class Program
         var json = CreateCatalogJson(item, page: 1, perPage: 12, total: 1, totalPages: 1);
         var root = JsonNode.Parse(json)!.AsObject();
         var entry = root["items"]!.AsArray()[0]!.AsObject();
-        entry["thumbnailUrl"] = "https://blog.ancimen.top/wp-content/uploads/ayanami-thumb.jpg";
+        entry["thumbnailUrl"] = "https://ancimen.top/media/ayanami-thumb.jpg";
         entry["preview"] = new JsonObject { ["html"] = "fake runtime payload that the manager ignores" };
         entry["fullDescription"] = "完整的皮肤说明。\n支持第二段内容。";
         entry["submitter"] = "AyanamiSubmitter";
-        entry["detailUrl"] = "https://blog.ancimen.top/skins/ayanami";
+        entry["detailUrl"] = "https://ancimen.top/market/ayanami";
         entry["tags"] = new JsonArray(new JsonObject { ["id"] = 12, ["name"] = "轻量" });
         entry["likeCount"] = 37;
         entry["downloadCount"] = 3_000_000_000L;
@@ -130,8 +139,8 @@ internal static partial class Program
         Check(parsed.LikeCount == 37 && parsed.CommentCount == 4 && parsed.LikedByMe,
             "读取点赞与评论展示计数");
         Check(parsed.DownloadCount == 3_000_000_000L, "读取超出 Int32 范围的服务器下载量");
-        Check(parsed.EffectiveThumbnailUrl == "https://blog.ancimen.top/wp-content/uploads/ayanami-thumb.jpg" &&
-              parsed.DetailUrl == "https://blog.ancimen.top/skins/ayanami",
+        Check(parsed.EffectiveThumbnailUrl == "https://ancimen.top/media/ayanami-thumb.jpg" &&
+              parsed.DetailUrl == "https://ancimen.top/market/ayanami",
             "读取封面缩略图与网站详情链接");
         var query = received?.RequestUri?.Query ?? string.Empty;
         Check(query.Contains("sort=likes", StringComparison.Ordinal) && query.Contains("tag=12", StringComparison.Ordinal),
@@ -174,7 +183,7 @@ internal static partial class Program
         var zhipu = mixedItems[0]!.DeepClone().AsObject();
         zhipu["id"] = "zhipu";
         zhipu["name"] = "智谱";
-        zhipu["downloadUrl"] = "https://blog.ancimen.top/?rest_route=/skin-manager/v1/skins/zhipu/download";
+        zhipu["downloadUrl"] = "https://ancimen.top/api/v1/skins/zhipu/download";
         zhipu["minManagerVersion"] = string.Empty;
         var sayaEntry = JsonNode.Parse(CreateCatalogJson(sayaItem, page: 2, perPage: 4, total: 11, totalPages: 3))!["items"]![0]!;
         mixedItems.Add(zhipu);
@@ -196,7 +205,7 @@ internal static partial class Program
         var rejectedPage = JsonNode.Parse(CreateCatalogJson(ayaItem, page: 1, perPage: 2, total: 3, totalPages: 2))!.AsObject();
         rejectedPage["items"] = new JsonArray(zhipu.DeepClone(), null);
         using var pagedClient = new SkinMarketClient(new StubHandler(request =>
-            request.RequestUri!.Query.Split('&').Contains("page=2", StringComparer.Ordinal)
+            request.RequestUri!.Query.TrimStart('?').Split('&').Contains("page=2", StringComparer.Ordinal)
                 ? JsonResponse(CreateCatalogJson(sayaItem, page: 2, perPage: 2, total: 3, totalPages: 2))
                 : JsonResponse(rejectedPage.ToJsonString())));
 
@@ -210,8 +219,8 @@ internal static partial class Program
 
     private static Task ValidateDetailUriAsync()
     {
-        var relative = SkinMarketClient.GetDetailUri("/skins/ayanami");
-        Check(relative.AbsoluteUri == "https://blog.ancimen.top/skins/ayanami", "相对详情地址解析为本站 HTTPS 页面");
+        var relative = SkinMarketClient.GetDetailUri("/market/ayanami");
+        Check(relative.AbsoluteUri == "https://ancimen.top/market/ayanami", "相对详情地址解析为本站 HTTPS 页面");
         try
         {
             _ = SkinMarketClient.GetDetailUri("https://evil.example/skins/ayanami");
@@ -229,7 +238,7 @@ internal static partial class Program
     {
         var item = CreateItem(package, zipBytes) with
         {
-            ThumbnailUrl = "https://blog.ancimen.top/wp-content/uploads/ayanami-thumb.jpg"
+            ThumbnailUrl = "https://ancimen.top/media/ayanami-thumb.jpg"
         };
         Uri? requested = null;
         using var client = new SkinMarketClient(new StubHandler(request =>
@@ -488,7 +497,7 @@ internal static partial class Program
         var downloads = 0;
         using var client = new SkinMarketClient(new StubHandler(request =>
         {
-            if (Uri.UnescapeDataString(request.RequestUri!.Query).Contains("/download", StringComparison.Ordinal))
+            if (request.RequestUri!.AbsolutePath.EndsWith("/download", StringComparison.Ordinal))
             {
                 downloads++;
                 return ZipResponse(zipBytes);
@@ -626,8 +635,8 @@ internal static partial class Program
         "离线皮肤测试样例",
         "Ancimen",
         "保留所有权利。",
-        "https://blog.ancimen.top/wp-content/uploads/market-preview.png",
-        $"https://blog.ancimen.top/?rest_route=/skin-manager/v1/skins/{package.Id}/download",
+        "https://ancimen.top/media/market-preview.png",
+        $"https://ancimen.top/api/v1/skins/{package.Id}/download",
         Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant(),
         bytes.LongLength,
         package.Definition.FormatVersion,

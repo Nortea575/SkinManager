@@ -333,7 +333,7 @@ internal static class GifBackgroundChecks
         for (var attempt = 0; attempt < 30; attempt++)
         {
             var result = await renderer.ExecuteScriptAsync("(() => { const image = document.getElementById('skin-manager-original-image'); return !!image && image.complete && image.naturalWidth > 0; })()");
-            if (JsonSerializer.Deserialize<bool>(result))
+            if (result == "true")
             {
                 return;
             }

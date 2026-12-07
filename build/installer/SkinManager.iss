@@ -1,4 +1,9 @@
-#define ProductVersion "1.1.6"
+#ifndef ProductVersion
+  #define ProductVersion "2.0.0"
+#endif
+#ifndef PublishRoot
+  #define PublishRoot "..\..\artifacts\publish\installer-stage"
+#endif
 
 [Setup]
 AppId={{6FBD8E7A-8A61-4DB8-BD4A-4F2E43110B67}
@@ -6,8 +11,8 @@ AppName=SkinManager
 AppVersion={#ProductVersion}
 AppVerName=SkinManager {#ProductVersion}
 AppPublisher=SkinManager
-VersionInfoVersion=1.1.6.0
-VersionInfoProductVersion=1.1.6.0
+VersionInfoVersion={#ProductVersion}.0
+VersionInfoProductVersion={#ProductVersion}.0
 VersionInfoProductTextVersion={#ProductVersion}
 VersionInfoDescription=SkinManager Setup
 ShowLanguageDialog=yes
@@ -63,9 +68,9 @@ chinesesimp.SkinLibraryDeleteIncomplete=未能完整删除皮肤库，仍有文�
 Name: "desktopicon"; Description: "{cm:CreateDesktopShortcut}"; GroupDescription: "{cm:AdditionalShortcuts}"; Flags: unchecked
 
 [Files]
-Source: "..\..\artifacts\publish\installer-stage\SkinManager.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\..\artifacts\publish\installer-stage\SkinManager.Agent.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\..\artifacts\publish\installer-stage\ThirdPartyNotices.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#PublishRoot}\SkinManager.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#PublishRoot}\SkinManager.Agent.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#PublishRoot}\ThirdPartyNotices.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Run]
 Filename: "{app}\SkinManager.exe"; Flags: nowait; Check: IsSkinManagerUpdate

@@ -11,6 +11,7 @@ namespace SkinManager.Desktop;
 
 public partial class App : Application
 {
+    internal const string PreviewBaseVersion = "26.1027.3384.0";
     protected override void OnStartup(StartupEventArgs e)
     {
         AppLocalization.Initialize();
@@ -19,30 +20,25 @@ public partial class App : Application
         UpdateCoordinator? updateCoordinator = null;
         try
         {
-            var basePackage = ReadEmbeddedBasePackage();
             var skinsDirectory = Path.Combine(AppContext.BaseDirectory, "skin");
             var store = new SkinStore(skinsDirectory);
             store.Initialize();
-            var updatesDirectory = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "SkinManager",
-                "updates");
+            var updatesDirectory = Path.Combine(SkinManagerPaths.UserDataDirectory, "updates");
             var httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
             updateCoordinator = new UpdateCoordinator(
-                new GitHubUpdateClient(httpClient, Path.Combine(updatesDirectory, "cache")),
+                new GitHubUpdateClient(httpClient, Path.Combine(updatesDirectory, "cache"), SkinManagerPaths.IsPortable),
                 updatesDirectory,
                 UpdateCoordinator.ReadCurrentVersion(),
                 ownedHttpClient: httpClient,
                 currentVersionTag: UpdateCoordinator.ReadCurrentVersionTag());
             var window = new MainWindow(
                 store,
-                basePackage,
+                basePackage: null,
                 updateCoordinator: updateCoordinator,
                 installerLauncher: new ProcessInstallerLauncher(),
                 codexInstanceService: new WindowsCodexInstanceService(),
                 startupPreferencesService: StartupPreferencesService.CreateForCurrentUser(),
                 launchedByAutostart: IsAutostartInvocation(e.Args));
-            window.Icon = ReadApplicationIcon();
             MainWindow = window;
             window.Show();
         }
@@ -63,7 +59,7 @@ public partial class App : Application
 
     internal static BasePackage ReadEmbeddedBasePackage()
     {
-        const string resourceName = "SkinManager.Desktop.Resources.CodexBase-26.1027.3384.0.zip";
+        const string resourceName = "SkinManager.Desktop.Resources.CodexBase-" + PreviewBaseVersion + ".zip";
         using var source = Assembly.GetExecutingAssembly().GetManifestResourceStream(resourceName)
             ?? throw new InvalidOperationException(AppLocalization.Format("内置原生预览资源不可用：{0}", resourceName));
         using var destination = new MemoryStream();

@@ -91,7 +91,9 @@ public sealed class ThemePreviewRenderer : IDisposable
     private Task<CoreWebView2>? _initializationTask;
     private PreviewDocument? _currentDocument;
     private TaskCompletionSource<bool>? _navigationCompletion;
-    private ulong? _activeNavigationId;
+    private CoreWebView2Frame? _previewFrame;
+    private ulong? _hostNavigationId;
+    private ulong? _frameNavigationId;
     private bool _disposed;
     private bool _isSuspended;
     private bool _currentDocumentReady;
@@ -239,7 +241,7 @@ public sealed class ThemePreviewRenderer : IDisposable
                 })();
                 """.Replace("__ORIGINAL_IMAGE_URI__", JsonSerializer.Serialize(imageUri), StringComparison.Ordinal)
                 .Replace("__ORIGINAL_IMAGE_ALT__", JsonSerializer.Serialize(AppLocalization.Get("皮肤背景原图")), StringComparison.Ordinal);
-            await core.ExecuteScriptAsync(script);
+            await _previewFrame!.ExecuteScriptAsync(script);
             if (!IsLatestDisplayRequest(requestSequence))
             {
                 return false;
@@ -309,13 +311,14 @@ public sealed class ThemePreviewRenderer : IDisposable
                     AppearancePreference = appearance
                 };
                 _currentDocument = updated;
-                var currentAppearance = await GetActualAppearanceAsync(core, updated);
+                var frame = _previewFrame!;
+                var currentAppearance = await GetActualAppearanceAsync(frame, updated);
                 if (!IsLatestDisplayRequest(requestSequence))
                 {
                     return false;
                 }
 
-                await ApplyAppearanceAsync(core, updated, currentAppearance,
+                await ApplyAppearanceAsync(frame, updated, currentAppearance,
                     () => IsLatestDisplayRequest(requestSequence) && ReferenceEquals(_currentDocument, updated));
                 return IsLatestDisplayRequest(requestSequence) && ReferenceEquals(_currentDocument, updated);
             }
@@ -333,7 +336,7 @@ public sealed class ThemePreviewRenderer : IDisposable
         ThrowIfDisposed();
         _componentSelectionMode = enabled;
         _selectedComponent = enabled ? selectedComponent : null;
-        if (_initializationTask is not { IsCompletedSuccessfully: true } initialization)
+        if (_initializationTask is not { IsCompletedSuccessfully: true })
         {
             return;
         }
@@ -346,13 +349,9 @@ public sealed class ThemePreviewRenderer : IDisposable
                 return;
             }
 
-            var core = await initialization;
-            if (ReferenceEquals(_currentDocument, document) && !_disposed)
-            {
-                await core.ExecuteScriptAsync(BuildComponentSelectionScript(
-                    _componentSelectionMode && !_backgroundPositionMode,
-                    document.Generation));
-            }
+            await _previewFrame!.ExecuteScriptAsync(BuildComponentSelectionScript(
+                _componentSelectionMode && !_backgroundPositionMode,
+                document.Generation));
         }
         finally
         {
@@ -364,7 +363,7 @@ public sealed class ThemePreviewRenderer : IDisposable
     {
         ThrowIfDisposed();
         _backgroundPositionMode = enabled;
-        if (_initializationTask is not { IsCompletedSuccessfully: true } initialization)
+        if (_initializationTask is not { IsCompletedSuccessfully: true })
         {
             return;
         }
@@ -377,21 +376,16 @@ public sealed class ThemePreviewRenderer : IDisposable
                 return;
             }
 
-            var core = await initialization;
-            if (!ReferenceEquals(_currentDocument, document) || _disposed)
-            {
-                return;
-            }
-
+            var frame = _previewFrame!;
             if (_backgroundPositionMode)
             {
-                await core.ExecuteScriptAsync(BuildComponentSelectionScript(false, document.Generation));
-                await core.ExecuteScriptAsync(BuildBackgroundPositionScript(true, document.Generation));
+                await frame.ExecuteScriptAsync(BuildComponentSelectionScript(false, document.Generation));
+                await frame.ExecuteScriptAsync(BuildBackgroundPositionScript(true, document.Generation));
             }
             else
             {
-                await core.ExecuteScriptAsync(BuildBackgroundPositionScript(false, document.Generation));
-                await core.ExecuteScriptAsync(BuildComponentSelectionScript(_componentSelectionMode, document.Generation));
+                await frame.ExecuteScriptAsync(BuildBackgroundPositionScript(false, document.Generation));
+                await frame.ExecuteScriptAsync(BuildComponentSelectionScript(_componentSelectionMode, document.Generation));
             }
         }
         finally
@@ -403,8 +397,8 @@ public sealed class ThemePreviewRenderer : IDisposable
     public async Task<string> ExecuteScriptAsync(string script)
     {
         ArgumentNullException.ThrowIfNull(script);
-        var core = await EnsureInitializedAsync();
-        return await core.ExecuteScriptAsync(script);
+        await EnsureInitializedAsync();
+        return _previewFrame is { } frame ? await frame.ExecuteScriptAsync(script) : "null";
     }
 
     internal async Task<CanvasSurfaceStyle?> ReadCanvasSurfaceStyleAsync(string componentId)
@@ -464,18 +458,19 @@ public sealed class ThemePreviewRenderer : IDisposable
         if (_webView.CoreWebView2 is { } core)
         {
             core.WebResourceRequested -= Core_WebResourceRequested;
-            core.NavigationStarting -= Core_NavigationStarting;
-            core.NavigationCompleted -= Core_NavigationCompleted;
-            core.WebMessageReceived -= Core_WebMessageReceived;
+            core.NavigationStarting -= Host_NavigationStarting;
+            core.NavigationCompleted -= Host_NavigationCompleted;
+            core.FrameCreated -= Core_FrameCreated;
             core.NewWindowRequested -= Core_NewWindowRequested;
             core.DownloadStarting -= Core_DownloadStarting;
         }
 
+        DetachPreviewFrame();
         _webView.Dispose();
         _initializationTask = null;
         _currentDocument = null;
         _navigationCompletion = null;
-        _activeNavigationId = null;
+        _hostNavigationId = null;
         SetCurrentResolvedSkin(null);
     }
 
@@ -507,13 +502,14 @@ public sealed class ThemePreviewRenderer : IDisposable
             {
                 var updatedDocument = currentDocument with { Options = requestedDocument.Options };
                 _currentDocument = updatedDocument;
-                var currentAppearance = await GetActualAppearanceAsync(core, updatedDocument);
+                var frame = _previewFrame!;
+                var currentAppearance = await GetActualAppearanceAsync(frame, updatedDocument);
                 if (!IsLatestDisplayRequest(requestSequence))
                 {
                     return false;
                 }
 
-                await ApplyAppearanceAsync(core, updatedDocument, currentAppearance,
+                await ApplyAppearanceAsync(frame, updatedDocument, currentAppearance,
                     () => IsLatestDisplayRequest(requestSequence) && ReferenceEquals(_currentDocument, updatedDocument));
                 return IsLatestDisplayRequest(requestSequence) && ReferenceEquals(_currentDocument, updatedDocument);
             }
@@ -526,7 +522,7 @@ public sealed class ThemePreviewRenderer : IDisposable
 
             if (clearPreviousBackgroundPositionMode && previousDocument is not null)
             {
-                await core.ExecuteScriptAsync(BuildBackgroundPositionScript(false, previousDocument.Generation));
+                await _previewFrame!.ExecuteScriptAsync(BuildBackgroundPositionScript(false, previousDocument.Generation));
                 if (!IsLatestDisplayRequest(requestSequence))
                 {
                     return false;
@@ -535,8 +531,9 @@ public sealed class ThemePreviewRenderer : IDisposable
 
             var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             _navigationCompletion = completion;
-            _activeNavigationId = null;
-            core.Navigate(requestedDocument.DocumentUri);
+            _hostNavigationId = null;
+            DetachPreviewFrame();
+            core.Navigate(requestedDocument.HostUri);
 
             var success = await completion.Task.WaitAsync(TimeSpan.FromSeconds(30));
             if (!success || !ReferenceEquals(_currentDocument, requestedDocument))
@@ -544,7 +541,7 @@ public sealed class ThemePreviewRenderer : IDisposable
                 return false;
             }
 
-            await ApplyPreviewAsync(core, requestedDocument,
+            await ApplyPreviewAsync(_previewFrame!, requestedDocument,
                 () => IsLatestDisplayRequest(requestSequence) && ReferenceEquals(_currentDocument, requestedDocument) && !_disposed);
             var completed = IsLatestDisplayRequest(requestSequence) && ReferenceEquals(_currentDocument, requestedDocument);
             if (completed)
@@ -580,20 +577,20 @@ public sealed class ThemePreviewRenderer : IDisposable
         current.Options.SidebarVisible == requested.Options.SidebarVisible &&
         current.Options.UserTransparency != requested.Options.UserTransparency;
 
-    private async Task ApplyPreviewAsync(CoreWebView2 core, PreviewDocument document, Func<bool> isCurrent)
+    private async Task ApplyPreviewAsync(CoreWebView2Frame frame, PreviewDocument document, Func<bool> isCurrent)
     {
         if (!isCurrent()) return;
-        await core.ExecuteScriptAsync(BuildFixturePageRoutingBootstrap(document.FixturePage));
+        await frame.ExecuteScriptAsync(BuildFixturePageRoutingBootstrap(document.FixturePage));
         if (!isCurrent()) return;
-        await core.ExecuteScriptAsync(PreviewDialogBootstrapScript);
+        await frame.ExecuteScriptAsync(PreviewDialogBootstrapScript);
         if (!isCurrent()) return;
-        var appearance = await GetActualAppearanceAsync(core, document);
+        var appearance = await GetActualAppearanceAsync(frame, document);
         if (!isCurrent()) return;
-        await ApplyAppearanceAsync(core, document, appearance, isCurrent);
+        await ApplyAppearanceAsync(frame, document, appearance, isCurrent);
         if (!isCurrent()) return;
-        await core.ExecuteScriptAsync(BuildSystemAppearanceListener(document));
+        await frame.ExecuteScriptAsync(BuildSystemAppearanceListener(document));
         if (!isCurrent()) return;
-        await core.ExecuteScriptAsync(BuildComponentSelectionScript(_componentSelectionMode && !_backgroundPositionMode, document.Generation));
+        await frame.ExecuteScriptAsync(BuildComponentSelectionScript(_componentSelectionMode && !_backgroundPositionMode, document.Generation));
     }
 
     private Task<CoreWebView2> EnsureInitializedAsync()
@@ -615,7 +612,7 @@ public sealed class ThemePreviewRenderer : IDisposable
         return script;
     }
 
-    private static async Task<string> GetActualAppearanceAsync(CoreWebView2 core, PreviewDocument document)
+    private static async Task<string> GetActualAppearanceAsync(CoreWebView2Frame frame, PreviewDocument document)
     {
         if (document.AppearancePreference is "light" or "dark")
         {
@@ -623,11 +620,11 @@ public sealed class ThemePreviewRenderer : IDisposable
         }
 
         const string script = "window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';";
-        var result = await core.ExecuteScriptAsync(script);
+        var result = await frame.ExecuteScriptAsync(script);
         return JsonSerializer.Deserialize<string>(result) is "dark" ? "dark" : "light";
     }
 
-    private async Task ApplyAppearanceAsync(CoreWebView2 core, PreviewDocument document, string appearance, Func<bool> isCurrent)
+    private async Task ApplyAppearanceAsync(CoreWebView2Frame frame, PreviewDocument document, string appearance, Func<bool> isCurrent)
     {
         if (!isCurrent()) return;
         var actualAppearance = appearance == "dark" ? SkinAppearance.Dark : SkinAppearance.Light;
@@ -638,7 +635,7 @@ public sealed class ThemePreviewRenderer : IDisposable
             resolvedSkin = SkinResolver.Resolve(package, actualAppearance, scene, ConvertUserTransparency(document.Options.UserTransparency));
         }
 
-        await core.ExecuteScriptAsync($"document.documentElement.setAttribute('data-theme', {JsonSerializer.Serialize(appearance)});");
+        await frame.ExecuteScriptAsync($"document.documentElement.setAttribute('data-theme', {JsonSerializer.Serialize(appearance)});");
         if (!isCurrent()) return;
 
         string? imageUrl = null;
@@ -654,9 +651,9 @@ public sealed class ThemePreviewRenderer : IDisposable
 
         var payload = NativeSkinStyleBuilder.Build(resolvedSkin, imageUrl);
         if (!isCurrent()) return;
-        await core.ExecuteScriptAsync(NativeSkinStyleBuilder.BuildApplyScript(payload));
+        await frame.ExecuteScriptAsync(NativeSkinStyleBuilder.BuildApplyScript(payload));
         if (!isCurrent()) return;
-        await core.ExecuteScriptAsync(BuildBackgroundPositionScript(_backgroundPositionMode, document.Generation));
+        await frame.ExecuteScriptAsync(BuildBackgroundPositionScript(_backgroundPositionMode, document.Generation));
         if (isCurrent())
         {
             SetCurrentResolvedSkin(resolvedSkin);
@@ -1054,7 +1051,7 @@ public sealed class ThemePreviewRenderer : IDisposable
         CurrentResolvedSkinChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    private async Task ApplySystemAppearanceChangeAsync(CoreWebView2 core, PreviewDocument document)
+    private async Task ApplySystemAppearanceChangeAsync(CoreWebView2Frame frame, PreviewDocument document)
     {
         var requestSequence = Volatile.Read(ref _displayRequestSequence);
         await _displayGate.WaitAsync();
@@ -1066,8 +1063,8 @@ public sealed class ThemePreviewRenderer : IDisposable
                 return;
             }
 
-            var currentAppearance = await GetActualAppearanceAsync(core, document);
-            await ApplyAppearanceAsync(core, document, currentAppearance,
+            var currentAppearance = await GetActualAppearanceAsync(frame, document);
+            await ApplyAppearanceAsync(frame, document, currentAppearance,
                 () => IsLatestDisplayRequest(requestSequence) && ReferenceEquals(_currentDocument, document));
         }
         finally
@@ -1079,6 +1076,7 @@ public sealed class ThemePreviewRenderer : IDisposable
     private async Task<CoreWebView2> InitializeCoreAsync()
     {
         Directory.CreateDirectory(_userDataFolder);
+        _webView.DefaultBackgroundColor = System.Drawing.Color.Transparent;
         var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: _userDataFolder);
         await _webView.EnsureCoreWebView2Async(environment);
         var core = _webView.CoreWebView2 ?? throw new InvalidOperationException(AppLocalization.Get("WebView2 初始化后没有可用的浏览器控制器。 "));
@@ -1090,12 +1088,14 @@ public sealed class ThemePreviewRenderer : IDisposable
         settings.IsStatusBarEnabled = false;
         settings.AreDefaultContextMenusEnabled = false;
         settings.AreBrowserAcceleratorKeysEnabled = false;
+        settings.IsZoomControlEnabled = false;
+        settings.IsPinchZoomEnabled = false;
 
-        core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
+        core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
         core.WebResourceRequested += Core_WebResourceRequested;
-        core.NavigationStarting += Core_NavigationStarting;
-        core.NavigationCompleted += Core_NavigationCompleted;
-        core.WebMessageReceived += Core_WebMessageReceived;
+        core.NavigationStarting += Host_NavigationStarting;
+        core.NavigationCompleted += Host_NavigationCompleted;
+        core.FrameCreated += Core_FrameCreated;
         core.NewWindowRequested += Core_NewWindowRequested;
         core.DownloadStarting += Core_DownloadStarting;
         return core;
@@ -1113,6 +1113,12 @@ public sealed class ThemePreviewRenderer : IDisposable
         if (_currentDocument is not { } document || !string.Equals(generation, document.Generation, StringComparison.Ordinal))
         {
             args.Response = MakeResponse(Array.Empty<byte>(), 404, "Not Found", "text/plain; charset=utf-8");
+            return;
+        }
+
+        if (resourceNamespace == "viewport" && relativePath == "index.html")
+        {
+            args.Response = MakeResponse(PreviewDocumentBuilder.BuildHostHtml(document), 200, "OK", "text/html; charset=utf-8");
             return;
         }
 
@@ -1202,7 +1208,54 @@ public sealed class ThemePreviewRenderer : IDisposable
             $"Content-Type: {contentType}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff");
     }
 
-    private void Core_NavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs args)
+    private void Host_NavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs args)
+    {
+        if (_currentDocument is not { } document || !string.Equals(args.Uri, document.HostUri, StringComparison.Ordinal))
+        {
+            BlockedExternalNavigationRequests++;
+            args.Cancel = true;
+            return;
+        }
+
+        _hostNavigationId = args.NavigationId;
+    }
+
+    private void Host_NavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs args)
+    {
+        if (_hostNavigationId == args.NavigationId && !args.IsSuccess)
+        {
+            ReportNavigationFailure(args);
+        }
+    }
+
+    private void Core_FrameCreated(object? sender, CoreWebView2FrameCreatedEventArgs args)
+    {
+        var frame = args.Frame;
+        if (frame.Name != PreviewDocumentBuilder.FrameName)
+        {
+            return;
+        }
+
+        _previewFrame = frame;
+        frame.NavigationStarting += Frame_NavigationStarting;
+        frame.NavigationCompleted += Frame_NavigationCompleted;
+        frame.WebMessageReceived += Frame_WebMessageReceived;
+    }
+
+    private void DetachPreviewFrame()
+    {
+        if (_previewFrame is { } frame)
+        {
+            frame.NavigationStarting -= Frame_NavigationStarting;
+            frame.NavigationCompleted -= Frame_NavigationCompleted;
+            frame.WebMessageReceived -= Frame_WebMessageReceived;
+            _previewFrame = null;
+        }
+
+        _frameNavigationId = null;
+    }
+
+    private void Frame_NavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs args)
     {
         if (_currentDocument is not { } document ||
             !TryGetLocalPath(args.Uri, out var resourceNamespace, out var generation, out var relativePath) ||
@@ -1215,12 +1268,12 @@ public sealed class ThemePreviewRenderer : IDisposable
             return;
         }
 
-        _activeNavigationId = args.NavigationId;
+        _frameNavigationId = args.NavigationId;
     }
 
-    private void Core_WebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs args)
+    private void Frame_WebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs args)
     {
-        if (sender is not CoreWebView2 core || _currentDocument is not { } document)
+        if (sender is not CoreWebView2Frame frame || _currentDocument is not { } document)
         {
             return;
         }
@@ -1279,12 +1332,12 @@ public sealed class ThemePreviewRenderer : IDisposable
             return;
         }
 
-        _ = ApplySystemAppearanceChangeAsync(core, document);
+        _ = ApplySystemAppearanceChangeAsync(frame, document);
     }
 
-    private void Core_NavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs args)
+    private void Frame_NavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs args)
     {
-        if (_activeNavigationId != args.NavigationId)
+        if (_frameNavigationId != args.NavigationId)
         {
             return;
         }
@@ -1295,10 +1348,13 @@ public sealed class ThemePreviewRenderer : IDisposable
         }
         else
         {
-            _navigationCompletion?.TrySetException(new InvalidOperationException(
-                AppLocalization.Format("原生基础预览文档加载失败（{0}，HTTP {1}）。 ", args.WebErrorStatus, args.HttpStatusCode)));
+            ReportNavigationFailure(args);
         }
     }
+
+    private void ReportNavigationFailure(CoreWebView2NavigationCompletedEventArgs args) =>
+        _navigationCompletion?.TrySetException(new InvalidOperationException(
+            AppLocalization.Format("原生基础预览文档加载失败（{0}，HTTP {1}）。 ", args.WebErrorStatus, args.HttpStatusCode)));
 
     private static void Core_NewWindowRequested(object? sender, CoreWebView2NewWindowRequestedEventArgs args) => args.Handled = true;
 
@@ -1338,8 +1394,9 @@ public sealed class ThemePreviewRenderer : IDisposable
         resourceNamespace = decoded[(firstSlash + 1)..secondSlash];
         relativePath = decoded[(secondSlash + 1)..];
         return generation.Length == 32 && generation.All(Uri.IsHexDigit) &&
-               (resourceNamespace.Equals("base", StringComparison.OrdinalIgnoreCase) ||
-                resourceNamespace.Equals("skin", StringComparison.OrdinalIgnoreCase)) &&
+                (resourceNamespace.Equals("base", StringComparison.OrdinalIgnoreCase) ||
+                 resourceNamespace.Equals("skin", StringComparison.OrdinalIgnoreCase) ||
+                 resourceNamespace == "viewport") &&
                IsSafePackagePath(relativePath);
     }
 

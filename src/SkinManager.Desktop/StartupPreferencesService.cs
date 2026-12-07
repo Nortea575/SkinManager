@@ -52,11 +52,11 @@ public sealed class StartupPreferencesService : IStartupPreferencesService
 
     public static StartupPreferencesService CreateForCurrentUser()
     {
-        var localApplicationData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        var preferencesPath = Path.Combine(localApplicationData, "SkinManager", "startup-preferences.json");
+        var preferencesPath = Path.Combine(SkinManagerPaths.UserDataDirectory, "startup-preferences.json");
         return new StartupPreferencesService(
             preferencesPath,
-            new WindowsCurrentUserRunRegistration(() => Environment.ProcessPath));
+            SkinManagerPaths.IsPortable ? new DisabledStartupRunRegistration()
+                                       : new WindowsCurrentUserRunRegistration(() => Environment.ProcessPath));
     }
 
     public static StartupPreferencesService CreatePreview(string profileDirectory) => new(

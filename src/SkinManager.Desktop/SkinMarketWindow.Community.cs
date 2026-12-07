@@ -36,12 +36,13 @@ public partial class SkinMarketWindow
     private readonly ObservableCollection<MarketCommentRow> _comments = [];
     private MarketAccountSession? _accountSession;
     private bool _ownsAccountSession;
-    private int? _observedAccountUserId;
+    private int? _observedAccountSessionId;
     private IMarketAccountAuthProvider? _accountAuthProvider;
     private Func<IReadOnlyList<SkinCatalogEntry>>? _readLocalSkinCatalog;
     private Action<string, string>? _exportLocalSkinPackage;
     private CancellationTokenSource? _accountLifetimeCancellation;
     private CancellationTokenSource? _commentsCancellation;
+    private CancellationTokenSource? _likeStateCancellation;
     private CancellationTokenSource? _communityMutationCancellation;
     private CancellationTokenSource? _submissionCancellation;
     private CancellationTokenSource? _uploadPreparationCancellation;
@@ -79,7 +80,7 @@ public partial class SkinMarketWindow
         _accountAuthProvider = accountSession is not null
             ? accountSession.AuthProvider
             : accountAuthProvider ?? (useDefaultAccountAuth
-                ? new WebView2MarketAccountAuthProvider(AccountCookieBridge, accountProfileDirectory)
+                ? new WebView2MarketAccountAuthProvider(accountProfileDirectory)
                 : null);
         _accountSession = accountSession ?? new MarketAccountSession(
             _client,
@@ -87,7 +88,7 @@ public partial class SkinMarketWindow
             ownsClient: false,
             ownsAuthProvider: true);
         _ownsAccountSession = accountSession is null;
-        _observedAccountUserId = _client.Account?.UserId;
+        _observedAccountSessionId = _client.Account?.SessionId;
         _accountSession.StateChanged += MarketAccountSession_StateChanged;
         _accountLifetimeCancellation = new CancellationTokenSource();
         _readLocalSkinCatalog = readLocalSkinCatalog;
@@ -199,98 +200,55 @@ public partial class SkinMarketWindow
         }
     }
 
-    private void OnAccountChanged(int? previousUserId)
+    private void OnAccountChanged()
     {
-        var currentUserId = _client.Account?.UserId;
-        if (previousUserId == currentUserId)
-        {
-            if (IsDetailsVisible && _selectedRow is not null)
-            {
-                _ = LoadCommentsAsync(_selectedRow, 1);
-            }
-
-            return;
-        }
-
         _accountGeneration++;
         _commentsCancellation?.Cancel();
         _communityMutationCancellation?.Cancel();
-        if (_client.Account is null)
-        {
-            foreach (var row in _rows)
-            {
-                row.SetLikeState(false, row.LikeCount);
-            }
+        _likeStateCancellation?.Cancel();
+        foreach (var row in _rows)
+            row.SetLikeState(false, row.LikeCount);
 
-            _comments.Clear();
-            _commentsPage = 0;
-            _commentsTotalPages = 0;
-        }
-
-        if (IsDetailsVisible)
+        if (IsDetailsVisible && _selectedRow is { } selected)
         {
-            if (_client.Account is not null)
-            {
-                _ = RefreshPersonalizedLikesAsync(_accountGeneration);
-            }
-
-            if (_selectedRow is not null)
-            {
-                _ = LoadCommentsAsync(_selectedRow, 1);
-            }
-        }
-        else
-        {
-            _ = RefreshAsync();
+            _ = RefreshPersonalizedLikeAsync(selected, _accountGeneration);
+            _ = LoadCommentsAsync(selected, 1);
         }
 
         UpdateCommunityControls();
     }
 
-    private async Task RefreshPersonalizedLikesAsync(int accountGeneration)
+    private async Task RefreshPersonalizedLikeAsync(SkinMarketRow row, int accountGeneration)
     {
-        var expectedUserId = _client.Account?.UserId ?? 0;
+        _likeStateCancellation?.Cancel();
+        if (_client.Account is not { } account) return;
+
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(
             _accountLifetimeCancellation?.Token ?? CancellationToken.None);
+        _likeStateCancellation = cancellation;
+        UpdateCommunityControls();
         try
         {
-            var result = await _client.GetPageAsync(
-                _page,
-                ItemsPerPage,
-                SearchBox.Text.Trim(),
-                GetSelectedAppearance(),
-                cancellation.Token,
-                GetSelectedSort(),
-                GetSelectedTag());
-            if (_isClosed || cancellation.IsCancellationRequested || accountGeneration != _accountGeneration)
-            {
-                return;
-            }
-
-            var itemsById = result.Items.ToDictionary(item => item.Id, StringComparer.OrdinalIgnoreCase);
-            foreach (var row in _rows)
-            {
-                if (itemsById.TryGetValue(row.Id, out var item))
-                {
-                    row.SetLikeState(item.LikedByMe, item.LikeCount);
-                }
-            }
-
-            UpdateCommunityControls();
+            var liked = await _client.GetLikeStateAsync(row.Id, cancellation.Token);
+            if (!_isClosed && !cancellation.IsCancellationRequested && accountGeneration == _accountGeneration &&
+                ReferenceEquals(row, _selectedRow))
+                row.SetLikeState(liked, row.LikeCount);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
         }
         catch (Exception exception)
         {
-            if (HandleReauthenticationFailure(exception, expectedUserId, accountGeneration, "无法同步点赞状态"))
-            {
-                return;
-            }
-
-            if (!_isClosed && accountGeneration == _accountGeneration)
-            {
+            if (!HandleReauthenticationFailure(exception, account.SessionId, accountGeneration, "无法同步点赞状态") &&
+                !_isClosed && !cancellation.IsCancellationRequested && accountGeneration == _accountGeneration)
                 SetAccountStatus("账号已登录，但无法同步点赞状态：{0}", isError: true, arguments: [exception.Message]);
+        }
+        finally
+        {
+            if (ReferenceEquals(_likeStateCancellation, cancellation))
+            {
+                _likeStateCancellation = null;
+                if (!_isClosed) UpdateCommunityControls();
             }
         }
     }
@@ -300,11 +258,13 @@ public partial class SkinMarketWindow
         _comments.Clear();
         _commentsPage = 0;
         _commentsTotalPages = 0;
+        _ = RefreshPersonalizedLikeAsync(row, _accountGeneration);
         _ = LoadCommentsAsync(row, 1);
     }
 
     private void LeaveDetailsCommunityView()
     {
+        _likeStateCancellation?.Cancel();
         _commentsCancellation?.Cancel();
         _communityMutationCancellation?.Cancel();
         _comments.Clear();
@@ -324,7 +284,7 @@ public partial class SkinMarketWindow
         var cancellation = new CancellationTokenSource();
         _commentsCancellation = cancellation;
         var accountGeneration = _accountGeneration;
-        var expectedUserId = _client.Account?.UserId ?? 0;
+        var expectedSessionId = _client.Account?.SessionId ?? 0;
         _commentsPage = page;
         _comments.Clear();
         LocalizedUiText.SetText(CommentsEmptyText, page == 1 ? "正在读取评论…" : "正在读取下一页…");
@@ -361,7 +321,7 @@ public partial class SkinMarketWindow
             if (!cancellation.IsCancellationRequested && !_isClosed &&
                 ReferenceEquals(_selectedRow, row) && accountGeneration == _accountGeneration)
             {
-                if (HandleReauthenticationFailure(exception, expectedUserId, accountGeneration, "评论读取"))
+                if (HandleReauthenticationFailure(exception, expectedSessionId, accountGeneration, "评论读取"))
                 {
                     LocalizedUiText.SetText(CommentsEmptyText, "市场登录状态已过期，请重新登录后继续。");
                     CommentsEmptyText.Visibility = Visibility.Visible;
@@ -420,17 +380,17 @@ public partial class SkinMarketWindow
             return;
         }
 
-        var previousUserId = _observedAccountUserId;
-        var currentUserId = _client.Account?.UserId;
-        if (previousUserId != currentUserId)
+        var previousSessionId = _observedAccountSessionId;
+        var currentSessionId = _client.Account?.SessionId;
+        if (previousSessionId != currentSessionId)
         {
-            _observedAccountUserId = currentUserId;
-            OnAccountChanged(previousUserId);
+            _observedAccountSessionId = currentSessionId;
+            OnAccountChanged();
             if (_client.Account is { } account)
             {
                 SetAccountStatus("已登录：{0}", arguments: [account.DisplayName]);
             }
-            else if (previousUserId is not null)
+            else if (previousSessionId is not null)
             {
                 SetAccountStatus("市场账号已退出或失效，请重新登录。", isError: true);
             }
@@ -495,7 +455,7 @@ public partial class SkinMarketWindow
         LocalSkinBox.IsEnabled = canSubmit && !accountBusy && !_isSubmitting && !_isPreparingUpload;
         ExportLocalSkinButton.IsEnabled = canSubmit && !accountBusy && !_isSubmitting && !_isPreparingUpload && LocalSkinBox.Items.Count > 0;
         PickUploadZipButton.IsEnabled = canSubmit && !accountBusy && !_isSubmitting && !_isPreparingUpload;
-        DetailsLikeButton.IsEnabled = IsDetailsVisible && !accountBusy && !_isLikeBusy && !_isCommentBusy;
+        DetailsLikeButton.IsEnabled = _likeStateCancellation is null && IsDetailsVisible && !accountBusy && !_isLikeBusy && !_isCommentBusy;
         CommentInput.IsEnabled = authenticated && !accountBusy && IsDetailsVisible && !_isCommentBusy;
         SendCommentButton.Visibility = authenticated ? Visibility.Visible : Visibility.Collapsed;
         LoginToCommentButton.Visibility = authenticated ? Visibility.Collapsed : Visibility.Visible;
@@ -561,6 +521,7 @@ public partial class SkinMarketWindow
     private void CancelCommunityOperations()
     {
         _accountLifetimeCancellation?.Cancel();
+        _likeStateCancellation?.Cancel();
         _commentsCancellation?.Cancel();
         _communityMutationCancellation?.Cancel();
         _submissionCancellation?.Cancel();
@@ -674,7 +635,7 @@ public partial class SkinMarketWindow
 
     private async Task ToggleLikeAsync()
     {
-        if (_isLikeBusy || _accountSession?.IsBusy == true || _selectedRow is not { } row)
+        if (_likeStateCancellation is not null || _isLikeBusy || _accountSession?.IsBusy == true || _selectedRow is not { } row)
         {
             return;
         }
@@ -686,7 +647,7 @@ public partial class SkinMarketWindow
         }
 
         _isLikeBusy = true;
-        var userId = _client.Account.UserId;
+        var sessionId = _client.Account.SessionId;
         var accountGeneration = _accountGeneration;
         var desiredLiked = !row.LikedByMe;
         var cancellation = new CancellationTokenSource();
@@ -698,7 +659,7 @@ public partial class SkinMarketWindow
         {
             var result = await _client.SetLikeAsync(row.Id, desiredLiked, cancellation.Token);
             if (cancellation.IsCancellationRequested || _isClosed || !ReferenceEquals(_selectedRow, row) ||
-                _client.Account?.UserId != userId || accountGeneration != _accountGeneration)
+                _client.Account?.SessionId != sessionId || accountGeneration != _accountGeneration)
             {
                 return;
             }
@@ -711,7 +672,7 @@ public partial class SkinMarketWindow
             if (!cancellation.IsCancellationRequested && !_isClosed &&
                 ReferenceEquals(_selectedRow, row) && IsDetailsVisible && accountGeneration == _accountGeneration)
             {
-                HandleReauthenticationFailure(exception, userId, accountGeneration, "点赞");
+                HandleReauthenticationFailure(exception, sessionId, accountGeneration, "点赞");
             }
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
@@ -764,7 +725,7 @@ public partial class SkinMarketWindow
         }
 
         _isCommentBusy = true;
-        var userId = _client.Account.UserId;
+        var sessionId = _client.Account.SessionId;
         var accountGeneration = _accountGeneration;
         var cancellation = new CancellationTokenSource();
         _communityMutationCancellation?.Cancel();
@@ -775,7 +736,7 @@ public partial class SkinMarketWindow
         {
             var result = await _client.CreateCommentAsync(row.Id, content, cancellation.Token);
             if (cancellation.IsCancellationRequested || _isClosed || !ReferenceEquals(_selectedRow, row) ||
-                _client.Account?.UserId != userId || accountGeneration != _accountGeneration)
+                _client.Account?.SessionId != sessionId || accountGeneration != _accountGeneration)
             {
                 return;
             }
@@ -786,7 +747,7 @@ public partial class SkinMarketWindow
                 : result.Message);
             await LoadCommentsAsync(row, 1);
             if (_isClosed || cancellation.IsCancellationRequested || !ReferenceEquals(_selectedRow, row) ||
-                !IsDetailsVisible || accountGeneration != _accountGeneration || _client.Account?.UserId != userId)
+                !IsDetailsVisible || accountGeneration != _accountGeneration || _client.Account?.SessionId != sessionId)
             {
                 return;
             }
@@ -801,7 +762,7 @@ public partial class SkinMarketWindow
             if (!cancellation.IsCancellationRequested && !_isClosed &&
                 ReferenceEquals(_selectedRow, row) && IsDetailsVisible && accountGeneration == _accountGeneration)
             {
-                if (HandleReauthenticationFailure(exception, userId, accountGeneration, "评论"))
+                if (HandleReauthenticationFailure(exception, sessionId, accountGeneration, "评论"))
                 {
                     SetCommunityStatus("市场登录状态已过期，请重新登录后继续。", isError: true);
                 }
@@ -1153,7 +1114,7 @@ public partial class SkinMarketWindow
             minimumVersion,
             UploadTagsBox.Text.Split([',', '，', '、', ';', '；'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
         _isSubmitting = true;
-        var userId = account.UserId;
+        var sessionId = account.SessionId;
         var accountGeneration = _accountGeneration;
         var cancellation = new CancellationTokenSource();
         _submissionCancellation?.Cancel();
@@ -1164,7 +1125,7 @@ public partial class SkinMarketWindow
         {
             var result = await _client.SubmitSkinAsync(draft, cancellation.Token);
             if (cancellation.IsCancellationRequested || _isClosed ||
-                _client.Account?.UserId != userId || accountGeneration != _accountGeneration)
+                _client.Account?.SessionId != sessionId || accountGeneration != _accountGeneration)
             {
                 return;
             }
@@ -1175,7 +1136,7 @@ public partial class SkinMarketWindow
         catch (SkinMarketReauthenticationException exception)
         {
             if (!cancellation.IsCancellationRequested && !_isClosed && accountGeneration == _accountGeneration &&
-                HandleReauthenticationFailure(exception, userId, accountGeneration, "投稿"))
+                HandleReauthenticationFailure(exception, sessionId, accountGeneration, "投稿"))
             {
                 SetUploadStatus("市场登录状态已过期，请重新登录后继续。投稿表单与所选皮肤包仍保留。", isError: true);
             }
@@ -1190,7 +1151,7 @@ public partial class SkinMarketWindow
         catch (Exception exception)
         {
             if (!cancellation.IsCancellationRequested && !_isClosed &&
-                _client.Account?.UserId == userId && accountGeneration == _accountGeneration)
+                _client.Account?.SessionId == sessionId && accountGeneration == _accountGeneration)
             {
                 SetUploadStatus("投稿没有完成，表单与包仍保留：{0}", isError: true, arguments: [exception.Message]);
             }
@@ -1274,11 +1235,11 @@ public partial class SkinMarketWindow
 
     private bool HandleReauthenticationFailure(
         Exception exception,
-        int expectedUserId,
+        int expectedSessionId,
         int expectedAccountGeneration,
         string operation)
     {
-        if (exception is not SkinMarketReauthenticationException || _isClosed || expectedUserId <= 0 ||
+        if (exception is not SkinMarketReauthenticationException || _isClosed || expectedSessionId <= 0 ||
             expectedAccountGeneration != _accountGeneration || _client.Account is not null)
         {
             return false;

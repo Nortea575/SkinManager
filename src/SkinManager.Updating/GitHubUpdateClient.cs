@@ -29,15 +29,17 @@ public sealed class GitHubUpdateClient : IUpdateClient
 
     private readonly HttpClient _client;
     private readonly string _cacheDirectory;
+    private readonly bool _portable;
     private readonly SemaphoreSlim _downloadGate = new(1, 1);
 
-    public GitHubUpdateClient(HttpClient client, string cacheDirectory)
+    public GitHubUpdateClient(HttpClient client, string cacheDirectory, bool portable = false)
     {
         ArgumentNullException.ThrowIfNull(client);
         ArgumentException.ThrowIfNullOrWhiteSpace(cacheDirectory);
 
         _client = client;
         _cacheDirectory = Path.GetFullPath(cacheDirectory);
+        _portable = portable;
     }
 
     public async Task<UpdateCheckResult> CheckAsync(
@@ -169,7 +171,7 @@ public sealed class GitHubUpdateClient : IUpdateClient
             cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 
-    private static UpdateCheckResult BuildUpdateResult(GitHubReleaseDto release, SemanticVersion version)
+    private UpdateCheckResult BuildUpdateResult(GitHubReleaseDto release, SemanticVersion version)
     {
         var tag = release.TagName!;
         var assetName = GetAssetName(version);
@@ -413,7 +415,7 @@ public sealed class GitHubUpdateClient : IUpdateClient
         return fullPath.StartsWith(root, PathComparison);
     }
 
-    private static void ValidateRelease(UpdateRelease release)
+    private void ValidateRelease(UpdateRelease release)
     {
         ArgumentNullException.ThrowIfNull(release.Version);
         ArgumentNullException.ThrowIfNull(release.Tag);
@@ -559,8 +561,10 @@ public sealed class GitHubUpdateClient : IUpdateClient
         }
     }
 
-    private static string GetAssetName(SemanticVersion version) => GetAssetName(version.ToString());
-    private static string GetAssetName(string version) => $"SkinManager-Setup-{version}.exe";
+    private string GetAssetName(SemanticVersion version) => GetAssetName(version.ToString());
+    private string GetAssetName(string version) => _portable
+        ? $"SkinManager-Portable-{version}-win-x64.zip"
+        : $"SkinManager-Setup-{version}.exe";
 
     private static string FormatVersion(Version version) =>
         string.Create(CultureInfo.InvariantCulture, $"{version.Major}.{Math.Max(version.Minor, 0)}.{Math.Max(version.Build, 0)}");

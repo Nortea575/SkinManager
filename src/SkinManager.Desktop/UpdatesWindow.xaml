@@ -131,7 +131,7 @@
                                          Visibility="Collapsed" AutomationProperties.Name="{local:Loc '下载进度'}" />
                             <TextBlock x:Name="ProgressText" Margin="0,5,0,0" FontSize="11"
                                        Foreground="{DynamicResource SecondaryText}" Visibility="Collapsed" />
-                            <TextBlock Text="{local:Loc '安装会断开当前皮肤连接，并在完成后重新打开管理器。皮肤库会保留，重开后需重新应用皮肤。'}"
+                            <TextBlock x:Name="InstallInstructions" Text="{local:Loc '安装会断开当前皮肤连接，并在完成后重新打开管理器。皮肤库会保留，重开后需重新应用皮肤。'}"
                                        Margin="0,7,0,0" FontSize="11" Foreground="{DynamicResource SecondaryText}"
                                        TextWrapping="Wrap" />
                         </StackPanel>

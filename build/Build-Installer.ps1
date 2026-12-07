@@ -2,7 +2,9 @@
 param(
     [string]$DesktopPublishDirectory,
     [string]$AgentPublishDirectory,
-    [string]$CompilerPath
+    [string]$CompilerPath,
+    [string]$StageDirectory,
+    [string]$OutputDirectory
 )
 
 $ErrorActionPreference = 'Stop'
@@ -10,10 +12,11 @@ $projectRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $artifactsRoot = Join-Path $projectRoot 'artifacts'
 $DesktopPublishDirectory = if ($DesktopPublishDirectory) { $DesktopPublishDirectory } else { Join-Path $artifactsRoot 'publish\desktop' }
 $AgentPublishDirectory = if ($AgentPublishDirectory) { $AgentPublishDirectory } else { Join-Path $artifactsRoot 'publish\agent' }
-$stageDirectory = Join-Path $artifactsRoot 'publish\installer-stage'
+$stageDirectory = if ($StageDirectory) { [IO.Path]::GetFullPath($StageDirectory) } else { Join-Path $artifactsRoot 'publish\installer-stage' }
 $setupScript = Join-Path $PSScriptRoot 'installer\SkinManager.iss'
 $languageFile = Join-Path $PSScriptRoot 'installer\ChineseSimplified.isl'
-$outputDirectory = Join-Path $artifactsRoot 'release'
+$outputDirectory = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else { Join-Path $artifactsRoot 'release' }
+$version = ([xml](Get-Content -Raw -LiteralPath (Join-Path $projectRoot 'Directory.Build.props'))).Project.PropertyGroup.Version
 
 foreach ($requiredFile in @(
     (Join-Path $DesktopPublishDirectory 'SkinManager.exe'),
@@ -30,7 +33,7 @@ if (-not $CompilerPath) {
     if ($command) {
         $CompilerPath = $command.Source
     } else {
-        throw 'Inno Setup 6.7.4 compiler not found. Supply -CompilerPath or install Inno Setup 6.7.4.'
+        throw 'Inno Setup compiler not found. Supply -CompilerPath.'
     }
 }
 
@@ -41,21 +44,33 @@ if (-not (Test-Path -LiteralPath $languageFile)) {
     throw "Simplified Chinese language file not found: $languageFile"
 }
 
-$resolvedStage = [IO.Path]::GetFullPath($stageDirectory)
-$allowedStage = [IO.Path]::GetFullPath((Join-Path $artifactsRoot 'publish'))
-if (-not $resolvedStage.StartsWith($allowedStage + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
-    throw "Refusing to replace a staging path outside the build output directory: $resolvedStage"
+New-Item -ItemType Directory -Path $stageDirectory,$outputDirectory -Force | Out-Null
+$files = @('SkinManager.exe', 'SkinManager.Agent.exe', 'ThirdPartyNotices.txt')
+foreach ($name in $files) {
+    $source = if ($name -eq 'SkinManager.Agent.exe') { $AgentPublishDirectory } else { $DesktopPublishDirectory }
+    Copy-Item -LiteralPath (Join-Path $source $name) -Destination (Join-Path $stageDirectory $name) -Force
+}
+foreach ($name in $files[0..1]) {
+    $actual = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $stageDirectory $name)).ProductVersion
+    if ($actual -ne $version) { throw "$name has product version $actual, expected $version" }
 }
 
-if (Test-Path -LiteralPath $resolvedStage) {
-    Remove-Item -LiteralPath $resolvedStage -Recurse -Force
-}
-New-Item -ItemType Directory -Path $resolvedStage -Force | Out-Null
-Get-ChildItem -LiteralPath $DesktopPublishDirectory -Force | Copy-Item -Destination $resolvedStage -Recurse -Force
-Copy-Item -LiteralPath (Join-Path $AgentPublishDirectory 'SkinManager.Agent.exe') -Destination $resolvedStage -Force
-New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null
-
-& $CompilerPath $setupScript
+& $CompilerPath "/DProductVersion=$version" "/DPublishRoot=$stageDirectory" "/O$outputDirectory" $setupScript
 if ($LASTEXITCODE -ne 0) {
     throw "Inno Setup compilation failed with exit code $LASTEXITCODE."
 }
+
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$zipPath = Join-Path $outputDirectory "SkinManager-Portable-$version-win-x64.zip"
+$tempZip = "$zipPath.partial"
+$outStream = [IO.File]::Create($tempZip)
+try {
+    $zip = [IO.Compression.ZipArchive]::new($outStream, [IO.Compression.ZipArchiveMode]::Create, $true)
+    try {
+        foreach ($name in $files) {
+            [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, (Join-Path $stageDirectory $name), $name) | Out-Null
+        }
+        $zip.CreateEntry('SkinManager.portable') | Out-Null
+    } finally { $zip.Dispose() }
+} finally { $outStream.Dispose() }
+Move-Item -LiteralPath $tempZip -Destination $zipPath -Force

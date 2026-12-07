@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.0.0 · 2026-12-07
+
+- Organize skins in custom folders, move skins between folders, or search across the library. Deleting a folder returns its skins to Uncategorized.
+- Find creation and import under Add. Settings, announcements, updates, and feedback share the App menu. Submitting from a skin opens the form with that skin selected.
+- The local preview fits the same 1280 × 800 scene as the website at any window size. Component picking and background dragging follow the displayed scale.
+- The library loads thumbnails for visible cards. An empty library starts without a preview browser, and connection polling pauses in the tray. The market now uses the new site's catalog, previews, and accounts.
+- A portable Windows x64 ZIP is available. Its `skin` and `data` folders keep your library and settings alongside the app.
+
 ## 1.1.6 · 2026-11-30
 
 - New skins use Skin v2. Create a single appearance or both, and switch between light and dark after applying a dual-appearance skin.

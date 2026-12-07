@@ -27,7 +27,7 @@ public partial class MainWindow : Window
     private readonly SkinStore _store;
     private readonly SkinOrderStore _skinOrderStore;
     private ThemePreviewRenderer? _previewRenderer;
-    private readonly BasePackage _basePackage;
+    private readonly Lazy<BasePackage> _basePackage;
     private readonly UpdateCoordinator? _updateCoordinator;
     private readonly IInstallerLauncher? _installerLauncher;
     private readonly ICodexInstanceService? _codexInstanceService;
@@ -117,7 +117,7 @@ public partial class MainWindow : Window
 
     public MainWindow(
         SkinStore store,
-        BasePackage basePackage,
+        BasePackage? basePackage,
         string? previewProfileDirectory = null,
         bool readRuntimeStatusOnLoad = true,
         UpdateCoordinator? updateCoordinator = null,
@@ -138,7 +138,7 @@ public partial class MainWindow : Window
     {
         _store = store;
         _skinOrderStore = new SkinOrderStore(Path.Combine(store.DataDirectory, ".skin-order.json"));
-        _basePackage = basePackage;
+        _basePackage = new Lazy<BasePackage>(() => basePackage ?? App.ReadEmbeddedBasePackage());
         _readRuntimeStatusOnLoad = readRuntimeStatusOnLoad;
         _updateCoordinator = updateCoordinator;
         _installerLauncher = installerLauncher;
@@ -164,20 +164,15 @@ public partial class MainWindow : Window
         WindowMotion.Attach(this, animateWindow: false, animateClose: false, animateButtonPress: false);
         AppThemeService.ThemeChanged += MainWindow_ThemeChanged;
         UpdateRuntimeTargetSummary();
-        _previewProfileDirectory = Path.GetFullPath(previewProfileDirectory ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "ChatGPTSkinManager",
-            "PreviewBrowser"));
+        _previewProfileDirectory = Path.GetFullPath(previewProfileDirectory ??
+            Path.Combine(SkinManagerPaths.UserDataDirectory, "PreviewBrowser"));
         _startupPreferencesService = startupPreferencesService ?? StartupPreferencesService.CreatePreview(
             previewProfileDirectory ?? Path.Combine(Path.GetTempPath(), "SkinManager-preview", Guid.NewGuid().ToString("N")));
-        _previewRenderer = new ThemePreviewRenderer(PreviewBrowser, _previewProfileDirectory, basePackage);
         _editorPreviewTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(80) };
         _editorPreviewTimer.Tick += EditorPreviewTimer_Tick;
         _runtimeStatusRefreshTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         _runtimeStatusRefreshTimer.Tick += RuntimeStatusRefreshTimer_Tick;
-        PreviewBaseVersion.Text = AppLocalization.Format("原生静态样板 · {0}", basePackage.SourceVersion);
-        PreviewViewport.ToolTip = AppLocalization.Format("本地原生样板 {0} · 离线静态结构预览", basePackage.SourceVersion);
-        PreviewBaseVersion.ToolTip = AppLocalization.Format("依据本地原生静态样板构建的结构预览，不是当前运行的真实客户端截图。来源版本：{0}", basePackage.SourceVersion);
+        UpdatePreviewBaseLabels(basePackage?.SourceVersion ?? App.PreviewBaseVersion);
         AppVersionLabel.Text = UpdateCoordinator.ReadCurrentVersionTag();
         UpdateUpdateEntryLabel();
         if (_updateCoordinator is not null)
@@ -192,9 +187,6 @@ public partial class MainWindow : Window
         StateChanged += MainWindow_StateChanged;
         IsVisibleChanged += MainWindow_IsVisibleChanged;
         PreviewBrowser.IsVisibleChanged += PreviewBrowser_IsVisibleChanged;
-        _previewRenderer.CurrentResolvedSkinChanged += PreviewRenderer_CurrentResolvedSkinChanged;
-        _previewRenderer.ComponentSelected += PreviewRenderer_ComponentSelected;
-        _previewRenderer.BackgroundFocusChanged += PreviewRenderer_BackgroundFocusChanged;
         _runtimeController.StatusChanged += RuntimeController_StatusChanged;
         SkinEditor.DraftChanged += SkinEditor_DraftChanged;
         SkinEditor.PreviewFlushRequested += SkinEditor_PreviewFlushRequested;
@@ -210,6 +202,7 @@ public partial class MainWindow : Window
         Closed += async (_, _) =>
         {
             _windowClosed = true;
+            StopLibraryThumbnailLoading();
             CloseTrayResources();
             _startupLifetimeCancellation.Cancel();
             AppThemeService.ThemeChanged -= MainWindow_ThemeChanged;
@@ -247,6 +240,7 @@ public partial class MainWindow : Window
         _skinsView = CollectionViewSource.GetDefaultView(_skins);
         _skinsView.Filter = MatchesSearch;
         SkinList.ItemsSource = _skinsView;
+        InitializeLibraryUi();
         UpdateSortStatus();
         UpdateListEmptyState();
         ShowNoSelection(AppLocalization.Get("皮肤库还是空的"), AppLocalization.Get("从市场浏览并下载皮肤，或导入本地皮肤包。"));
@@ -706,17 +700,14 @@ public partial class MainWindow : Window
             UpdateTransparencyControls();
             UpdateUpdateEntryLabel();
             UpdateLibraryWarning();
+            UpdateLibraryFolderChoices(_activeLibraryFolderId);
             UpdateListEmptyState();
             UpdateSortStatus();
             SkinList.Items.Refresh();
             PreviewHeading.Text = AppLocalization.Get(_isEditing ? "草稿预览" : "预览");
             PreviewPowerButton.Content = AppLocalization.Get(_previewClosed ? "打开预览" : "关闭预览");
             PreviewPowerButton.ToolTip = AppLocalization.Get(_previewClosed ? "重新打开本地离线预览" : "释放本地预览浏览器内存");
-            PreviewBaseVersion.Text = AppLocalization.Format("原生静态样板 · {0}", _basePackage.SourceVersion);
-            PreviewViewport.ToolTip = AppLocalization.Format("本地原生样板 {0} · 离线静态结构预览", _basePackage.SourceVersion);
-            PreviewBaseVersion.ToolTip = AppLocalization.Format(
-                "依据本地原生静态样板构建的结构预览，不是当前运行的真实客户端截图。来源版本：{0}",
-                _basePackage.SourceVersion);
+            UpdatePreviewBaseLabels(_basePackage.IsValueCreated ? _basePackage.Value.SourceVersion : App.PreviewBaseVersion);
 
             if (_selectedPackage is { } package)
                 RefreshSelectedPackageLabels(package);
@@ -812,8 +803,6 @@ public partial class MainWindow : Window
         var window = new SkinMarketWindow(
             client,
             UpdateCoordinator.ReadCurrentVersion(),
-            _basePackage,
-            _previewProfileDirectory,
             SaveMarketPackageAsync,
             ReadInstalledSkinVersions,
             accountAuthProvider,
@@ -850,7 +839,7 @@ public partial class MainWindow : Window
         var authProvider = _marketAccountAuthProviderFactory?.Invoke();
         if (_marketAccountAuthProviderFactory is null && _skinMarketClientFactory is null)
         {
-            authProvider = new WebView2MarketAccountAuthProvider(AccountCookieBridge);
+            authProvider = new WebView2MarketAccountAuthProvider();
         }
 
         _marketAccountSession = new MarketAccountSession(
@@ -1475,6 +1464,7 @@ public partial class MainWindow : Window
             _recentlySavedSkinId = package.Id;
             _selectedPackage = package;
             ExitEditor(restoreSavedPreview: false);
+            UpdateSavedPackageFolder(package.Id, !exists, CurrentCustomFolderId);
             RefreshList(package.Id);
             if (!_previewClosed && _previewInitialized && _selectedPackage is { } savedPreview)
             {
@@ -1609,6 +1599,10 @@ public partial class MainWindow : Window
             : fullLabel;
         UpdateEntryLabel.ToolTip = fullLabel;
         UpdateEntryButton.ToolTip = fullLabel;
+        AppMenuUpdateNotice.Text = UpdateEntryLabel.Text;
+        AppMenuUpdateNotice.Visibility = _updateCoordinator is { HasAvailableUpdate: true } or { HasDownloadedUpdate: true }
+            ? Visibility.Visible : Visibility.Collapsed;
+        AutomationProperties.SetHelpText(AppMenuButton, fullLabel);
     }
 
     private void UpdateEntryButton_Click(object sender, RoutedEventArgs e)
@@ -1646,6 +1640,24 @@ public partial class MainWindow : Window
         {
             coordinator.ReportInstallFailure(AppLocalization.Get("管理器正在保存或连接皮肤。操作完成后可以重试。"));
             return false;
+        }
+
+        if (SkinManagerPaths.IsPortable)
+        {
+            try
+            {
+                await coordinator.ValidateAsync(downloaded);
+                using var opened = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(downloaded.FilePath)
+                {
+                    UseShellExecute = true
+                });
+                return opened is not null;
+            }
+            catch (Exception exception)
+            {
+                coordinator.ReportInstallFailure(exception.Message);
+                return false;
+            }
         }
 
         if (!await TryPrepareToCloseAsync(AppLocalization.Get("安装更新并关闭管理器")))
@@ -1757,7 +1769,7 @@ public partial class MainWindow : Window
         return _previewReadyTask;
     }
 
-    private async Task OpenPreviewCoreAsync()
+    private Task OpenPreviewCoreAsync()
     {
         PreviewClosedHeader.Visibility = Visibility.Collapsed;
         PreviewActiveHeader.Visibility = Visibility.Visible;
@@ -1776,41 +1788,8 @@ public partial class MainWindow : Window
         PreviewBrowserHost.Children.Add(browser);
         PreviewBrowser = browser;
         PreviewBrowser.IsVisibleChanged += PreviewBrowser_IsVisibleChanged;
-        var renderer = new ThemePreviewRenderer(browser, _previewProfileDirectory, _basePackage);
-        _previewRenderer = renderer;
-        renderer.CurrentResolvedSkinChanged += PreviewRenderer_CurrentResolvedSkinChanged;
-        renderer.ComponentSelected += PreviewRenderer_ComponentSelected;
-        renderer.BackgroundFocusChanged += PreviewRenderer_BackgroundFocusChanged;
-        try
-        {
-            SetPreviewStatus("正在打开本地预览…", persistent: true);
-            await renderer.InitializeAsync();
-            _previewInitialized = true;
-            _previewInitializationFailed = false;
-            FitPreviewBrowser();
-            if (_isEditing)
-            {
-                _editorResourcesChanged = true;
-                await UpdateEditorPreviewAsync(force: true);
-                await renderer.SetComponentSelectionModeAsync(true, SkinEditor.SelectedCanvasComponent);
-                await renderer.SetBackgroundPositionModeAsync(SkinEditor.IsBackgroundFocusEditing);
-            }
-            else if (_selectedPackage is { } package)
-            {
-                await RenderPreviewAsync(package);
-            }
-            else
-            {
-                PreviewBrowser.Visibility = Visibility.Collapsed;
-                SetPreviewStatus("选择皮肤以显示预览", persistent: true);
-            }
-
-            QueuePreviewActivityUpdate();
-        }
-        catch (Exception exception)
-        {
-            ShowPreviewError(exception);
-        }
+        SetPreviewStatus("正在打开本地预览…", persistent: true);
+        return InitializeLoadedPreviewAsync();
     }
 
     private void DisplayRuntimeStatus(
@@ -1869,26 +1848,8 @@ public partial class MainWindow : Window
             protectRuntimeResult: true);
     }
 
-    private void ImportButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (_isBusy)
-        {
-            return;
-        }
-
-        var menu = new ContextMenu
-        {
-            PlacementTarget = sender as UIElement ?? ImportButton,
-            Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom
-        };
-        var zipItem = new MenuItem { Header = AppLocalization.Get("从 ZIP 包导入") };
-        var folderItem = new MenuItem { Header = AppLocalization.Get("从文件夹导入") };
-        zipItem.Click += async (_, _) => await ImportZipAsync();
-        folderItem.Click += async (_, _) => await ImportFolderAsync();
-        menu.Items.Add(zipItem);
-        menu.Items.Add(folderItem);
-        menu.IsOpen = true;
-    }
+    private async void ImportZipMenuItem_Click(object sender, RoutedEventArgs e) => await ImportZipAsync();
+    private async void ImportFolderMenuItem_Click(object sender, RoutedEventArgs e) => await ImportFolderAsync();
 
     private async Task ImportZipAsync()
     {
@@ -1933,7 +1894,7 @@ public partial class MainWindow : Window
         try
         {
             var package = await readPackage();
-            await SaveImportedPackageAsync(package);
+            await InstallPackageToLibraryAsync(package, CurrentCustomFolderId);
         }
         catch (Exception exception)
         {
@@ -1946,7 +1907,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task<bool> SaveImportedPackageAsync(SkinPackage package, Window? promptOwner = null)
+    private Task<bool> SaveImportedPackageAsync(SkinPackage package, Window? promptOwner = null) =>
+        InstallPackageToLibraryAsync(package, destinationFolderId: null, promptOwner);
+
+    private async Task<bool> InstallPackageToLibraryAsync(SkinPackage package, Guid? destinationFolderId, Window? promptOwner = null)
     {
         if (package.ImageBytes is { Length: > 0 } imageBytes)
         {
@@ -1980,6 +1944,7 @@ public partial class MainWindow : Window
         }
 
         await Task.Run(() => _store.Save(package, replace));
+        UpdateSavedPackageFolder(package.Id, !replace, destinationFolderId);
         RefreshList(package.Id);
         return true;
     }
@@ -2000,6 +1965,10 @@ public partial class MainWindow : Window
         if (sender is ContextMenu menu)
         {
             WindowMotion.AttachBehaviors(menu);
+            if (ReferenceEquals(menu, MoreActionsButton.ContextMenu))
+            {
+                PopulateSkinActionMenu();
+            }
         }
     }
 
@@ -2058,6 +2027,7 @@ public partial class MainWindow : Window
         try
         {
             _store.Delete(package.Id);
+            UpdatePackageFolder(package.Id, null);
             RefreshList();
         }
         catch (Exception exception)
@@ -2433,28 +2403,35 @@ public partial class MainWindow : Window
 
         _hasLoaded = true;
         InitializeInteractionFeedback();
-        ReadStartupSkinPreference();
-        RefreshListInternal(
-            preferredId: _startupRestoreSkinId,
-            selectFirstIfMissing: !_isMissingStartupSkin,
-            persistSelectedSkin: false);
-        if (_recordInitialSkinSelection && SkinList.SelectedItem is SkinCard initialSelection)
+        try
         {
-            RememberLastSelectedSkin(initialSelection.Entry.Id);
+            await Task.Run(_store.GetCatalog);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            if (!_windowClosed) ShowNoSelection(AppLocalization.Get("皮肤库启动失败。"), exception.Message);
+            return;
+        }
+        if (_windowClosed) return;
+        if (!_isBusy && !_isEditing && SkinList.SelectedItem is null)
+        {
+            ReadStartupSkinPreference();
+            RefreshListInternal(
+                preferredId: _startupRestoreSkinId,
+                selectFirstIfMissing: !_isMissingStartupSkin,
+                persistSelectedSkin: false);
+            if (_recordInitialSkinSelection && SkinList.SelectedItem is SkinCard initialSelection)
+            {
+                RememberLastSelectedSkin(initialSelection.Entry.Id);
+            }
         }
         Task runtimeRefresh = Task.CompletedTask;
         if (_readRuntimeStatusOnLoad)
         {
-            _runtimeStatusRefreshTimer.Start();
+            if (IsVisible && WindowState != WindowState.Minimized) _runtimeStatusRefreshTimer.Start();
             runtimeRefresh = RefreshRuntimeStatusAsync();
         }
-        if (_previewClosed)
-        {
-            return;
-        }
-
-        _previewReadyTask = InitializeLoadedPreviewAsync();
-        await _previewReadyTask;
+        QueuePreviewActivityUpdate();
 
         if (_startupAutostartPending)
         {
@@ -2468,19 +2445,36 @@ public partial class MainWindow : Window
         }
     }
 
+    private void UpdatePreviewBaseLabels(string version)
+    {
+        PreviewBaseVersion.Text = AppLocalization.Format("原生静态样板 · {0}", version);
+        PreviewViewport.ToolTip = AppLocalization.Format("本地原生样板 {0} · 离线静态结构预览", version);
+        PreviewBaseVersion.ToolTip = AppLocalization.Format(
+            "依据本地原生静态样板构建的结构预览，不是当前运行的真实客户端截图。来源版本：{0}", version);
+    }
+
     private async Task InitializeLoadedPreviewAsync()
     {
+        if (_windowClosed || _previewClosed) return;
+        var renderer = new ThemePreviewRenderer(PreviewBrowser, _previewProfileDirectory, _basePackage.Value);
+        _previewRenderer = renderer;
+        renderer.CurrentResolvedSkinChanged += PreviewRenderer_CurrentResolvedSkinChanged;
+        renderer.ComponentSelected += PreviewRenderer_ComponentSelected;
+        renderer.BackgroundFocusChanged += PreviewRenderer_BackgroundFocusChanged;
         try
         {
-            await _previewRenderer!.InitializeAsync();
+            await renderer.InitializeAsync();
+            if (_windowClosed || !ReferenceEquals(_previewRenderer, renderer)) return;
             _previewInitialized = true;
+            _previewInitializationFailed = false;
             FitPreviewBrowser();
             if (_isEditing)
             {
                 _editorResourcesChanged = true;
                 await UpdateEditorPreviewAsync(force: true);
-                await _previewRenderer!.SetComponentSelectionModeAsync(true, SkinEditor.SelectedCanvasComponent);
-                await _previewRenderer.SetBackgroundPositionModeAsync(SkinEditor.IsBackgroundFocusEditing);
+                if (!ReferenceEquals(_previewRenderer, renderer)) return;
+                await renderer.SetComponentSelectionModeAsync(true, SkinEditor.SelectedCanvasComponent);
+                await renderer.SetBackgroundPositionModeAsync(SkinEditor.IsBackgroundFocusEditing);
             }
             else if (_selectedPackage is { } package)
             {
@@ -2495,7 +2489,7 @@ public partial class MainWindow : Window
         }
         catch (Exception exception)
         {
-            ShowPreviewError(exception);
+            if (!_windowClosed && ReferenceEquals(_previewRenderer, renderer)) ShowPreviewError(exception);
         }
     }
 
@@ -2522,7 +2516,7 @@ public partial class MainWindow : Window
             if (hasSavedSkin)
             {
                 _isMissingStartupSkin = true;
-        _startupStatusMessage = AppLocalization.Format("上次选择的皮肤“{0}”已删除或不可用。请在管理器中选择其他皮肤。", savedSkinId);
+                _startupStatusMessage = AppLocalization.Format("上次选择的皮肤“{0}”已删除或不可用。请在管理器中选择其他皮肤。", savedSkinId);
                 return;
             }
 
@@ -2617,7 +2611,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task RefreshRuntimeStatusAsync()
+    private async Task RefreshRuntimeStatusAsync(bool checkTarget = true)
     {
         if (_windowClosed || !_readRuntimeStatusOnLoad || _runtimeStatusRefreshInProgress || _runtimeOperationInProgress)
         {
@@ -2631,16 +2625,12 @@ public partial class MainWindow : Window
             var status = await (_runtimeStatusReader?.Invoke(CancellationToken.None) ?? _runtimeController.GetStatusAsync());
             if (CanApplyRuntimeRefresh(sequence))
             {
-                if (_codexInstanceService is not null)
+                if (checkTarget && _codexInstanceService is not null)
                 {
-                    var instances = await _codexInstanceService.GetInstancesAsync();
-                    if (!CanApplyRuntimeRefresh(sequence))
-                    {
-                        return;
-                    }
-
                     if (_selectedConnectionInstance is { } selected)
                     {
+                        var instances = await _codexInstanceService.GetInstancesAsync();
+                        if (!CanApplyRuntimeRefresh(sequence)) return;
                         var latestSelected = instances.FirstOrDefault(instance => SameProcessIdentity(instance.Identity, selected.Identity));
                         _selectedConnectionInstance = latestSelected;
                     }
@@ -2698,8 +2688,11 @@ public partial class MainWindow : Window
     private bool CanApplyRuntimeRefresh(long sequence) =>
         !_windowClosed && !_runtimeOperationInProgress && sequence == Volatile.Read(ref _runtimeStatusSequence);
 
-    private async void RuntimeStatusRefreshTimer_Tick(object? sender, EventArgs e) =>
-        await RefreshRuntimeStatusAsync();
+    private async void RuntimeStatusRefreshTimer_Tick(object? sender, EventArgs e)
+    {
+        if (_lastRuntimeStatus?.State is RuntimeStatusState.Connected or RuntimeStatusState.Applying)
+            await RefreshRuntimeStatusAsync(checkTarget: false);
+    }
 
     private async Task RenderPreviewAsync(SkinPackage package)
     {
@@ -2778,10 +2771,30 @@ public partial class MainWindow : Window
         {
             _lastVisibleWindowState = WindowState;
         }
+        UpdateRuntimeMonitorVisibility();
         QueuePreviewActivityUpdate();
     }
 
-    private void MainWindow_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e) => QueuePreviewActivityUpdate();
+    private void MainWindow_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        UpdateRuntimeMonitorVisibility();
+        QueuePreviewActivityUpdate();
+    }
+
+    private void UpdateRuntimeMonitorVisibility()
+    {
+        if (!_hasLoaded || !_readRuntimeStatusOnLoad || _windowClosed) return;
+        if (!IsVisible || WindowState == WindowState.Minimized)
+        {
+            _runtimeStatusRefreshTimer.Stop();
+            return;
+        }
+        if (!_runtimeStatusRefreshTimer.IsEnabled)
+        {
+            _runtimeStatusRefreshTimer.Start();
+            _ = RefreshRuntimeStatusAsync();
+        }
+    }
 
     private void PreviewBrowser_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e) => QueuePreviewActivityUpdate();
 
@@ -2816,8 +2829,17 @@ public partial class MainWindow : Window
 
     private void QueuePreviewActivityUpdate()
     {
-        if (!_previewInitialized || _previewClosed)
+        if (_windowClosed || _previewClosed)
         {
+            return;
+        }
+        if (!_previewInitialized)
+        {
+            if (_hasLoaded && _previewReadyTask is null && (_selectedPackage is not null || _isEditing) &&
+                IsVisible && WindowState != WindowState.Minimized && DetailsScroll.IsVisible && IsPreviewWithinVisibleArea())
+            {
+                _previewReadyTask = Dispatcher.InvokeAsync<Task>(InitializeLoadedPreviewAsync, DispatcherPriority.Loaded).Task.Unwrap();
+            }
             return;
         }
 
@@ -2912,31 +2934,16 @@ public partial class MainWindow : Window
         }
 
         UpdateSortStatus();
-
-        view.Refresh();
-        if (list.SelectedItem is SkinCard selected && !view.Contains(selected))
-        {
-            SetSkinSelectionSilently(null);
-        }
-
-        if (list.SelectedItem is null && view.Cast<object>().FirstOrDefault() is SkinCard firstVisible)
-        {
-            SetSkinSelectionSilently(firstVisible);
-        }
-
-        if (list.SelectedItem is null)
-        {
-            ShowNoSelection(_skins.Count == 0 ? AppLocalization.Get("皮肤库还是空的") : AppLocalization.Get("没有匹配的皮肤"),
-                _skins.Count == 0
-                    ? AppLocalization.Get("导入一个皮肤包或皮肤文件夹，查看背景图、配色和聊天布局预览。")
-                    : AppLocalization.Get("试试其他名称或 ID，或者清空搜索内容。"));
-        }
-
-        UpdateListEmptyState();
+        RefreshLibraryFilter();
     }
 
     private void SkinList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        if (_rebuildingSkinCards)
+        {
+            return;
+        }
+
         foreach (var item in e.RemovedItems)
         {
             AnimateSkinListItem(SkinList.ItemContainerGenerator.ContainerFromItem(item) as ListBoxItem, selected: false);
@@ -2981,16 +2988,14 @@ public partial class MainWindow : Window
             catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)
             {
                 ShowOperationError(AppLocalization.Get("无法打开皮肤"), exception);
-                RefreshList();
+                _store.InvalidateCatalog();
+                _selectedPackage = null;
+                RefreshListInternal(preferredId: null, selectFirstIfMissing: false, persistSelectedSkin: false);
             }
-        }
-        else if (_skins.Count == 0)
-        {
-            ShowNoSelection(AppLocalization.Get("皮肤库还是空的"), AppLocalization.Get("导入一个皮肤包或皮肤文件夹，查看背景图、配色和聊天布局预览。 "));
         }
         else
         {
-            ShowNoSelection(AppLocalization.Get("没有匹配的皮肤"), AppLocalization.Get("试试其他名称或 ID，或者清空搜索内容。 "));
+            ShowLibraryEmptyDetails();
         }
 
         UpdateListEmptyState();
@@ -3002,8 +3007,8 @@ public partial class MainWindow : Window
     private void RefreshListInternal(string? preferredId, bool selectFirstIfMissing, bool persistSelectedSkin)
     {
         var previousId = preferredId ?? _selectedPackage?.Id;
+        StopLibraryThumbnailLoading();
         _imageReadWarning = false;
-        _skins.Clear();
         var catalog = _store.GetCatalog();
         IReadOnlyList<string> orderedIds;
         try
@@ -3020,39 +3025,19 @@ public partial class MainWindow : Window
         var order = orderedIds
             .Select((id, index) => (id, index))
             .ToDictionary(pair => pair.id, pair => pair.index, StringComparer.OrdinalIgnoreCase);
-        foreach (var entry in catalog.OrderBy(entry => order.TryGetValue(entry.Id, out var index) ? index : int.MaxValue))
+        _rebuildingSkinCards = true;
+        try
         {
-            BitmapSource? thumbnail = null;
-            if (!string.IsNullOrWhiteSpace(entry.BackgroundImagePath))
+            _skins.Clear();
+            foreach (var entry in catalog.OrderBy(entry => order.TryGetValue(entry.Id, out var index) ? index : int.MaxValue))
             {
-                try
-                {
-                    var imageBytes = _store.ReadCatalogImage(entry);
-                    if (imageBytes is not { Length: > 0 })
-                    {
-                        throw new InvalidDataException(AppLocalization.Get("背景图片不存在。"));
-                    }
-
-                    var dpi = VisualTreeHelper.GetDpi(this);
-                    thumbnail = PreviewImageCropper.CreateThumbnail(
-                        imageBytes,
-                        SkinThumbnailWidth,
-                        SkinThumbnailHeight,
-                        dpi.DpiScaleX,
-                        dpi.DpiScaleY,
-                        entry.FocusX ?? 0.5,
-                        entry.FocusY ?? 0.5);
-                }
-                catch (Exception exception) when (exception is NotSupportedException or IOException or ArgumentException or FormatException or InvalidOperationException)
-                {
-                    _imageReadWarning = true;
-                }
+                _skins.Add(new SkinCard(entry));
             }
-
-            _skins.Add(new SkinCard(entry, thumbnail));
         }
-
-        _skinsView.Refresh();
+        finally
+        {
+            _rebuildingSkinCards = false;
+        }
         UpdateSortStatus();
         var selection = _skins.FirstOrDefault(item =>
             previousId is not null && string.Equals(item.Entry.Id, previousId, StringComparison.OrdinalIgnoreCase));
@@ -3075,7 +3060,7 @@ public partial class MainWindow : Window
             }
             catch (Exception exception)
             {
-            SetStartupStatus(AppLocalization.Format("无法保存上次选择的皮肤：{0}", AppLocalization.Get(exception.Message)));
+                SetStartupStatus(AppLocalization.Format("无法保存上次选择的皮肤：{0}", AppLocalization.Get(exception.Message)));
             }
         }
 
@@ -3083,11 +3068,10 @@ public partial class MainWindow : Window
         UpdateLibraryWarning();
         if (selection is null)
         {
-            ShowNoSelection(_skins.Count == 0 ? AppLocalization.Get("皮肤库还是空的") : AppLocalization.Get("没有匹配的皮肤"),
-                _skins.Count == 0
-                    ? AppLocalization.Get("导入一个皮肤包或皮肤文件夹，查看背景图、配色和聊天布局预览。")
-                    : AppLocalization.Get("试试其他名称或 ID，或者清空搜索内容。"));
+            ShowLibraryEmptyDetails();
         }
+
+        QueueLibraryThumbnailLoading();
     }
 
     private void SetSkinSelectionSilently(object? selection)
@@ -3112,9 +3096,10 @@ public partial class MainWindow : Window
         }
 
         var search = SearchBox?.Text?.Trim();
-        return string.IsNullOrEmpty(search) ||
-               card.Entry.Name.Contains(search, StringComparison.CurrentCultureIgnoreCase) ||
-               card.Entry.Id.Contains(search, StringComparison.OrdinalIgnoreCase);
+        return MatchesLibraryFolder(card.Entry.Id) &&
+               (string.IsNullOrEmpty(search) ||
+                card.Entry.Name.Contains(search, StringComparison.CurrentCultureIgnoreCase) ||
+                card.Entry.Id.Contains(search, StringComparison.OrdinalIgnoreCase));
     }
 
     private void UpdateListEmptyState()
@@ -3124,15 +3109,12 @@ public partial class MainWindow : Window
             return;
         }
 
-        var noSkins = _skins.Count == 0;
-        var noMatches = !noSkins && !_skinsView.Cast<object>().Any();
-        TransitionVisibility(SkinList, noSkins || noMatches ? Visibility.Collapsed : Visibility.Visible, 140);
-        TransitionVisibility(ListEmptyState, noSkins || noMatches ? Visibility.Visible : Visibility.Collapsed, 150);
-        ListEmptyTitle.Text = AppLocalization.Get(noSkins ? "暂无本地皮肤" : "没有搜索结果");
-        ListEmptyText.Text = AppLocalization.Get("试试其他名称或 ID，或者清空搜索内容。");
-        ListEmptyText.Visibility = noMatches ? Visibility.Visible : Visibility.Collapsed;
-        ListEmptyMarketButton.Visibility = Visibility.Collapsed;
-        ListEmptyImportButton.Visibility = Visibility.Collapsed;
+        var visibleCount = SkinList.Items.Count;
+        TransitionVisibility(SkinList, visibleCount == 0 ? Visibility.Collapsed : Visibility.Visible, 140);
+        TransitionVisibility(ListEmptyState, visibleCount == 0 ? Visibility.Visible : Visibility.Collapsed, 150);
+        ListEmptyTitle.Text = AppLocalization.Get(_skins.Count == 0 ? "暂无本地皮肤" :
+            string.IsNullOrWhiteSpace(SearchBox.Text) ? "这个文件夹没有皮肤" : "没有搜索结果");
+        SkinCountText.Text = AppLocalization.Format("{0} 款皮肤", visibleCount);
     }
 
     private void ShowPackage(SkinPackage package)
@@ -3731,8 +3713,7 @@ public partial class MainWindow : Window
         MarketEntryButton.IsEnabled = !busy && !_isEditing && !_runtimeOperationInProgress;
         NewSkinButton.IsEnabled = !busy && !_isEditing;
         EditSkinButton.IsEnabled = !busy && !_isEditing && _selectedPackage is not null;
-        ListEmptyImportButton.IsEnabled = !busy;
-        ListEmptyMarketButton.IsEnabled = !busy;
+        LibraryFolderBox.IsEnabled = !busy && !_isEditing;
         SearchBox.IsEnabled = !busy && !_isEditing;
         SkinList.IsEnabled = !busy && !_isEditing;
         SkinEditor.IsEnabled = !busy;
@@ -3746,6 +3727,14 @@ public partial class MainWindow : Window
         PreviewTransparencyFollowCheckBox.IsEnabled = !busy && !_isEditing;
         UpdateTransparencyControls();
         UpdateRuntimeControls();
+        if (busy)
+        {
+            StopLibraryThumbnailLoading();
+        }
+        else
+        {
+            QueueLibraryThumbnailLoading();
+        }
     }
 
     private void UpdateLibraryWarning()
@@ -3764,6 +3753,11 @@ public partial class MainWindow : Window
         if (!string.IsNullOrWhiteSpace(_skinOrderPersistenceWarning))
         {
             warnings.Add(AppLocalization.Get(_skinOrderPersistenceWarning));
+        }
+
+        if (_folderWarning is { } folderWarning)
+        {
+            warnings.Add(AppLocalization.Get(folderWarning));
         }
 
         LibraryWarningText.Text = string.Join(" ", warnings);
@@ -3810,13 +3804,6 @@ public partial class MainWindow : Window
             _ => AppLocalization.Get("操作未完成。请检查所选文件后重试。")
         };
         MessageBox.Show(this, message, title, MessageBoxButton.OK, MessageBoxImage.Warning);
-    }
-
-    private sealed class SkinCard(SkinCatalogEntry entry, BitmapSource? thumbnail)
-    {
-        public SkinCatalogEntry Entry { get; } = entry;
-        public BitmapSource? Thumbnail { get; } = thumbnail;
-        public string AppearanceLabel => $"{TranslateAppearance(Entry.Appearance)} · v{Entry.Version}";
     }
 
     private sealed class ColorSwatch(string rawName, string displayName, string value, Brush brush)

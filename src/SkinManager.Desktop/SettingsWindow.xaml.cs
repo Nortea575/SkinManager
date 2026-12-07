@@ -241,7 +241,7 @@ public partial class SettingsWindow : Window
         var state = _startupPreferences;
         StartManagerAtLoginCheckBox.IsChecked = state?.ManagerStartsAtWindowsSignIn == true;
         ApplyLastSelectedSkinCheckBox.IsChecked = state?.ApplyLastSelectedSkin == true;
-        StartManagerAtLoginCheckBox.IsEnabled = _startupPreferencesLoaded && !_isBusy;
+        StartManagerAtLoginCheckBox.IsEnabled = !SkinManagerPaths.IsPortable && _startupPreferencesLoaded && !_isBusy;
         ApplyLastSelectedSkinCheckBox.IsEnabled = _startupPreferencesLoaded &&
             state?.ManagerStartsAtWindowsSignIn == true && !_isBusy;
         _updatingStartupControls = false;
@@ -263,7 +263,9 @@ public partial class SettingsWindow : Window
         var lastSkin = string.IsNullOrWhiteSpace(state.LastSelectedSkinId)
             ? AppLocalization.Get("尚无已记录的上次皮肤。")
             : AppLocalization.Format("上次选择的皮肤 ID：{0}。", state.LastSelectedSkinId);
-        var paused = state.ApplyLastSelectedSkin && !state.ManagerStartsAtWindowsSignIn
+        var paused = SkinManagerPaths.IsPortable
+            ? AppLocalization.Get("便携版的皮肤与设置保存在程序所在目录，开机启动由安装版管理。")
+            : state.ApplyLastSelectedSkin && !state.ManagerStartsAtWindowsSignIn
             ? AppLocalization.Get("第二项已保留，开启管理器自启后才会生效。")
             : null;
         StartupPreferencesStatusText.Text = string.Join(" ", new[] { lastSkin, paused }.Where(text => !string.IsNullOrWhiteSpace(text)));
@@ -428,7 +430,7 @@ public partial class SettingsWindow : Window
     private void SetBusy(bool busy, string? message = null)
     {
         _isBusy = busy;
-        StartManagerAtLoginCheckBox.IsEnabled = _startupPreferencesLoaded && !_isBusy;
+        StartManagerAtLoginCheckBox.IsEnabled = !SkinManagerPaths.IsPortable && _startupPreferencesLoaded && !_isBusy;
         ApplyLastSelectedSkinCheckBox.IsEnabled = _startupPreferencesLoaded &&
             _startupPreferences?.ManagerStartsAtWindowsSignIn == true && !_isBusy;
         LanguageBox.IsEnabled = !_isBusy;

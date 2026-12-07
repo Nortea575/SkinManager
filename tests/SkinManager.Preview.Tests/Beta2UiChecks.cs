@@ -258,7 +258,7 @@ internal static class Beta2UiChecks
 
             var refresh = typeof(MainWindow).GetMethod("RefreshRuntimeStatusAsync", BindingFlags.Instance | BindingFlags.NonPublic)
                 ?? throw new InvalidOperationException("找不到运行状态刷新方法。");
-            await (Task)(refresh.Invoke(window, null)
+            await (Task)(refresh.Invoke(window, [true])
                 ?? throw new InvalidOperationException("运行状态刷新没有返回 Task。"));
             Require(Find<TextBlock>(window, "RuntimeStatusMessage").Text.Contains("deleted-skin-id", StringComparison.Ordinal),
                 "后续运行状态刷新保留缺失皮肤原因提示");
@@ -345,7 +345,7 @@ internal static class Beta2UiChecks
                 "初始连接状态刷新后执行一次开机应用");
             var refresh = typeof(MainWindow).GetMethod("RefreshRuntimeStatusAsync", BindingFlags.Instance | BindingFlags.NonPublic)
                 ?? throw new InvalidOperationException("找不到运行状态刷新方法。");
-            await (Task)(refresh.Invoke(window, null)
+            await (Task)(refresh.Invoke(window, [true])
                 ?? throw new InvalidOperationException("运行状态刷新没有返回 Task。"));
             Require(statusReads >= 2 && applyCalls == 1 && appliedSkinId == saya.Id && launchCalls == 0 &&
                     Find<ListBox>(window, "SkinList").SelectedItem is { } selected && ReadSkinId(selected) == saya.Id,
@@ -504,7 +504,7 @@ internal static class Beta2UiChecks
             await SaveManagerScreenshotAsync(window, browser,
                 Path.Combine(screenshotDirectory, "主窗口-夜间-1240x840.png"));
 
-            Find<Button>(window, "SettingsEntryButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Find<MenuItem>(window, "SettingsEntryButton").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             settings = await WaitForWindowAsync<SettingsWindow>("打开设置窗口");
             settings.Width = 760;
             settings.Height = 570;
@@ -536,7 +536,7 @@ internal static class Beta2UiChecks
             await SaveWindowScreenshotAsync(market,
                 Path.Combine(screenshotDirectory, "皮肤市场-夜间-说明.png"));
 
-            Find<Button>(window, "SupportAuthorButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Find<MenuItem>(window, "SupportAuthorButton").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             support = await WaitForWindowAsync<SupportAuthorWindow>("打开提出建议面板");
             support.UpdateLayout();
             var supportText = FindVisualChildren<TextBlock>(support).Select(block => block.Text).ToArray();
@@ -567,9 +567,8 @@ internal static class Beta2UiChecks
             supportActions[0].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             var requestedSponsorUri = requestedExternalUris.SingleOrDefault();
             Require(requestedExternalUris.Count == 1 &&
-                    requestedSponsorUri is { Scheme: "https", Host: "blog.ancimen.top", AbsolutePath: "/", IsDefaultPort: true } &&
-                    GetQueryValue(requestedSponsorUri, "page_id") == "170" &&
-                    GetQueryValue(requestedSponsorUri, "lang") == "zh",
+                    requestedSponsorUri is { Scheme: "https", Host: "ancimen.top", AbsolutePath: "/language/zh", IsDefaultPort: true } &&
+                    GetQueryValue(requestedSponsorUri, "returnUrl") == "/support",
                 "点击支持作者只向系统启动器请求打开指定赞助页");
             supportActions[1].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Require(requestedExternalUris.Count == 2 &&
@@ -771,9 +770,13 @@ internal static class Beta2UiChecks
                 ?.GetValue(window) as DispatcherTimer
                 ?? throw new InvalidOperationException("找不到连接状态刷新计时器。");
             refreshTimer.Stop();
+            var snapshotsBeforeRecheck = instanceService.InstanceSnapshotReads;
+            var refresh = typeof(MainWindow).GetMethod("RefreshRuntimeStatusAsync", BindingFlags.Instance | BindingFlags.NonPublic)
+                ?? throw new MissingMethodException(typeof(MainWindow).FullName, "RefreshRuntimeStatusAsync");
+            await (Task)refresh.Invoke(window, [true])!;
             Require(Find<TextBlock>(window, "RuntimeStatusMessage").Text == "已应用到 1 个 Codex 页面。" &&
-                    instanceService.InstanceSnapshotReads > 1,
-                "HTTP listener 不可验证时保留活跃会话与原状态信息");
+                    instanceService.InstanceSnapshotReads > snapshotsBeforeRecheck,
+                "显式核验发现 HTTP listener 不可验证时保留活跃会话与原状态信息");
 
             var selectedBefore = Find<ListBox>(window, "SkinList").SelectedItem;
             var selectedSkinIdBefore = selectedBefore is null ? null : ReadSkinId(selectedBefore);

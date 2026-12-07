@@ -1,6 +1,7 @@
 using System.IO;
 using System.Text.Json;
 using System.Windows;
+using SkinManager.Core;
 
 namespace SkinManager.Desktop;
 
@@ -23,10 +24,7 @@ internal static class AppThemeService
 
     internal static void Initialize(string? settingsPath = null)
     {
-        var nextPath = settingsPath ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "SkinManager",
-            "app-preferences.json");
+        var nextPath = settingsPath ?? Path.Combine(SkinManagerPaths.UserDataDirectory, "app-preferences.json");
         var (nextMode, closeToTray) = ReadPreferences(nextPath);
         var changed = _initialized && _mode != nextMode;
         _settingsPath = nextPath;

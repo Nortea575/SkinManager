@@ -18,6 +18,7 @@ internal static class Program
         }
 
         await RunAsync("stable version ordering and headers", CheckAvailableAndHeadersAsync);
+        await RunAsync("portable updates select and cache the ZIP", PortableUpdateUsesZipAsync);
         await RunAsync("up-to-date skips unavailable package metadata", UpToDateSkipsAssetAsync);
         await RunAsync("drafts and prereleases are skipped", DraftsAndPrereleasesAreSkippedAsync);
         await RunAsync("stable channel uses latest and excludes prereleases", StableChannelIsUnchangedAsync);
@@ -100,6 +101,32 @@ internal static class Program
         True(seenRequest.Headers.TryGetValues("X-GitHub-Api-Version", out var apiVersions));
         Equal("2022-11-28", apiVersions!.Single());
         True(seenRequest.Headers.Accept.Any(header => header.MediaType == "application/vnd.github+json"));
+    }
+
+    private static async Task PortableUpdateUsesZipAsync()
+    {
+        using var temp = new TempDirectory();
+        const string tag = "v2.1.0";
+        const string fileName = "SkinManager-Portable-2.1.0-win-x64.zip";
+        var payload = Encoding.UTF8.GetBytes("portable archive payload");
+        var portableAsset = new
+        {
+            name = fileName, state = "uploaded", size = payload.Length, digest = "sha256:" + Digest(payload),
+            browser_download_url = $"https://github.com/Nortea575/SkinManager/releases/download/{tag}/{fileName}"
+        };
+        using var checkHttp = new HttpClient(JsonHandler(ReleaseJson(tag, [Asset(tag, [1]), portableAsset])));
+        var result = await new GitHubUpdateClient(checkHttp, temp.Path, portable: true).CheckAsync(new Version(2, 0, 0));
+        Equal(UpdateCheckState.Available, result.State);
+        Equal(fileName, result.Release!.DownloadUri.Segments.Last());
+
+        var handler = DownloadHandler((_, _) => Task.FromResult<Stream>(new MemoryStream(payload)));
+        using var downloadHttp = new HttpClient(handler);
+        var client = new GitHubUpdateClient(downloadHttp, temp.Path, portable: true);
+        var downloaded = await client.DownloadAsync(result.Release);
+        await client.ValidateAsync(downloaded);
+        Equal(Path.Combine(temp.Path, "2.1.0", fileName), downloaded.FilePath);
+        Equal(downloaded.FilePath, (await client.DownloadAsync(result.Release)).FilePath);
+        Equal(1, handler.RequestCount);
     }
 
     private static async Task UpToDateSkipsAssetAsync()

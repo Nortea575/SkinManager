@@ -7,7 +7,7 @@ namespace SkinManager.Desktop;
 
 public partial class SupportAuthorWindow : Window
 {
-    private static readonly Uri SponsorPageUri = new("https://blog.ancimen.top/?page_id=170");
+    private static readonly Uri SponsorPageUri = new(SkinMarketClient.SiteOrigin, "/support");
     private static readonly Uri GitHubRepositoryUri = new("https://github.com/Nortea575/SkinManager");
 
     internal Action<Uri> ExternalUriLauncher { get; set; } = OpenExternalUri;

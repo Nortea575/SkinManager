@@ -71,7 +71,7 @@ internal static class FeedbackUiChecks
                 "登录后返回反馈表单");
             Check(feedbackWindow.TitleBoxForTests.Text == draftTitle &&
                   feedbackWindow.MessageBoxForTests.Text == draftMessage &&
-                  authProvider.LastStartUri is { Host: "blog.ancimen.top", AbsolutePath: "/wp-login.php" },
+                  authProvider.LastStartUri is { Host: "ancimen.top", AbsolutePath: "/language/en" or "/language/zh" },
                 "反馈登录复用市场认证并保留用户已填写的内容");
             AppThemeService.SetMode(AppThemeMode.Day);
             await feedbackWindow.Dispatcher.InvokeAsync(feedbackWindow.UpdateLayout, DispatcherPriority.Render);
@@ -118,7 +118,7 @@ internal static class FeedbackUiChecks
 
             feedbackWindow.Width = 560;
             feedbackWindow.Height = 540;
-            handler.SetNextFeedbackStatus(HttpStatusCode.Forbidden);
+            handler.SetNextFeedbackStatus(HttpStatusCode.Unauthorized);
             feedbackWindow.SubmitButtonForTests.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await WaitUntilAsync(
                 () => handler.FeedbackRequestCount == 1 && session.Account is null &&
@@ -185,16 +185,12 @@ internal static class FeedbackUiChecks
                   feedbackWindow.CloseButtonForTests.IsEnabled,
                 "反馈发送成功后锁定已发送内容并提供关闭入口");
             Check(handler.LastFeedbackPayload is { } payload &&
-                  payload.Title == draftTitle && payload.Message == draftMessage &&
-                  payload.Source == "skinmanager" &&
-                  payload.AppVersion == UpdateCoordinator.ReadCurrentVersionTag(),
-                "UI 提交原文、固定来源和程序集公开版本");
+                  payload.Title == draftTitle && payload.Message == draftMessage && payload.HasNativeVerification,
+                "UI 提交原文与原生表单验证字段");
 
             marketWindow = new SkinMarketWindow(
                 client,
                 new Version(1, 1, 4),
-                App.ReadEmbeddedBasePackage(),
-                Path.Combine(testRoot, "unused-profile"),
                 _ => Task.FromResult(true),
                 () => new Dictionary<string, string>(),
                 useDefaultAccountAuth: false,
@@ -402,42 +398,40 @@ internal static class FeedbackUiChecks
             HttpRequestMessage request,
             CancellationToken cancellationToken)
         {
-            var query = DecodeQuery(request.RequestUri);
-            if (query.Contains("page_id=39", StringComparison.Ordinal))
+            var route = request.RequestUri!.AbsolutePath;
+            if (route == "/api/v1/session")
             {
-                var cookie = request.Headers.TryGetValues("Cookie", out var values)
-                    ? values.SingleOrDefault()
-                    : null;
-                return HtmlResponse(BootstrapHtml(cookie?.Contains("feedback-user", StringComparison.Ordinal) == true));
+                var cookie = request.Headers.TryGetValues("Cookie", out var values) ? values.SingleOrDefault() : null;
+                return cookie?.Contains("feedback-user", StringComparison.Ordinal) == true
+                    ? JsonResponse("""{"authenticated":true,"displayName":"反馈测试用户"}""")
+                    : JsonResponse("""{"authenticated":false}""");
             }
-
-            if (query.Contains("/wp/v2/users/me", StringComparison.OrdinalIgnoreCase))
-            {
-                return JsonResponse("{\"id\":42,\"name\":\"反馈测试用户\"}");
-            }
-
-            if (query.Contains("rest_route=/skin-manager/v1/skins", StringComparison.Ordinal))
+            if (route == "/api/v1/skins")
             {
                 return JsonResponse("""
                     {"formatVersion":1,"schemaVersion":1,"items":[],
                      "pagination":{"page":1,"perPage":12,"total":0,"totalPages":0},"availableTags":[]}
                     """);
             }
-
-            if (request.Method == HttpMethod.Post &&
-                query.Contains("rest_route=/skin-manager/v1/feedback", StringComparison.Ordinal))
+            if (route == "/market/feedback" && request.Method == HttpMethod.Get)
+            {
+                var reply = HtmlResponse("""
+                    <form method="post" action="/market/feedback">
+                        <input type="hidden" name="requestId" value="01234567-89ab-cdef-0123-456789abcdef">
+                        <input type="hidden" name="__RequestVerificationToken" value="offline-feedback-form">
+                    </form>
+                    """);
+                reply.Headers.TryAddWithoutValidation("Set-Cookie", "__Host-Ancimen.Form=offline-feedback-cookie; Path=/; Secure; HttpOnly");
+                return reply;
+            }
+            if (route == "/market/feedback" && request.Method == HttpMethod.Post)
             {
                 Interlocked.Increment(ref _feedbackRequestCount);
-                var body = await request.Content!.ReadAsByteArrayAsync(cancellationToken);
-                using (var document = JsonDocument.Parse(body))
-                {
-                    var root = document.RootElement;
-                    LastFeedbackPayload = new FeedbackPayload(
-                        root.GetProperty("title").GetString() ?? string.Empty,
-                        root.GetProperty("message").GetString() ?? string.Empty,
-                        root.GetProperty("source").GetString() ?? string.Empty,
-                        root.GetProperty("appVersion").GetString() ?? string.Empty);
-                }
+                var fields = new Dictionary<string, string>();
+                foreach (var value in (MultipartFormDataContent)request.Content!)
+                    fields[value.Headers.ContentDisposition!.Name!.Trim('"')] = await value.ReadAsStringAsync(cancellationToken);
+                LastFeedbackPayload = new FeedbackPayload(fields["title"], fields["message"],
+                    fields["__RequestVerificationToken"] == "offline-feedback-form" && Guid.TryParse(fields["requestId"], out _));
                 HttpStatusCode? nextStatus;
                 TaskCompletionSource? started;
                 TaskCompletionSource? release;
@@ -482,10 +476,10 @@ internal static class FeedbackUiChecks
                         : "市场登录状态或安全验证已失效，请重新登录后重试。");
                 }
 
-                return JsonResponse("{\"success\":true,\"message\":\"反馈已发送\"}");
+                return new HttpResponseMessage(HttpStatusCode.Found) { Headers = { Location = new Uri("/market/feedback/42", UriKind.Relative) } };
             }
 
-            throw new InvalidDataException($"未预期的离线 API 请求：{request.Method} {query}");
+            throw new InvalidDataException($"未预期的离线 API 请求：{request.Method} {route}");
         }
 
         internal void SetNextFeedbackStatus(HttpStatusCode status)
@@ -541,24 +535,6 @@ internal static class FeedbackUiChecks
             release?.TrySetResult();
         }
 
-        private static string DecodeQuery(Uri? uri) =>
-            Uri.UnescapeDataString((uri?.Query ?? string.Empty).TrimStart('?').Replace('+', ' '));
-
-        private static string BootstrapHtml(bool loggedIn)
-        {
-            var config = JsonSerializer.Serialize(new
-            {
-                restBase = "/?rest_route=/skin-manager/v1/",
-                nonce = loggedIn ? "feedback-nonce" : string.Empty,
-                isLoggedIn = loggedIn,
-                userId = loggedIn ? 42 : 0,
-                canSubmit = false,
-                loginUrl = "https://blog.ancimen.top/wp-login.php?redirect_to=https%3A%2F%2Fblog.ancimen.top%2F%3Fpage_id%3D39",
-                marketUrl = "https://blog.ancimen.top/?page_id=39"
-            });
-            return $"<section data-smm-config=\"{WebUtility.HtmlEncode(config)}\"></section>";
-        }
-
         private static HttpResponseMessage HtmlResponse(string html) => new(HttpStatusCode.OK)
         {
             Content = new StringContent(html, Encoding.UTF8, "text/html")
@@ -582,5 +558,5 @@ internal static class FeedbackUiChecks
         };
     }
 
-    private sealed record FeedbackPayload(string Title, string Message, string Source, string AppVersion);
+    private sealed record FeedbackPayload(string Title, string Message, bool HasNativeVerification);
 }

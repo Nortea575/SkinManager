@@ -14,25 +14,18 @@ internal sealed record PreviewDocument(
     PreviewOptions Options,
     string AppearancePreference,
     string FixturePage,
-    byte[] HtmlBytes);
+    byte[] HtmlBytes)
+{
+    public string HostUri => $"https://{PreviewDocumentBuilder.PreviewHost}/{Generation}/viewport/index.html";
+}
 
 internal static class PreviewDocumentBuilder
 {
     public const string PreviewHost = "codex-preview.invalid";
+    internal const string FrameName = "skin-preview-canvas";
+    internal const int CanvasWidth = 1280;
+    internal const int CanvasHeight = 800;
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
-    private const string ShortViewportHomeLayoutStyle = """
-        <style>
-        @media (max-height: 380px) {
-          html[data-skin-preview-mode="package"] [data-skin-part="home"] > [class*="overflow-y-auto"] {
-            justify-content: flex-start !important;
-          }
-          html[data-skin-preview-mode="package"] [data-skin-part="home"] > [class*="overflow-y-auto"] > div {
-            flex: 0 0 auto !important;
-            min-height: max-content !important;
-          }
-        }
-        </style>
-        """;
 
     public static PreviewDocument Build(BasePackage basePackage, SkinPackage? package, PreviewOptions options)
     {
@@ -54,11 +47,6 @@ internal static class PreviewDocumentBuilder
         html = SetInactiveFixturePages(html, fixturePage);
         html = EnsureNativeStylesheets(html, basePackage);
         html = EnsurePreviewCascadeLayer(html);
-        if (package is not null && !options.ShowOriginalBase)
-        {
-            html = InsertAfterHeadOpen(html, ShortViewportHomeLayoutStyle);
-        }
-
         html = ReplaceContentSecurityPolicy(html);
 
         var documentUri = $"https://{PreviewHost}/{generation}/base/{EncodeRelativePath(basePackage.Entry)}" +
@@ -73,6 +61,40 @@ internal static class PreviewDocumentBuilder
             fixturePage,
             new UTF8Encoding(false).GetBytes(html));
     }
+
+    internal static byte[] BuildHostHtml(PreviewDocument document) => Encoding.UTF8.GetBytes($$"""
+        <!doctype html>
+        <html>
+        <head>
+          <meta charset="utf-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1">
+          <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; frame-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+          <style>
+            :root { color-scheme: light dark; }
+            html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+            iframe {
+              position: fixed;
+              left: 50%;
+              top: 50%;
+              width: {{CanvasWidth}}px;
+              height: {{CanvasHeight}}px;
+              border: 0;
+              transform: translate(-50%, -50%) scale(var(--preview-scale, 0));
+            }
+          </style>
+        </head>
+        <body>
+          <iframe name="{{FrameName}}" title="{{WebUtility.HtmlEncode(AppLocalization.Get("皮肤实时预览视口"))}}" src="{{WebUtility.HtmlEncode(document.DocumentUri)}}"></iframe>
+          <script>
+            const viewport = document.documentElement;
+            const fit = () => viewport.style.setProperty("--preview-scale",
+              Math.min(viewport.clientWidth / {{CanvasWidth}}, viewport.clientHeight / {{CanvasHeight}}));
+            fit();
+            new ResizeObserver(fit).observe(viewport);
+          </script>
+        </body>
+        </html>
+        """);
 
     internal static string ResolveAppearance(SkinPackage? package, PreviewOptions options)
     {

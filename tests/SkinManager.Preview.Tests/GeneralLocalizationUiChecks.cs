@@ -5,6 +5,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Threading;
 using SkinManager.Core;
 using SkinManager.Desktop;
+using SkinManager.Market;
 using SkinManager.Runtime;
 using SkinManager.Updating;
 
@@ -107,9 +108,9 @@ internal static class GeneralLocalizationUiChecks
             };
             FindNamed<Button>(supportWindow, "SupportAuthorLinkButton")
                 .RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-            Require(sponsorUri is not null && GetQueryValue(sponsorUri, "page_id") == "170" &&
-                    GetQueryValue(sponsorUri, "lang") == "en",
-                "English support link preserves page_id=170 and requests the English market page");
+            Require(sponsorUri is { AbsolutePath: "/language/en" } && sponsorUri.Host == SkinMarketClient.SiteOrigin.Host &&
+                    GetQueryValue(sponsorUri, "returnUrl") == "/support",
+                "English support link requests the native market language and returns to support");
             supportWindow.ExternalUriLauncher = uri => githubUri = uri;
             FindNamed<Button>(supportWindow, "GitHubLinkButton")
                 .RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
@@ -167,9 +168,9 @@ internal static class GeneralLocalizationUiChecks
             await supportWindow.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Background);
             var chineseSponsorUri = sponsorUri?.AbsoluteUri ?? "<not invoked>";
             Console.WriteLine($"Support-link diagnostic after Chinese click: uri={chineseSponsorUri}, preference={AppLocalization.Preference}, code={AppLocalization.LanguageCode}, enabled={chineseSupportButton.IsEnabled}, visible={chineseSupportButton.IsVisible}, launcherCalls={sponsorLaunchCount}");
-            Require(sponsorUri is not null && GetQueryValue(sponsorUri, "page_id") == "170" &&
-                    GetQueryValue(sponsorUri, "lang") == "zh",
-                $"Chinese support link preserves page_id=170 and requests the Chinese market page (uri={chineseSponsorUri}, preference={AppLocalization.Preference}, code={AppLocalization.LanguageCode}, enabled={chineseSupportButton.IsEnabled}, visible={chineseSupportButton.IsVisible}, launcherCalls={sponsorLaunchCount})");
+            Require(sponsorUri is { AbsolutePath: "/language/zh" } && sponsorUri.Host == SkinMarketClient.SiteOrigin.Host &&
+                    GetQueryValue(sponsorUri, "returnUrl") == "/support",
+                $"Chinese support link requests the native market language and returns to support (uri={chineseSponsorUri}, preference={AppLocalization.Preference}, code={AppLocalization.LanguageCode}, enabled={chineseSupportButton.IsEnabled}, visible={chineseSupportButton.IsVisible}, launcherCalls={sponsorLaunchCount})");
             Console.WriteLine($"Localization UI screenshots saved to: {screenshotDirectory}");
         }
         finally

@@ -1,297 +1,107 @@
 using System.IO;
-using System.Reflection;
+using System.Text;
 using System.Windows;
-using System.Windows.Controls;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
 using SkinManager.Desktop;
+using SkinManager.Market;
 
 namespace SkinManager.Preview.Tests;
 
 internal static class MarketAuthBridgeChecks
 {
-    private static readonly Uri SiteOrigin = new("https://blog.ancimen.top/");
-    private static readonly Uri LoginUri = new("https://blog.ancimen.top/wp-login.php");
-    private static readonly Uri MarketReturnUri = new("https://blog.ancimen.top/?page_id=39");
-    private static readonly TimeSpan OperationTimeout = TimeSpan.FromSeconds(20);
-
     internal static async Task RunAsync()
     {
-        var temporaryRoot = Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-        var testRoot = Path.GetFullPath(Path.Combine(temporaryRoot, $"SkinManager-market-auth-bridge-{Guid.NewGuid():N}"));
-        EnsureWithinTemporaryRoot(testRoot, temporaryRoot);
-        Directory.CreateDirectory(testRoot);
-
-        var providerProfile = Path.Combine(testRoot, "provider-profile");
-        var isolatedProfile = Path.Combine(testRoot, "isolated-profile");
-        Window? providerHost = null;
-        WebView2? providerBridge = null;
-        WebView2MarketAccountAuthProvider? provider = null;
-        Window? isolatedHost = null;
-        WebView2? isolatedBridge = null;
-        MarketAccountWindow? accountWindow = null;
-        try
-        {
-            VerifyNavigationPolicy();
-
-            providerBridge = CreateHiddenBridge();
-            providerHost = CreateHiddenHost(providerBridge);
-            providerHost.Show();
-            provider = new WebView2MarketAccountAuthProvider(providerBridge, providerProfile);
-            await provider.InitializeAsync().WaitAsync(OperationTimeout);
-
-            var providerCore = providerBridge.CoreWebView2
-                ?? throw new InvalidOperationException("Cookie 桥接 WebView2 初始化后没有 CoreWebView2。");
-            await WaitUntilAsync(() => string.Equals(providerCore.Source, "about:blank", StringComparison.OrdinalIgnoreCase),
-                "Cookie 桥接停留在 about:blank");
-            Require(IsWithin(testRoot, providerProfile) && IsWithin(temporaryRoot, providerProfile),
-                "Cookie 桥接使用系统临时目录内的 GUID 隔离配置目录");
-
-            var providerCookieManager = providerCore.CookieManager;
-            AddFixtureCookie(providerCookieManager, "sm_fixture_root", "root-only-fixture", "/");
-            AddFixtureCookie(providerCookieManager, "sm_fixture_login", "login-path-fixture", "/wp-login.php");
-
-            var rootCookieHeader = await provider.ReadCookieHeaderAsync().WaitAsync(OperationTimeout);
-            var rootHeaderEntries = rootCookieHeader?.Split(';', StringSplitOptions.RemoveEmptyEntries)
-                .Select(entry => entry.Trim()).ToArray() ?? [];
-            Require(rootHeaderEntries.Contains("sm_fixture_root=root-only-fixture", StringComparer.Ordinal) &&
-                    !rootHeaderEntries.Any(entry => entry.StartsWith("sm_fixture_login=", StringComparison.Ordinal)),
-                "生产 Cookie 桥只读取根 URI 匹配的 Cookie，不包含登录路径 Cookie");
-
-            var loginPathCookies = await GetCookiesAsync(providerCookieManager, LoginUri);
-            Require(loginPathCookies.Any(cookie => cookie.Name == "sm_fixture_root") &&
-                    loginPathCookies.Any(cookie => cookie.Name == "sm_fixture_login"),
-                "登录路径可匹配根路径与 /wp-login.php fixture Cookie");
-
-            isolatedBridge = CreateHiddenBridge();
-            isolatedHost = CreateHiddenHost(isolatedBridge);
-            isolatedHost.Show();
-            var isolatedEnvironment = await CoreWebView2Environment.CreateAsync(
-                    browserExecutableFolder: null,
-                    userDataFolder: isolatedProfile)
-                .WaitAsync(OperationTimeout);
-            await isolatedBridge.EnsureCoreWebView2Async(isolatedEnvironment).WaitAsync(OperationTimeout);
-            var isolatedCore = isolatedBridge.CoreWebView2
-                ?? throw new InvalidOperationException("隔离配置目录的 WebView2 初始化失败。");
-            AddFixtureCookie(isolatedCore.CookieManager, "sm_fixture_isolated", "other-profile-fixture", "/");
-            await WaitUntilAsync(async () =>
-            {
-                var cookies = await GetCookiesAsync(isolatedCore.CookieManager, SiteOrigin);
-                return cookies.Any(cookie => cookie.Name == "sm_fixture_isolated");
-            }, "隔离配置目录接受 fixture Cookie");
-
-            await provider.ClearCookiesAsync().WaitAsync(OperationTimeout);
-            var rootCookiesAfterClear = await GetCookiesAsync(providerCookieManager, SiteOrigin);
-            var loginCookiesAfterClear = await GetCookiesAsync(providerCookieManager, LoginUri);
-            Require(rootCookiesAfterClear.Count == 0 && loginCookiesAfterClear.Count == 0,
-                "清理操作删除桥接配置目录内所有路径的 Cookie");
-            var isolatedCookiesAfterClear = await GetCookiesAsync(isolatedCore.CookieManager, SiteOrigin);
-            Require(isolatedCookiesAfterClear.Any(cookie =>
-                    cookie.Name == "sm_fixture_isolated" && cookie.Value == "other-profile-fixture"),
-                "清理桥接配置目录不会影响另一个 fixture 配置目录");
-
-            var providerEnvironment = GetProviderEnvironment(provider);
-            accountWindow = new MarketAccountWindow(providerEnvironment, MarketReturnUri)
-            {
-                Owner = providerHost,
-                ShowActivated = false,
-                ShowInTaskbar = false,
-                Left = -2_000,
-                Top = -2_000,
-                WindowStartupLocation = WindowStartupLocation.Manual
-            };
-            var accountBrowser = accountWindow.FindName("AccountBrowser") as WebView2
-                ?? throw new InvalidOperationException("账号窗口没有名为 AccountBrowser 的 WebView2。");
-            var safetyCancellationReady = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var returnNavigationWasCancelled = false;
-            accountBrowser.CoreWebView2InitializationCompleted += (_, args) =>
-            {
-                if (!args.IsSuccess || accountBrowser.CoreWebView2 is not { } accountCore)
-                {
-                    safetyCancellationReady.TrySetException(
-                        new InvalidOperationException("账号窗口的 fixture WebView2 初始化失败。"));
-                    return;
-                }
-
-                accountCore.NavigationStarting += (_, navigation) =>
-                {
-                    if (!Uri.TryCreate(navigation.Uri, UriKind.Absolute, out var target) ||
-                        !target.IdnHost.Equals(SiteOrigin.IdnHost, StringComparison.OrdinalIgnoreCase))
-                    {
-                        return;
-                    }
-
-                    navigation.Cancel = true;
-                    if (MarketAccountNavigationPolicy.IsReturnToMarket(target, SiteOrigin))
-                    {
-                        returnNavigationWasCancelled = true;
-                    }
-                };
-                safetyCancellationReady.TrySetResult(true);
-            };
-
-            accountWindow.Show();
-            await safetyCancellationReady.Task.WaitAsync(OperationTimeout);
-            var returnedToMarket = await accountWindow.Completion.WaitAsync(OperationTimeout);
-            await WaitUntilAsync(() => !accountWindow.IsVisible, "账号窗口收到市场返回 URI 后自动关闭");
-            Require(returnNavigationWasCancelled && returnedToMarket,
-                "真实 NavigationStarting 先取消返回 URI，再让账号窗口完成自动关闭");
-
-            Console.WriteLine("通过：真实 WebView2 Cookie 桥接、临时配置目录隔离与账号返回拦截");
-        }
-        finally
-        {
-            try
-            {
-                if (accountWindow?.IsVisible == true)
-                {
-                    accountWindow.Close();
-                }
-
-                if (provider is not null)
-                {
-                    await provider.DisposeAsync();
-                }
-                else
-                {
-                    providerBridge?.Dispose();
-                }
-
-                if (isolatedBridge is not null)
-                {
-                    isolatedBridge.Dispose();
-                }
-
-                if (isolatedHost?.IsVisible == true)
-                {
-                    isolatedHost.Close();
-                }
-
-                if (providerHost?.IsVisible == true)
-                {
-                    providerHost.Close();
-                }
-            }
-            finally
-            {
-                TryDeleteTemporaryDirectory(testRoot, temporaryRoot);
-            }
-        }
+        var origin = SkinMarketClient.SiteOrigin;
+        var login = new Uri(origin, "/account/login");
+        var register = new Uri(origin, "/account/register");
+        var destination = new Uri(origin, SkinMarketClient.AccountReturnPath);
+        Require(MarketAccountNavigationPolicy.IsAllowed(MarketLanguageUri.ForLogin(login), origin),
+            "原生登录可经本站语言入口打开");
+        Require(MarketAccountNavigationPolicy.IsAllowed(register, origin) &&
+                MarketAccountNavigationPolicy.IsAllowed(new Uri(origin, "/account/forgot-password"), origin) &&
+                MarketAccountNavigationPolicy.IsReturnToMarket(destination, origin),
+            "允许原生注册、密码找回及市场回跳");
+        Require(!MarketAccountNavigationPolicy.IsAllowed(new Uri("https://evil.example/account/login"), origin) &&
+                !MarketAccountNavigationPolicy.IsAllowed(new Uri(origin, "/market/ayanami"), origin) &&
+                !MarketAccountNavigationPolicy.IsAllowed(new Uri(origin, "/language/en?returnUrl=%2F%2Fevil.example"), origin),
+            "拒绝跨源路径、错误回跳与语言中转外跳");
+        var cookies = WebView2MarketAccountAuthProvider.BuildCookieHeader([
+            ("__Host-Ancimen.Session", "chunks-2"),
+            ("__Host-Ancimen.SessionC1", "first"),
+            ("__Host-Ancimen.SessionC2", "second"),
+            ("__Host-Ancimen.Form", "form-value"),
+            ("ancimen.lang", "en"),
+            ("__Host-Ancimen.SessionC3", "bad;cookie")]);
+        Require(cookies == "__Host-Ancimen.Session=chunks-2; __Host-Ancimen.SessionC1=first; __Host-Ancimen.SessionC2=second",
+            "从登录窗口仅交接原生账号 Cookie，支持分片");
+        var unusedPath = Path.Combine(Path.GetTempPath(), $"sm-market-lazy-fixture-{Guid.NewGuid():N}");
+        await using var provider = new WebView2MarketAccountAuthProvider(unusedPath);
+        await provider.InitializeAsync();
+        Require(await provider.ReadCookieHeaderAsync() is null && !Directory.Exists(unusedPath),
+            "匿名会话不创建浏览器配置目录");
+        await VerifyAccountWindowAsync(unusedPath, login);
     }
 
-    private static void VerifyNavigationPolicy()
+    private static async Task VerifyAccountWindowAsync(string profilePath, Uri login)
     {
-        Require(MarketAccountNavigationPolicy.IsAllowed(LoginUri, SiteOrigin) &&
-                MarketAccountNavigationPolicy.IsAllowed(
-                    new Uri("https://blog.ancimen.top/wp-login.php?action=register"), SiteOrigin) &&
-                MarketAccountNavigationPolicy.IsAllowed(MarketReturnUri, SiteOrigin),
-            "账号导航策略允许本站登录、注册和市场返回 URI");
-        Require(!MarketAccountNavigationPolicy.IsAllowed(new Uri("https://evil.example/wp-login.php"), SiteOrigin) &&
-                !MarketAccountNavigationPolicy.IsAllowed(new Uri("https://blog.ancimen.top/skins/ayanami"), SiteOrigin) &&
-                !MarketAccountNavigationPolicy.IsAllowed(new Uri("https://blog.ancimen.top@evil.example/wp-login.php"), SiteOrigin),
-            "账号导航策略拒绝外站、同站非账号页和嵌入用户名的伪装 URI");
-    }
-
-    private static WebView2 CreateHiddenBridge() => new()
-    {
-        Width = 1,
-        Height = 1,
-        Visibility = Visibility.Hidden
-    };
-
-    private static Window CreateHiddenHost(WebView2 bridge)
-    {
-        var content = new Grid();
-        content.Children.Add(bridge);
-        return new Window
+        var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: profilePath);
+        var window = new MarketAccountWindow(environment, login)
         {
-            Title = "Market auth fixture",
-            Width = 100,
-            Height = 80,
-            Content = content,
             WindowStartupLocation = WindowStartupLocation.Manual,
             Left = -2_000,
             Top = -2_000,
             ShowActivated = false,
-            ShowInTaskbar = false,
-            ResizeMode = ResizeMode.NoResize
+            ShowInTaskbar = false
         };
-    }
-
-    private static void AddFixtureCookie(CoreWebView2CookieManager manager, string name, string value, string path)
-    {
-        var cookie = manager.CreateCookie(name, value, SiteOrigin.IdnHost, path);
-        cookie.IsSecure = true;
-        manager.AddOrUpdateCookie(cookie);
-    }
-
-    private static async Task<IReadOnlyList<CoreWebView2Cookie>> GetCookiesAsync(
-        CoreWebView2CookieManager manager,
-        Uri uri) => await manager.GetCookiesAsync(uri.AbsoluteUri).WaitAsync(OperationTimeout);
-
-    private static CoreWebView2Environment GetProviderEnvironment(WebView2MarketAccountAuthProvider provider) =>
-        typeof(WebView2MarketAccountAuthProvider)
-            .GetField("_environment", BindingFlags.Instance | BindingFlags.NonPublic)
-            ?.GetValue(provider) as CoreWebView2Environment
-        ?? throw new InvalidOperationException("账号 Cookie 桥接没有保留已初始化的 fixture WebView2 环境。");
-
-    private static async Task WaitUntilAsync(Func<bool> condition, string label) =>
-        await WaitUntilAsync(() => Task.FromResult(condition()), label);
-
-    private static async Task WaitUntilAsync(Func<Task<bool>> condition, string label)
-    {
-        var deadline = DateTime.UtcNow + OperationTimeout;
-        while (!await condition())
+        var browser = (WebView2)window.FindName("AccountBrowser");
+        var observedPosts = 0;
+        browser.CoreWebView2InitializationCompleted += (_, args) =>
         {
-            if (DateTime.UtcNow >= deadline)
+            if (!args.IsSuccess) return;
+            var core = browser.CoreWebView2;
+            core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All,
+                CoreWebView2WebResourceRequestSourceKinds.All);
+            core.WebResourceRequested += (_, request) =>
             {
-                throw new InvalidOperationException($"市场账号桥接检查失败：{label}超时。");
-            }
-
-            await Task.Delay(25);
-        }
-    }
-
-    private static bool IsWithin(string parent, string child)
-    {
-        var fullParent = Path.GetFullPath(parent).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-        var fullChild = Path.GetFullPath(child);
-        return fullChild.StartsWith(fullParent, StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static void EnsureWithinTemporaryRoot(string path, string temporaryRoot)
-    {
-        if (!IsWithin(temporaryRoot, path))
+                var uri = new Uri(request.Request.Uri);
+                if (uri != login)
+                {
+                    request.Response = environment.CreateWebResourceResponse(Stream.Null, 404, "Not Found", "");
+                    return;
+                }
+                if (request.Request.Method == "POST")
+                {
+                    observedPosts++;
+                    var cookie = core.CookieManager.CreateCookie("__Host-Ancimen.Session", "synthetic-popup-session", uri.Host, "/");
+                    cookie.IsSecure = true;
+                    cookie.IsHttpOnly = true;
+                    core.CookieManager.AddOrUpdateCookie(cookie);
+                    request.Response = environment.CreateWebResourceResponse(Stream.Null, 303, "See Other",
+                        $"Location: {SkinMarketClient.AccountReturnPath}\r\nCache-Control: no-store");
+                    return;
+                }
+                var page = "<html><form method='post' action='/account/login'></form><script>document.forms[0].submit()</script></html>";
+                request.Response = environment.CreateWebResourceResponse(new MemoryStream(Encoding.UTF8.GetBytes(page)),
+                    200, "OK", "Content-Type: text/html; charset=utf-8");
+            };
+        };
+        window.Show();
+        try
         {
-            throw new InvalidOperationException("市场账号桥接检查目录超出系统临时目录。");
+            Require(await window.Completion.WaitAsync(TimeSpan.FromSeconds(15)) && observedPosts == 1 &&
+                    window.CookieHeader == "__Host-Ancimen.Session=synthetic-popup-session" && !window.IsVisible,
+                "WebView2 合成登录在市场回跳时交接会话并释放窗口");
+        }
+        finally
+        {
+            if (window.IsVisible) window.Close();
         }
     }
 
     private static void Require(bool condition, string message)
     {
-        if (!condition)
-        {
-            throw new InvalidOperationException($"市场账号桥接检查失败：{message}。");
-        }
-
+        if (!condition) throw new InvalidOperationException(message);
         Console.WriteLine($"通过：{message}");
-    }
-
-    private static void TryDeleteTemporaryDirectory(string path, string temporaryRoot)
-    {
-        try
-        {
-            EnsureWithinTemporaryRoot(path, temporaryRoot);
-            if (Directory.Exists(path))
-            {
-                Directory.Delete(path, recursive: true);
-            }
-        }
-        catch (IOException)
-        {
-        }
-        catch (UnauthorizedAccessException)
-        {
-        }
     }
 }

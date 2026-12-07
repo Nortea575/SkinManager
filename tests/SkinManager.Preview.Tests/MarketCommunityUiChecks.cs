@@ -24,7 +24,7 @@ internal static class MarketCommunityUiChecks
 {
     private const string SubmitCookie = "market-submit=offline-fixture";
     private const string ReadOnlyCookie = "market-readonly=offline-fixture";
-    private const string RestNonce = "market-ui-nonce-fixture";
+    private const string FormToken = "market-ui-nonce-fixture";
     private static readonly TimeSpan WaitLimit = TimeSpan.FromSeconds(15);
 
     public static async Task RunAsync()
@@ -66,8 +66,6 @@ internal static class MarketCommunityUiChecks
             window = new SkinMarketWindow(
                 client,
                 new Version(1, 1, 0),
-                basePackage,
-                Path.Combine(testRoot, "unused-profile"),
                 _ => Task.FromResult(true),
                 () => store.GetCatalog().ToDictionary(entry => entry.Id, entry => entry.Version, StringComparer.OrdinalIgnoreCase),
                 accountAuthProvider: authProvider,
@@ -114,7 +112,7 @@ internal static class MarketCommunityUiChecks
             await WaitUntilAsync(() => authProvider.OpenCount == loginOpens + 1 && !IsAccountBusy(window),
                 "匿名点赞打开 fake 登录流程");
             Check(server.WriteRequestCount == 0 && authProvider.LastStartUri == client.LoginUri &&
-                  authProvider.LastStartUri is { Host: "blog.ancimen.top", AbsolutePath: "/wp-login.php" },
+                  authProvider.LastStartUri is { Host: "ancimen.top", AbsolutePath: "/language/en" or "/language/zh" },
                 "匿名点赞不发 POST，登录链接交给 fake provider");
 
             loginOpens = authProvider.OpenCount;
@@ -137,43 +135,21 @@ internal static class MarketCommunityUiChecks
             Click(window.RegisterButtonForTests, "打开注册入口");
             await WaitUntilAsync(() => authProvider.OpenCount == loginOpens + 1 && !IsAccountBusy(window),
                 "注册 fake 流程结束");
-            Check(authProvider.LastStartUri is { Host: "blog.ancimen.top" } registerUri &&
-                  registerUri.AbsolutePath == "/wp-login.php" && registerUri.Query.Contains("action=register", StringComparison.Ordinal),
+            Check(authProvider.LastStartUri is { Host: "ancimen.top" } registerUri &&
+                  registerUri.AbsolutePath is "/language/en" or "/language/zh" && GetQueryValue(registerUri, "returnUrl") == "/account/register",
                 "注册入口使用本站注册页面，未打开真实网站");
             Check(server.WriteRequestCount == 0 && client.Account is null,
                 "匿名登录与注册对话流程结束后仍没有写请求");
 
-            authProvider.CookieAfterNextOpen = ReadOnlyCookie;
-            loginOpens = authProvider.OpenCount;
-            Click(window.LoginButtonForTests, "以只读账号登录");
-            await WaitUntilAsync(() => authProvider.OpenCount == loginOpens + 1 && client.Account?.UserId == 43 &&
-                window.LogoutButtonForTests.Visibility == Visibility.Visible,
-                "fake 登录恢复只读账号状态");
-            Check(window.LoginButtonForTests.Visibility == Visibility.Collapsed && window.RegisterButtonForTests.Visibility == Visibility.Collapsed,
-                "登录后切换为账号与退出状态");
-            Click(window.OpenUploadButtonForTests, "只读账号打开投稿页");
-            await WaitUntilAsync(() => window.IsUploadVisibleForTests, "只读账号投稿页加载");
-            Check(!window.SubmitUploadButtonForTests.IsEnabled && !window.PickUploadZipButtonForTests.IsEnabled &&
-                  !window.ExportLocalSkinButtonForTests.IsEnabled &&
-                  FindNamed<TextBlock>(window, "UploadAccessMessage").Text.Contains("没有投稿权限", StringComparison.Ordinal),
-                "CanSubmit=false 时显示权限提示并禁用投稿");
-            Click(FindNamed<Button>(window, "BackFromUploadButton"), "只读账号返回详情");
-            Click(window.LogoutButtonForTests, "退出只读账号");
-            await WaitUntilAsync(() => client.Account is null && authProvider.CookieHeader is null &&
-                window.LoginButtonForTests.Visibility == Visibility.Visible &&
-                window.LogoutButtonForTests.Visibility == Visibility.Collapsed,
-                "退出后清除客户端账号并恢复登录入口");
-
             authProvider.CookieAfterNextOpen = SubmitCookie;
             loginOpens = authProvider.OpenCount;
             Click(window.LoginButtonForTests, "以可投稿账号登录");
-            await WaitUntilAsync(() => authProvider.OpenCount == loginOpens + 1 && client.Account is { UserId: 42, CanSubmit: true } &&
+            await WaitUntilAsync(() => authProvider.OpenCount == loginOpens + 1 && client.Account is { DisplayName: "离线投稿用户", CanSubmit: true } &&
                 window.LogoutButtonForTests.Visibility == Visibility.Visible,
                 "fake 登录恢复可投稿账号");
-            await WaitUntilAsync(() => window.Rows.Single(row => row.Id == "ayanami").LikedByMe,
-                "登录目录按服务器状态同步已点赞标记");
-
             window.OpenDetails(ayanamiRow);
+            await WaitUntilAsync(() => ayanamiRow.LikedByMe && window.DetailsLikeButtonForTests.IsEnabled,
+                "原生详情按服务器状态同步当前账号的点赞标记");
             await WaitUntilAsync(() => window.CommentsListForTests.Items.Count == 2 &&
                 FindNamed<TextBlock>(window, "CommentsPaginationText").Text.Contains("第 1/2 页", StringComparison.Ordinal),
                 "登录后详情加载示例评论与分页");
@@ -217,19 +193,19 @@ internal static class MarketCommunityUiChecks
                 "评论请求失败时保留输入和错误提示");
 
             server.ExpireNextCommentNonce();
-            const string retainedNonceComment = "nonce 失效后也要保留评论。";
+            const string retainedNonceComment = "登录失效后也要保留评论。";
             window.CommentInputForTests.Text = retainedNonceComment;
             Check(window.SendCommentButtonForTests.IsEnabled, "nonce 用例输入后启用评论按钮");
-            Click(window.SendCommentButtonForTests, "触发 fake nonce 失效");
+            Click(window.SendCommentButtonForTests, "触发 fake 登录失效");
             await WaitUntilAsync(() => client.Account is null &&
                 window.LoginButtonForTests.Visibility == Visibility.Visible &&
                 window.CommentInputForTests.Text == retainedNonceComment &&
                 FindNamed<TextBlock>(window, "MarketAccountStatusText").Text.Contains("过期", StringComparison.Ordinal),
-                "nonce 失效清除账号、显示重新登录并保留评论输入");
+                "登录失效清除账号、显示重新登录并保留评论输入");
 
             authProvider.CookieAfterNextOpen = SubmitCookie;
             loginOpens = authProvider.OpenCount;
-            Click(window.LoginButtonForTests, "nonce 失效后重新登录");
+            Click(window.LoginButtonForTests, "登录失效后重新登录");
             await WaitUntilAsync(() => authProvider.OpenCount == loginOpens + 1 && client.Account is { CanSubmit: true },
                 "重新登录恢复投稿权限");
 
@@ -291,11 +267,10 @@ internal static class MarketCommunityUiChecks
             VerifyUploadInstructions(window, english: true);
             await window.LoadUploadPackageForTestsAsync(originalZipPath);
             FillUploadForm(window, "The original ZIP is kept after submission.", "Light");
-            server.PublishNextSubmission();
             Click(window.SubmitUploadButtonForTests, "提交用户原始 ZIP");
             await WaitUntilAsync(() => server.SubmissionPostCount == 2 &&
-                window.UploadStatusTextForTests.Text == "Skin approved and published.",
-                "仅含状态的 publish 响应生成英文上架回执");
+                window.UploadStatusTextForTests.Text.Contains("review", StringComparison.OrdinalIgnoreCase),
+                "原生审核回执生成英文结果");
             window.UpdateLayout();
             VerifyUploadFooter(window, window.UploadStatusTextForTests);
             await SaveScreenshotAsync(window, Path.Combine(screenshotDirectory, "市场投稿说明及上架回执-英文-880x620.png"));
@@ -303,20 +278,20 @@ internal static class MarketCommunityUiChecks
 
             AppLocalization.SetLanguage(AppLanguage.SimplifiedChinese);
             await window.LoadUploadPackageForTestsAsync(originalZipPath);
-            FillUploadForm(window, "nonce 过期时保留投稿说明。", "浅色");
+            FillUploadForm(window, "登录过期时保留投稿说明。", "浅色");
             server.ExpireNextSubmissionNonce();
-            Click(window.SubmitUploadButtonForTests, "触发投稿 nonce 失效");
+            Click(window.SubmitUploadButtonForTests, "触发投稿 登录失效");
             await WaitUntilAsync(() => client.Account is null &&
                 window.LoginButtonForTests.Visibility == Visibility.Visible &&
-                window.UploadDescriptionBoxForTests.Text == "nonce 过期时保留投稿说明。" &&
+                window.UploadDescriptionBoxForTests.Text == "登录过期时保留投稿说明。" &&
                 window.UploadPackagePathForTests == Path.GetFullPath(originalZipPath) &&
                 FindNamed<TextBlock>(window, "MarketAccountStatusText").Text.Contains("过期", StringComparison.Ordinal),
-                "投稿 nonce 失效清账号、显示重新登录并保留说明和原始包");
-            Check(File.Exists(originalZipPath), "投稿 nonce 失效后原始 ZIP 仍存在");
+                "投稿 登录失效清账号、显示重新登录并保留说明和原始包");
+            Check(File.Exists(originalZipPath), "投稿 登录失效后原始 ZIP 仍存在");
 
             authProvider.CookieAfterNextOpen = SubmitCookie;
             loginOpens = authProvider.OpenCount;
-            Click(FindNamed<Button>(window, "UploadLoginButton"), "投稿 nonce 失效后重新登录");
+            Click(FindNamed<Button>(window, "UploadLoginButton"), "投稿 登录失效后重新登录");
             await WaitUntilAsync(() => authProvider.OpenCount == loginOpens + 1 && client.Account is { CanSubmit: true } &&
                 window.SubmitUploadButtonForTests.IsEnabled,
                 "重新登录后投稿表单、说明与按钮恢复");
@@ -422,19 +397,16 @@ internal static class MarketCommunityUiChecks
         await SaveScreenshotAsync(
             window,
             Path.Combine(Program.FindTestOutputDirectory(), "市场社区-英文-登录详情与评论草稿.png"));
-        Check(GetQueryValue(client.LoginUri, "lang") == "en" &&
-              GetQueryValue(client.LoginUri, "wp_lang") == "en_US" &&
-              Uri.TryCreate(GetQueryValue(client.LoginUri, "redirect_to"), UriKind.Absolute, out var englishRedirect) &&
-              englishRedirect.Query.Contains("page_id=39", StringComparison.Ordinal) &&
-              GetQueryValue(client.RegistrationUri, "action") == "register" &&
-              GetQueryValue(client.RegistrationUri, "lang") == "en" &&
-              GetQueryValue(client.RegistrationUri, "wp_lang") == "en_US",
-            "英文登录和注册链接保留原查询及 redirect_to 并附加站点语言参数");
+        Check(client.LoginUri.AbsolutePath == "/language/en" &&
+              GetQueryValue(client.LoginUri, "returnUrl")?.StartsWith("/account/login?returnUrl=", StringComparison.Ordinal) == true &&
+              client.RegistrationUri.AbsolutePath == "/language/en" &&
+              GetQueryValue(client.RegistrationUri, "returnUrl") == "/account/register",
+            "英文本地化使用原生站点语言入口");
 
         _ = await client.GetPageAsync();
-        Check(server.LastRestLanguage == "en", "fake HTTP 目录 GET 使用 lang=en");
+        Check(server.LastRestLanguage == "en", "fake HTTP 目录 GET 使用英文语言请求头");
         await client.RefreshAccountAsync(SubmitCookie);
-        Check(server.LastMarketPageLanguage == "en", "fake HTTP 账号配置 GET 使用 lang=en");
+        Check(server.LastMarketPageLanguage == "en", "fake HTTP 账号配置 GET 使用英文语言请求头");
 
         requestCount = server.RequestCount;
         AppLocalization.SetLanguage(AppLanguage.SimplifiedChinese);
@@ -445,15 +417,12 @@ internal static class MarketCommunityUiChecks
             "切回中文不发请求且继续保留市场选择与用户输入");
         Check(window.OpenUploadButtonForTests.Content?.ToString() == "上传皮肤",
             "切回中文后静态市场按钮恢复中文");
-        Check(GetQueryValue(client.LoginUri, "lang") == "zh" &&
-              GetQueryValue(client.LoginUri, "wp_lang") == "zh_CN" &&
-              GetQueryValue(client.RegistrationUri, "lang") == "zh" &&
-              GetQueryValue(client.RegistrationUri, "wp_lang") == "zh_CN",
-            "中文登录与注册链接使用站点语言参数");
+        Check(client.LoginUri.AbsolutePath == "/language/zh" && client.RegistrationUri.AbsolutePath == "/language/zh",
+            "中文登录与注册链接使用原生站点语言入口");
         _ = await client.GetPageAsync();
-        Check(server.LastRestLanguage == "zh", "fake HTTP 目录 GET 使用 lang=zh");
+        Check(server.LastRestLanguage == "zh-CN", "fake HTTP 目录 GET 使用中文语言请求头");
         await client.RefreshAccountAsync(SubmitCookie);
-        Check(server.LastMarketPageLanguage == "zh", "fake HTTP 账号配置 GET 使用 lang=zh");
+        Check(server.LastMarketPageLanguage == "zh-CN", "fake HTTP 账号配置 GET 使用中文语言请求头");
 
         window.CommentInputForTests.Text = string.Empty;
         window.SearchBoxForTests.Text = string.Empty;
@@ -689,8 +658,7 @@ internal static class MarketCommunityUiChecks
             Success,
             Fail,
             ExpiredNonce,
-            Block,
-            Publish
+            Block
         }
 
         private readonly IReadOnlyDictionary<string, SkinPackage> _packages;
@@ -738,7 +706,6 @@ internal static class MarketCommunityUiChecks
         public void ExpireNextCommentNonce() => Interlocked.Exchange(ref _nextCommentReply, (int)ReplyKind.ExpiredNonce);
         public void ExpireNextSubmissionNonce() => Interlocked.Exchange(ref _nextSubmissionReply, (int)ReplyKind.ExpiredNonce);
         public void FailNextSubmission() => Interlocked.Exchange(ref _nextSubmissionReply, (int)ReplyKind.Fail);
-        public void PublishNextSubmission() => Interlocked.Exchange(ref _nextSubmissionReply, (int)ReplyKind.Publish);
 
         public TaskCompletionSource BlockNextSubmission()
         {
@@ -755,43 +722,35 @@ internal static class MarketCommunityUiChecks
             cancellationToken.ThrowIfCancellationRequested();
             var uri = request.RequestUri ?? throw new InvalidDataException("Fake 市场收到没有 URI 的请求。");
             if (!uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
-                !uri.Host.Equals("blog.ancimen.top", StringComparison.OrdinalIgnoreCase))
+                !uri.Host.Equals("ancimen.top", StringComparison.OrdinalIgnoreCase))
             {
                 throw new InvalidDataException("Fake 市场拒绝本站以外的 HTTP 请求。");
             }
 
             Interlocked.Increment(ref _requestCount);
-            var route = QueryValue(uri, "rest_route");
-            var language = QueryValue(uri, "lang");
-            if (route is not null)
-            {
+            var route = uri.AbsolutePath;
+            var language = request.Headers.AcceptLanguage.SingleOrDefault()?.Value;
+            if (route.StartsWith("/api/v1/skins", StringComparison.Ordinal))
                 Volatile.Write(ref _lastRestLanguage, language);
-            }
-
-            if (uri.Query.Contains("page_id=39", StringComparison.Ordinal))
+            if (route == "/api/v1/session")
             {
                 Volatile.Write(ref _lastMarketPageLanguage, language);
-                var cookie = Header(request, "Cookie");
-                var loggedIn = IsLoginCookie(cookie);
-                var userId = cookie?.Contains("market-readonly", StringComparison.Ordinal) == true ? 43 : 42;
-                return Html(BootstrapHtml(loggedIn, userId, canSubmit: loggedIn && userId == 42));
+                return Json(new { authenticated = IsLoginCookie(Header(request, "Cookie")), displayName = "离线投稿用户" });
             }
+            if (request.Method == HttpMethod.Get && route.StartsWith("/market/", StringComparison.Ordinal))
+                return route == "/market/submit"
+                    ? FormReply(route)
+                    : FormReply($"{route}/like", $"{route}/comments");
 
-            if (route == "/wp/v2/users/me")
-            {
-                var userId = Header(request, "Cookie")?.Contains("market-readonly", StringComparison.Ordinal) == true ? 43 : 42;
-                return Json(new { id = userId, name = userId == 42 ? "离线投稿用户" : "离线只读用户" });
-            }
-
-            if (route == "/skin-manager/v1/skins")
+            if (route == "/api/v1/skins")
             {
                 return Catalog(uri, request);
             }
 
-            if (route is not null && route.StartsWith("/skin-manager/v1/skins/", StringComparison.Ordinal) &&
+            if (route is not null && route.StartsWith("/api/v1/skins/", StringComparison.Ordinal) &&
                 route.EndsWith("/comments", StringComparison.Ordinal))
             {
-                var prefix = "/skin-manager/v1/skins/";
+                var prefix = "/api/v1/skins/";
                 var skinId = route.Substring(prefix.Length, route.Length - prefix.Length - "/comments".Length);
                 if (request.Method == HttpMethod.Get)
                 {
@@ -801,18 +760,18 @@ internal static class MarketCommunityUiChecks
                 return await CreateCommentAsync(request, cancellationToken).ConfigureAwait(false);
             }
 
-            if (route is not null && route.StartsWith("/skin-manager/v1/skins/", StringComparison.Ordinal) &&
+            if (route is not null && route.StartsWith("/api/v1/skins/", StringComparison.Ordinal) &&
                 route.EndsWith("/like", StringComparison.Ordinal) && request.Method == HttpMethod.Post)
             {
                 return await SetLikeAsync(request, cancellationToken).ConfigureAwait(false);
             }
 
-            if (route == "/skin-manager/v1/submissions" && request.Method == HttpMethod.Post)
+            if (route == "/market/submit" && request.Method == HttpMethod.Post)
             {
                 return await SubmitAsync(request, cancellationToken).ConfigureAwait(false);
             }
 
-            if (uri.AbsolutePath.StartsWith("/wp-content/uploads/", StringComparison.OrdinalIgnoreCase))
+            if (uri.AbsolutePath.StartsWith("/media/", StringComparison.OrdinalIgnoreCase))
             {
                 return Thumbnail(uri);
             }
@@ -847,12 +806,12 @@ internal static class MarketCommunityUiChecks
                     licenseNotes = "保留所有权利。",
                     previewUrl = ThumbnailUrl(package.Id),
                     thumbnailUrl = ThumbnailUrl(package.Id),
-                    detailUrl = $"https://blog.ancimen.top/skins/{package.Id}",
+                    detailUrl = $"https://ancimen.top/market/{package.Id}",
                     tags = new[] { new { id = package.Id == "saya" ? 18 : 12, name = package.Id == "saya" ? "深色" : "浅色" } },
                     likeCount = package.Id == "ayanami" ? 11 + (_isLiked ? 1 : 0) : 6,
                     commentCount = package.Id == "ayanami" ? 22 : 3,
                     likedByMe = loggedIn && package.Id == "ayanami" && _isLiked,
-                    downloadUrl = $"https://blog.ancimen.top/?rest_route=%2Fskin-manager%2Fv1%2Fskins%2F{package.Id}%2Fdownload",
+                    downloadUrl = $"https://ancimen.top/api/v1/skins/{package.Id}/download",
                     sha256 = Convert.ToHexString(SHA256.HashData(_packageBytes[package.Id])).ToLowerInvariant(),
                     size = (long)_packageBytes[package.Id].Length,
                     skinFormatVersion = package.Definition.FormatVersion,
@@ -908,7 +867,7 @@ internal static class MarketCommunityUiChecks
             var outcome = (ReplyKind)Interlocked.Exchange(ref _nextCommentReply, (int)ReplyKind.Success);
             if (outcome == ReplyKind.ExpiredNonce)
             {
-                return JsonError(HttpStatusCode.Forbidden, "rest_cookie_invalid_nonce", "市场登录状态已过期。");
+                return JsonError(HttpStatusCode.Unauthorized, "smm_login_required", "市场登录状态已过期。");
             }
 
             if (outcome == ReplyKind.Fail)
@@ -933,7 +892,7 @@ internal static class MarketCommunityUiChecks
             var outcome = (ReplyKind)Interlocked.Exchange(ref _nextSubmissionReply, (int)ReplyKind.Success);
             if (outcome == ReplyKind.ExpiredNonce)
             {
-                return JsonError(HttpStatusCode.Forbidden, "rest_cookie_invalid_nonce", "市场登录状态已过期。");
+                return JsonError(HttpStatusCode.Unauthorized, "smm_login_required", "市场登录状态已过期。");
             }
 
             if (outcome == ReplyKind.Fail)
@@ -947,16 +906,10 @@ internal static class MarketCommunityUiChecks
                 await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false);
             }
 
-            return Json(new
+            return new HttpResponseMessage(HttpStatusCode.Found)
             {
-                item = new
-                {
-                    postId = 900 + SubmissionPostCount,
-                    status = outcome == ReplyKind.Publish ? "publish" : "pending",
-                    id = "ayanami",
-                    name = "Ayanami"
-                }
-            });
+                Headers = { Location = new Uri($"/market/submissions/{900 + SubmissionPostCount}", UriKind.Relative) }
+            };
         }
 
         private HttpResponseMessage Thumbnail(Uri uri)
@@ -976,8 +929,10 @@ internal static class MarketCommunityUiChecks
         {
             Interlocked.Increment(ref _writeRequestCount);
             var cookie = Header(request, "Cookie");
-            var nonce = Header(request, "X-WP-Nonce");
-            if (!IsLoginCookie(cookie) || nonce != RestNonce)
+            var token = Header(request, "RequestVerificationToken");
+            var formPost = request.RequestUri!.AbsolutePath == "/market/submit";
+            if (!IsLoginCookie(cookie) || cookie?.Contains("__Host-Ancimen.Form=offline-form-cookie", StringComparison.Ordinal) != true ||
+                (!formPost && token != FormToken))
             {
                 Interlocked.Exchange(ref _invalidWriteAuthentication, 1);
             }
@@ -1005,19 +960,18 @@ internal static class MarketCommunityUiChecks
             data = new { status = (int)status }
         });
 
-        private static string BootstrapHtml(bool loggedIn, int userId, bool canSubmit)
+        private HttpResponseMessage FormReply(params string[] paths)
         {
-            var config = JsonSerializer.Serialize(new
-            {
-                restBase = "/?rest_route=/skin-manager/v1/",
-                nonce = loggedIn ? RestNonce : string.Empty,
-                isLoggedIn = loggedIn,
-                userId = loggedIn ? userId : 0,
-                canSubmit,
-                loginUrl = "https://blog.ancimen.top/wp-login.php?redirect_to=https%3A%2F%2Fblog.ancimen.top%2F%3Fpage_id%3D39",
-                marketUrl = "https://blog.ancimen.top/?page_id=39"
-            });
-            return $"<section data-smm-config=\"{WebUtility.HtmlEncode(config)}\"></section>";
+            var html = string.Concat(paths.Select(path => $"""
+                <form action="{path}" method="post">
+                  <input type="hidden" name="liked" value="{(!_isLiked).ToString().ToLowerInvariant()}">
+                  <input type="hidden" name="requestId" value="01234567-89ab-cdef-0123-456789abcdef">
+                  <input type="hidden" name="__RequestVerificationToken" value="{FormToken}">
+                </form>
+                """));
+            var response = Html(html);
+            response.Headers.TryAddWithoutValidation("Set-Cookie", "__Host-Ancimen.Form=offline-form-cookie; Path=/; Secure; HttpOnly");
+            return response;
         }
 
         private static bool IsLoginCookie(string? cookie) =>
@@ -1046,7 +1000,7 @@ internal static class MarketCommunityUiChecks
         }
 
         private static string ThumbnailUrl(string skinId) =>
-            $"https://blog.ancimen.top/wp-content/uploads/market-{skinId}.png";
+            $"https://ancimen.top/media/market-{skinId}.png";
 
         private static string Appearance(SkinAppearance appearance) => appearance switch
         {

@@ -1,6 +1,7 @@
 using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
@@ -10,6 +11,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Threading;
 using SkinManager.Core;
 using SkinManager.Desktop;
 using SkinManager.Runtime;
@@ -63,6 +65,9 @@ internal static class DesktopShellChecks
 
             window.Show();
             await VerifyAnnouncementAsync(window);
+            var monitor = typeof(MainWindow).GetField("_runtimeStatusRefreshTimer", BindingFlags.Instance | BindingFlags.NonPublic)
+                ?.GetValue(window) as DispatcherTimer ?? throw new InvalidOperationException("Runtime status monitor unavailable.");
+            await WaitUntilAsync(() => monitor.IsEnabled);
 
             var handle = new WindowInteropHelper(window).Handle;
             var workArea = System.Windows.Forms.Screen.FromHandle(handle).WorkingArea;
@@ -71,6 +76,7 @@ internal static class DesktopShellChecks
             Check(!window.IsVisible && !closed.Task.IsCompleted &&
                   !Application.Current.Windows.OfType<TrayPopupWindow>().Any(),
                 "Title-bar close hides the manager with no popup until the tray icon is used");
+            Check(!monitor.IsEnabled, "Hiding the manager to the tray stops the runtime status monitor");
             window.ShowTrayPopup(workArea);
             var popup = Application.Current.Windows.OfType<TrayPopupWindow>().Single();
             var escape = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(popup), 0, Key.Escape)
@@ -86,6 +92,7 @@ internal static class DesktopShellChecks
             Check(window.IsVisible && window.WindowState == WindowState.Normal &&
                   new Point(window.Left, window.Top) == normalPosition,
                 "Tray restore brings back the same window at its previous position");
+            Check(monitor.IsEnabled, "Restoring the manager from the tray resumes the runtime status monitor");
 
             window.WindowState = WindowState.Maximized;
             SendMessage(handle, WmSysCommand, ScClose, 0);
@@ -95,7 +102,7 @@ internal static class DesktopShellChecks
             Check(window.IsVisible && window.WindowState == WindowState.Maximized,
                 "Tray restore preserves a maximized main window");
 
-            ((Button)window.FindName("NewSkinButton")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            ((MenuItem)window.FindName("NewSkinButton")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             var editor = (SkinEditorView)window.FindName("SkinEditor");
             ((TextBox)editor.FindName("NameInput")).Text = "Tray draft";
             SendMessage(handle, WmSysCommand, ScClose, 0);
@@ -365,7 +372,9 @@ internal static class DesktopShellChecks
         var store = new SkinStore(Path.Combine(root, "skins"));
         store.Initialize();
         var window = new MainWindow(store, App.ReadEmbeddedBasePackage(),
-            Path.Combine(root, "preview"), readRuntimeStatusOnLoad: false, editorClosePrompt: closePrompt)
+            Path.Combine(root, "preview"), readRuntimeStatusOnLoad: true, editorClosePrompt: closePrompt,
+            runtimeStatusReader: _ => Task.FromResult(new RuntimeStatus(RuntimeStatusState.Stopped,
+                null, null, "Offline desktop shell fixture.", null)))
         {
             WindowStartupLocation = WindowStartupLocation.Manual,
             Left = 40,
@@ -456,7 +465,8 @@ internal static class DesktopShellChecks
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             if (request.Method != HttpMethod.Get || request.Content is not null || request.Headers.Authorization is not null ||
-                request.RequestUri?.AbsoluteUri != "https://blog.ancimen.top/?rest_route=%2Fskin-manager%2Fv1%2Fannouncement")
+                request.RequestUri?.AbsoluteUri != "https://ancimen.top/api/v1/announcement" ||
+                request.Headers.AcceptLanguage.SingleOrDefault()?.Value != "zh-CN")
             {
                 throw new InvalidOperationException("Unexpected announcement HTTP request.");
             }

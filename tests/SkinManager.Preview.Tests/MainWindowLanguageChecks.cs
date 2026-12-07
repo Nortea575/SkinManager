@@ -243,7 +243,7 @@ internal static class MainWindowLanguageChecks
             AppLocalization.SetLanguage(AppLanguage.SimplifiedChinese);
             await FlushUiAsync(window);
 
-            Require(Find<Button>(window, "NewSkinButton").Content?.ToString() == "新建皮肤" &&
+            Require(Find<MenuItem>(window, "NewSkinButton").Header?.ToString() == "新建皮肤" &&
                     Find<TextBlock>(window, "SortStatusText").Text == AppLocalization.Get("搜索结果已筛选；清空搜索后可排序") &&
                     Find<TextBlock>(window, "RuntimeStatusText").Text == AppLocalization.Get("已连接并已应用") &&
                     Find<TextBlock>(window, "RuntimeStatusMessage").Text == AppLocalization.Format("已应用到 {0} 个 Codex 页面。", 1),
@@ -286,11 +286,11 @@ internal static class MainWindowLanguageChecks
         IReadOnlyList<string> expectedOrder,
         string baseVersion)
     {
-        var newSkinButton = Find<Button>(window, "NewSkinButton");
+        var newSkinButton = Find<MenuItem>(window, "NewSkinButton");
         var marketButton = Find<Button>(window, "MarketEntryButton");
-        var supportButton = Find<Button>(window, "SupportAuthorButton");
-        var updatesButton = Find<Button>(window, "UpdateEntryButton");
-        var settingsButton = Find<Button>(window, "SettingsEntryButton");
+        var supportButton = Find<MenuItem>(window, "SupportAuthorButton");
+        var updatesButton = Find<MenuItem>(window, "UpdateEntryButton");
+        var settingsButton = Find<MenuItem>(window, "SettingsEntryButton");
         var search = Find<TextBox>(window, "SearchBox");
         var searchHint = Find<TextBlock>(window, "SearchHint");
         var sortStatus = Find<TextBlock>(window, "SortStatusText");
@@ -303,15 +303,15 @@ internal static class MainWindowLanguageChecks
                 AutomationProperties.GetName(supportButton) == AppLocalization.Get("提出建议") &&
                 AutomationProperties.GetName(updatesButton) == AppLocalization.Get("版本与更新") &&
                 AutomationProperties.GetName(settingsButton) == AppLocalization.Get("设置") &&
-                newSkinButton.Content?.ToString() == AppLocalization.Get("新建皮肤") &&
-                Find<Button>(window, "ImportButton").Content?.ToString() == AppLocalization.Get("导入皮肤") &&
+                newSkinButton.Header?.ToString() == AppLocalization.Get("新建皮肤") &&
+                Find<Button>(window, "ImportButton").Content?.ToString() == AppLocalization.Get("添加") &&
                 search.Text == "用户自定义" && searchHint.Text == AppLocalization.Get("搜索名称或 ID"),
             "main title, all navigation/action labels, and search hint render in English without changing user search text");
         Require(!ContainsCjk(AutomationProperties.GetName(marketButton)) &&
                 !ContainsCjk(AutomationProperties.GetName(supportButton)) &&
                 !ContainsCjk(AutomationProperties.GetName(updatesButton)) &&
                 !ContainsCjk(AutomationProperties.GetName(settingsButton)) &&
-                !ContainsCjk(newSkinButton.Content?.ToString() ?? string.Empty) &&
+                !ContainsCjk(newSkinButton.Header?.ToString() ?? string.Empty) &&
                 sortStatus.Text == AppLocalization.Get("搜索结果已筛选；清空搜索后可排序") &&
                 !ContainsCjk(sortStatus.Text),
             "navigation and current filtered-list status are English rather than just English resource lookups");
@@ -354,7 +354,7 @@ internal static class MainWindowLanguageChecks
 
         Require(updateLabel.Text == AppLocalization.Get("版本与更新") &&
                 updateLabel.ToolTip?.ToString() == updateFullLabel &&
-                Find<Button>(window, "UpdateEntryButton").ToolTip?.ToString() == updateFullLabel &&
+                Find<MenuItem>(window, "UpdateEntryButton").ToolTip?.ToString() == updateFullLabel &&
                 !ContainsCjk(updateLabel.Text) && !ContainsCjk(updateFullLabel),
             $"the update navigation label and version tooltip refresh in English while retaining the version ({updateLabel.Text}; {updateLabel.ToolTip})");
         Require(previewBaseVersion.Text == previewLabel &&
@@ -371,7 +371,7 @@ internal static class MainWindowLanguageChecks
 
         Require(updateLabel.Text == AppLocalization.Get("版本与更新") &&
                 updateLabel.ToolTip?.ToString() == updateFullLabel &&
-                Find<Button>(window, "UpdateEntryButton").ToolTip?.ToString() == updateFullLabel,
+                Find<MenuItem>(window, "UpdateEntryButton").ToolTip?.ToString() == updateFullLabel,
             $"the update navigation label and version tooltip return to Chinese without changing the version ({updateLabel.Text}; {updateLabel.ToolTip})");
         Require(previewBaseVersion.Text == AppLocalization.Format("原生静态样板 · {0}", baseVersion) &&
                 previewBaseVersion.ToolTip?.ToString() == AppLocalization.Format(

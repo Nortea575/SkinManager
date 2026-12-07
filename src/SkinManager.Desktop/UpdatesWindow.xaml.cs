@@ -92,6 +92,12 @@ public partial class UpdatesWindow : Window
 
     private void RefreshState()
     {
+        if (SkinManagerPaths.IsPortable)
+        {
+            InstallButton.Content = AppLocalization.Get("打开便携更新包");
+            System.Windows.Automation.AutomationProperties.SetName(InstallButton, (string)InstallButton.Content);
+            InstallInstructions.Text = AppLocalization.Get("关闭管理器，将更新包解压到当前便携目录。已有皮肤与设置会保留。");
+        }
         if (_coordinator is null)
         {
             return;

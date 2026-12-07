@@ -596,5 +596,9 @@
   "{0}不能超过 {1} 个字符。": "{0} cannot exceed {1} characters.",
   "反馈发送成功。": "Feedback sent.",
   "已发送": "Sent",
-  "市场服务器没有确认反馈已发送。": "The market server did not confirm that the feedback was sent."
+  "市场服务器没有确认反馈已发送。": "The market server did not confirm that the feedback was sent.",
+  "市场页面没有返回有效的表单验证信息。": "The market did not provide valid form verification.",
+  "市场没有返回有效的点赞状态。": "The market did not provide a valid like status.",
+  "市场没有返回有效的提交确认。": "The market did not confirm the submission.",
+  "市场投稿要求皮肤包含可用的背景图片。": "Market submissions require a skin with a usable background image."
 }
