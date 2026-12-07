@@ -1,4 +1,6 @@
 using System.IO;
+using System.Security.Cryptography;
+using System.Text;
 using System.Windows;
 using Microsoft.Web.WebView2.Core;
 using SkinManager.Core;
@@ -8,22 +10,25 @@ namespace SkinManager.Desktop;
 
 public interface IMarketAccountAuthProvider : IAsyncDisposable
 {
-    Task InitializeAsync(CancellationToken cancellationToken = default);
-    Task<string?> ReadCookieHeaderAsync(CancellationToken cancellationToken = default);
-    Task OpenAsync(Window owner, Uri startUri, CancellationToken cancellationToken = default);
-    Task ClearCookiesAsync(CancellationToken cancellationToken = default);
+    string? ReadCookieHeader();
+    Task<string?> OpenAsync(Window owner, Uri startUri, CancellationToken cancellationToken = default);
+    void SaveCookieHeader(string cookieHeader);
+    void ClearCookies();
 }
 
 internal sealed class WebView2MarketAccountAuthProvider : IMarketAccountAuthProvider
 {
     private readonly string _userDataFolder;
+    private readonly string _sessionPath;
+    private readonly byte[] _sessionEntropy;
     private MarketAccountWindow? _activeWindow;
-    private string? _cookieHeader;
     private bool _disposed;
 
     internal WebView2MarketAccountAuthProvider(string? userDataFolder = null)
     {
-        _userDataFolder = Path.GetFullPath(userDataFolder ?? GetDefaultUserDataFolder());
+        _userDataFolder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(userDataFolder ?? GetDefaultUserDataFolder()));
+        _sessionPath = Path.Combine(_userDataFolder, "session.dat");
+        _sessionEntropy = Encoding.UTF8.GetBytes("SkinManager.MarketAccount:" + _userDataFolder.ToUpperInvariant());
     }
 
     internal static string GetDefaultUserDataFolder() => Path.Combine(SkinManagerPaths.UserDataDirectory, "MarketAccount");
@@ -41,25 +46,50 @@ internal sealed class WebView2MarketAccountAuthProvider : IMarketAccountAuthProv
         return values.Length == 0 ? null : string.Join("; ", values);
     }
 
-    public Task InitializeAsync(CancellationToken cancellationToken = default)
+    public string? ReadCookieHeader()
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        cancellationToken.ThrowIfCancellationRequested();
-        return Task.CompletedTask;
+        try
+        {
+            var encrypted = File.ReadAllBytes(_sessionPath);
+            return Encoding.UTF8.GetString(ProtectedData.Unprotect(encrypted, _sessionEntropy, DataProtectionScope.CurrentUser));
+        }
+        catch (FileNotFoundException)
+        {
+            return null;
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return null;
+        }
+        catch (CryptographicException)
+        {
+            // A copied profile or a damaged credential cannot be read in this profile.
+            return null;
+        }
     }
 
-    public Task<string?> ReadCookieHeaderAsync(CancellationToken cancellationToken = default)
+    public void SaveCookieHeader(string cookieHeader)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        cancellationToken.ThrowIfCancellationRequested();
-        return Task.FromResult(_cookieHeader);
+        var encrypted = ProtectedData.Protect(Encoding.UTF8.GetBytes(cookieHeader), _sessionEntropy, DataProtectionScope.CurrentUser);
+        Directory.CreateDirectory(_userDataFolder);
+        var temporaryPath = _sessionPath + "." + Guid.NewGuid().ToString("N");
+        try
+        {
+            File.WriteAllBytes(temporaryPath, encrypted);
+            File.Move(temporaryPath, _sessionPath, overwrite: true);
+        }
+        finally
+        {
+            File.Delete(temporaryPath);
+        }
     }
 
-    public async Task OpenAsync(Window owner, Uri startUri, CancellationToken cancellationToken = default)
+    public async Task<string?> OpenAsync(Window owner, Uri startUri, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(owner);
         ArgumentNullException.ThrowIfNull(startUri);
-        await InitializeAsync(cancellationToken);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        cancellationToken.ThrowIfCancellationRequested();
         if (!MarketAccountNavigationPolicy.IsAllowed(startUri, SkinMarketClient.SiteOrigin))
             throw new InvalidOperationException(AppLocalization.Get("账号窗口只允许打开本站登录或注册页面。"));
         owner.Dispatcher.VerifyAccess();
@@ -76,8 +106,9 @@ internal sealed class WebView2MarketAccountAuthProvider : IMarketAccountAuthProv
             _ = window.Dispatcher.BeginInvoke(new Action(() => { if (window.IsVisible) window.Close(); })));
         try
         {
-            await window.Completion.WaitAsync(cancellationToken);
-            if (window.CookieHeader is { } session) _cookieHeader = session;
+            var returned = await window.Completion.WaitAsync(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            return returned ? window.CookieHeader : null;
         }
         finally
         {
@@ -85,20 +116,22 @@ internal sealed class WebView2MarketAccountAuthProvider : IMarketAccountAuthProv
         }
     }
 
-    public Task ClearCookiesAsync(CancellationToken cancellationToken = default)
+    public void ClearCookies()
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        cancellationToken.ThrowIfCancellationRequested();
-        _cookieHeader = null;
-        if (_activeWindow is { IsVisible: true } window) window.Close();
-        return Task.CompletedTask;
+        try
+        {
+            File.Delete(_sessionPath);
+        }
+        catch (DirectoryNotFoundException)
+        {
+            // A first-run profile does not have a session to remove.
+        }
     }
 
     public ValueTask DisposeAsync()
     {
         if (_disposed) return ValueTask.CompletedTask;
         _disposed = true;
-        _cookieHeader = null;
         if (_activeWindow is { IsVisible: true } window) window.Close();
         return ValueTask.CompletedTask;
     }

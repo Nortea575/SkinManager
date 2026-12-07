@@ -11,6 +11,12 @@ internal enum AppThemeMode
     Day
 }
 
+internal enum AppMenuLayout
+{
+    MultiMenu,
+    Compact
+}
+
 internal static class AppThemeService
 {
     private static AppThemeMode _mode = AppThemeMode.Night;
@@ -19,22 +25,31 @@ internal static class AppThemeService
 
     internal static AppThemeMode Mode => _mode;
     internal static bool CloseToTray { get; private set; }
+    internal static AppMenuLayout MenuLayout { get; private set; } = AppMenuLayout.MultiMenu;
 
     internal static event EventHandler? ThemeChanged;
+    internal static event EventHandler? MenuLayoutChanged;
 
     internal static void Initialize(string? settingsPath = null)
     {
         var nextPath = settingsPath ?? Path.Combine(SkinManagerPaths.UserDataDirectory, "app-preferences.json");
-        var (nextMode, closeToTray) = ReadPreferences(nextPath);
+        var (nextMode, closeToTray, menuLayout) = ReadPreferences(nextPath);
         var changed = _initialized && _mode != nextMode;
+        var menuChanged = MenuLayout != menuLayout;
         _settingsPath = nextPath;
         _mode = nextMode;
         CloseToTray = closeToTray;
+        MenuLayout = menuLayout;
         ApplyPalette();
         _initialized = true;
         if (changed)
         {
             ThemeChanged?.Invoke(null, EventArgs.Empty);
+        }
+
+        if (menuChanged)
+        {
+            MenuLayoutChanged?.Invoke(null, EventArgs.Empty);
         }
     }
 
@@ -51,7 +66,7 @@ internal static class AppThemeService
             return;
         }
 
-        SavePreferences(mode, CloseToTray);
+        SavePreferences(mode, CloseToTray, MenuLayout);
         _mode = mode;
         ApplyPalette();
         ThemeChanged?.Invoke(null, EventArgs.Empty);
@@ -64,11 +79,23 @@ internal static class AppThemeService
             return;
         }
 
-        SavePreferences(_mode, closeToTray);
+        SavePreferences(_mode, closeToTray, MenuLayout);
         CloseToTray = closeToTray;
     }
 
-    private static (AppThemeMode Mode, bool CloseToTray) ReadPreferences(string path)
+    internal static void SetMenuLayout(AppMenuLayout menuLayout)
+    {
+        if (MenuLayout == menuLayout)
+        {
+            return;
+        }
+
+        SavePreferences(_mode, CloseToTray, menuLayout);
+        MenuLayout = menuLayout;
+        MenuLayoutChanged?.Invoke(null, EventArgs.Empty);
+    }
+
+    private static (AppThemeMode Mode, bool CloseToTray, AppMenuLayout MenuLayout) ReadPreferences(string path)
     {
         try
         {
@@ -86,17 +113,26 @@ internal static class AppThemeService
 
                 var closeToTray = document.RootElement.TryGetProperty("CloseToTray", out var trayElement) &&
                                   trayElement.ValueKind == JsonValueKind.True;
-                return (mode, closeToTray);
+                var menuLayout = AppMenuLayout.MultiMenu;
+                if (document.RootElement.TryGetProperty("MenuLayout", out var menuElement) &&
+                    menuElement.ValueKind == JsonValueKind.String &&
+                    Enum.TryParse<AppMenuLayout>(menuElement.GetString(), ignoreCase: true, out var savedLayout) &&
+                    Enum.IsDefined(savedLayout))
+                {
+                    menuLayout = savedLayout;
+                }
+
+                return (mode, closeToTray, menuLayout);
             }
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)
         {
         }
 
-        return (AppThemeMode.Night, false);
+        return (AppThemeMode.Night, false, AppMenuLayout.MultiMenu);
     }
 
-    private static void SavePreferences(AppThemeMode mode, bool closeToTray)
+    private static void SavePreferences(AppThemeMode mode, bool closeToTray, AppMenuLayout menuLayout)
     {
         if (_settingsPath is null)
         {
@@ -109,7 +145,8 @@ internal static class AppThemeService
             Directory.CreateDirectory(directory);
         }
 
-        File.WriteAllText(_settingsPath, JsonSerializer.Serialize(new AppPreferences(mode.ToString(), closeToTray)));
+        File.WriteAllText(_settingsPath, JsonSerializer.Serialize(
+            new AppPreferences(mode.ToString(), closeToTray, menuLayout.ToString())));
     }
 
     private static void ApplyPalette()
@@ -162,5 +199,5 @@ internal static class AppThemeService
         }
     }
 
-    private sealed record AppPreferences(string Mode, bool CloseToTray);
+    private sealed record AppPreferences(string Mode, bool CloseToTray, string MenuLayout);
 }

@@ -60,6 +60,7 @@ internal static partial class Program
             await RejectIncompatibleManagerAsync(package, zipBytes);
             await SkinV2MarketFlowAsync(package);
             await GifPackageMarketFlowAsync();
+            await PackageDownloadIdleTimeoutAsync(package, zipBytes);
             await CancelStreamingDownloadAsync(package, zipBytes);
             await RejectRedirectAsync(package, zipBytes);
             await RejectCrossOriginUrlAsync(package, zipBytes);

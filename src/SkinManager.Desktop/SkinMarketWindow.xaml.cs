@@ -1208,7 +1208,11 @@ public partial class SkinMarketWindow : Window
 
     private void SearchButton_Click(object sender, RoutedEventArgs e) => _ = RefreshAsync(resetPage: true);
 
-    private void RefreshButton_Click(object sender, RoutedEventArgs e) => _ = RefreshAsync();
+    private void RefreshButton_Click(object sender, RoutedEventArgs e)
+    {
+        _ = RefreshAsync();
+        _ = InitializeAccountSessionAsync();
+    }
 
     private void PreviousPageButton_Click(object sender, RoutedEventArgs e)
     {

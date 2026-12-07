@@ -179,7 +179,7 @@ internal static class GifBackgroundChecks
         }
     }
 
-    private static SkinPackage CreatePackage(byte[] gifBytes, string backgroundColor)
+    internal static SkinPackage CreatePackage(byte[] gifBytes, string backgroundColor)
     {
         var manifest = new JsonObject
         {
@@ -344,7 +344,7 @@ internal static class GifBackgroundChecks
         throw new TimeoutException("WebView2 未能加载 GIF 原图。");
     }
 
-    private static async Task<(bool FrameChanged, byte[] LastFrame)> CaptureAnimationAsync(ThemePreviewRenderer renderer)
+    internal static async Task<(bool FrameChanged, byte[] LastFrame)> CaptureAnimationAsync(ThemePreviewRenderer renderer)
     {
         string? firstHash = null;
         byte[]? lastFrame = null;

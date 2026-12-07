@@ -17,6 +17,8 @@ public sealed partial class SkinMarketClient
     private AccountSession? _session;
     private int _sessionGeneration;
 
+    internal event EventHandler? SessionInvalidated;
+
     public SkinMarketAccount? Account
     {
         get { lock (_sessionLock) return _session?.Account; }
@@ -27,40 +29,60 @@ public sealed partial class SkinMarketClient
 
     public Uri RegistrationUri => MarketLanguageUri.ForLogin(new Uri(SiteOrigin, "/account/register"));
 
-    public async Task<SkinMarketAccount?> RefreshAccountAsync(string? cookieHeader, CancellationToken cancellationToken = default)
+    public Task<SkinMarketAccount?> RefreshAccountAsync(string? cookieHeader, CancellationToken cancellationToken = default) =>
+        RefreshAccountAsync(() => cookieHeader, onVerified: null, cancellationToken);
+
+    internal async Task<SkinMarketAccount?> RefreshAccountAsync(Func<string?> readCookieHeader, Action<string, bool>? onVerified,
+        CancellationToken cancellationToken)
     {
         ThrowIfDisposed();
-        if (string.IsNullOrWhiteSpace(cookieHeader))
-        {
-            ClearAccount();
-            return null;
-        }
-
-        cookieHeader = cookieHeader.Trim();
-        if (cookieHeader.Length > 16 * 1024 || cookieHeader.Any(char.IsControl))
-            throw new ArgumentException(AppLocalization.Get("市场账号 Cookie 格式无效。"), nameof(cookieHeader));
-
+        string? cookieHeader;
         int generation;
         lock (_sessionLock)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+            cookieHeader = readCookieHeader()?.Trim();
             generation = ++_sessionGeneration;
-            if (_session?.CookieHeader != cookieHeader) _session = null;
+            if (string.IsNullOrEmpty(cookieHeader))
+            {
+                _session = null;
+                return null;
+            }
+            if (cookieHeader.Length > 16 * 1024 || cookieHeader.Any(char.IsControl))
+                throw new ArgumentException(AppLocalization.Get("市场账号 Cookie 格式无效。"), nameof(cookieHeader));
         }
 
         using var timeout = CreateOperationCancellation(cancellationToken);
-        using var request = NewRequest(HttpMethod.Get, new Uri(SiteOrigin, "/api/v1/session"), cookieHeader);
-        using var reply = await SendNativeAsync(request, timeout.Token).ConfigureAwait(false);
-        using var document = await ReadCommunityJsonAsync(reply, session: null, timeout.Token).ConfigureAwait(false);
-        var root = document.RootElement;
-        var displayName = RequiredBoolean(root, "authenticated") ? CommunityRequiredString(root, "displayName", 250) : null;
+        var displayName = await ReadSessionDisplayNameAsync(cookieHeader, timeout.Token).ConfigureAwait(false);
 
         lock (_sessionLock)
         {
+            timeout.Token.ThrowIfCancellationRequested();
             if (_sessionGeneration != generation) return _session?.Account;
-            _session = displayName is null ? null : new AccountSession(cookieHeader,
-                new SkinMarketAccount(_session?.Account.SessionId ?? generation, displayName, CanSubmit: true));
+            // Apply credential storage with the same generation check as the in-memory session.
+            if (displayName is null)
+            {
+                if (_session?.CookieHeader == cookieHeader)
+                    _session = null;
+                onVerified?.Invoke(cookieHeader, false);
+                return _session?.Account;
+            }
+
+            onVerified?.Invoke(cookieHeader, true);
+            var sessionId = _session?.CookieHeader == cookieHeader ? _session.Account.SessionId : generation;
+            _session = new AccountSession(cookieHeader, new SkinMarketAccount(sessionId, displayName, CanSubmit: true));
             return _session?.Account;
         }
+    }
+
+    private async Task<string?> ReadSessionDisplayNameAsync(string cookieHeader, CancellationToken cancellationToken)
+    {
+        using var request = NewRequest(HttpMethod.Get, new Uri(SiteOrigin, "/api/v1/session"), cookieHeader);
+        using var reply = await SendNativeAsync(request, cancellationToken).ConfigureAwait(false);
+        if (SessionRejected(reply)) return null;
+        using var document = await ReadCommunityJsonAsync(reply, session: null, cancellationToken).ConfigureAwait(false);
+        var root = document.RootElement;
+        return RequiredBoolean(root, "authenticated") ? CommunityRequiredString(root, "displayName", 250) : null;
     }
 
     public void ClearAccount()
@@ -94,9 +116,12 @@ public sealed partial class SkinMarketClient
         ValidateSkinId(skinId);
         var session = RequireSession();
         using var timeout = CreateOperationCancellation(cancellationToken);
-        var form = await ReadFormAsync($"/market/{skinId}", $"/market/{skinId}/like", session, timeout.Token)
+        var uri = new Uri(SiteOrigin, $"/market/{skinId}");
+        using var request = NewRequest(HttpMethod.Get, uri, session.CookieHeader, html: true);
+        using var reply = await SendNativeAsync(request, timeout.Token).ConfigureAwait(false);
+        var fields = await ReadFormFieldsAsync(reply, uri, $"/market/{skinId}/like", session, timeout.Token)
             .ConfigureAwait(false);
-        if (!form.Fields.TryGetValue("liked", out var value) || !bool.TryParse(value, out var nextValue))
+        if (!fields.TryGetValue("Liked", out var value) || !bool.TryParse(value, out var nextValue))
             throw new InvalidDataException(AppLocalization.Get("市场没有返回有效的点赞状态。"));
         return !nextValue;
     }
@@ -210,10 +235,11 @@ public sealed partial class SkinMarketClient
     {
         lock (_sessionLock)
         {
-            if (_session?.Account.SessionId == session.Account.SessionId)
+            if (ReferenceEquals(_session, session))
             {
                 _sessionGeneration++;
                 _session = null;
+                SessionInvalidated?.Invoke(this, EventArgs.Empty);
             }
         }
     }

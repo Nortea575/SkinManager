@@ -198,6 +198,7 @@ internal static class Program
         var chatReplyOnly = args.Contains("--chat-reply-only", StringComparer.OrdinalIgnoreCase);
         var creationOnly = args.Contains("--creation-only", StringComparer.OrdinalIgnoreCase);
         var previewViewportOnly = args.Contains("--preview-viewport-only", StringComparer.OrdinalIgnoreCase);
+        var fullscreenPreviewOnly = args.Contains("--fullscreen-preview-only", StringComparer.OrdinalIgnoreCase);
         var connectionOnly = args.Contains("--connection-only", StringComparer.OrdinalIgnoreCase);
         var backdropOnly = args.Contains("--backdrop-only", StringComparer.OrdinalIgnoreCase);
         AppLocalization.Initialize(Path.Combine(FindTestOutputDirectory(), "language-harness", "language.json"));
@@ -319,6 +320,12 @@ internal static class Program
                 {
                     _cleanupRoot = Path.Combine(Path.GetTempPath(), "SkinManagerPreviewViewport", Guid.NewGuid().ToString("N"));
                     await PreviewViewportChecks.RunAsync(_cleanupRoot);
+                }
+                else if (fullscreenPreviewOnly)
+                {
+                    _cleanupRoot = Path.Combine(Path.GetTempPath(), "SkinManagerFullscreenPreview", Guid.NewGuid().ToString("N"));
+                    var package = SkinPackageReader.ReadZipBytes(ReadEmbeddedPackage("Ayanami"));
+                    await FullscreenPreviewChecks.RunAsync(_cleanupRoot, package);
                 }
                 else if (creationOnly)
                 {

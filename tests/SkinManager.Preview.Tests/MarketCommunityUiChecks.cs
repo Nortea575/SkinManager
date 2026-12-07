@@ -92,7 +92,7 @@ internal static class MarketCommunityUiChecks
                 "离线目录与窗口加载完成");
             await WaitUntilAsync(() => window.Rows.All(row => row.HasThumbnail || row.HasThumbnailError),
                 "Ayanami 与 Saya 封面读取完成");
-            await WaitUntilAsync(() => authProvider.InitializeCount > 0 && client.Account is null &&
+            await WaitUntilAsync(() => authProvider.ReadCount > 0 && client.Account is null &&
                 !IsAccountBusy(window) && window.LoginButtonForTests.IsEnabled,
                 "匿名账号状态恢复完成");
             Check(window.IsCatalogVisible && window.LoginButtonForTests.Visibility == Visibility.Visible &&
@@ -147,9 +147,11 @@ internal static class MarketCommunityUiChecks
             await WaitUntilAsync(() => authProvider.OpenCount == loginOpens + 1 && client.Account is { DisplayName: "离线投稿用户", CanSubmit: true } &&
                 window.LogoutButtonForTests.Visibility == Visibility.Visible,
                 "fake 登录恢复可投稿账号");
+            server.SuppressNextFormCookie();
             window.OpenDetails(ayanamiRow);
-            await WaitUntilAsync(() => ayanamiRow.LikedByMe && window.DetailsLikeButtonForTests.IsEnabled,
-                "原生详情按服务器状态同步当前账号的点赞标记");
+            await WaitUntilAsync(() => ayanamiRow.LikedByMe && window.DetailsLikeButtonForTests.IsEnabled &&
+                window.LogoutButtonForTests.Visibility == Visibility.Visible,
+                "原生详情没有防伪 Cookie 时仍同步点赞并显示已登录");
             await WaitUntilAsync(() => window.CommentsListForTests.Items.Count == 2 &&
                 FindNamed<TextBlock>(window, "CommentsPaginationText").Text.Contains("第 1/2 页", StringComparison.Ordinal),
                 "登录后详情加载示例评论与分页");
@@ -198,6 +200,7 @@ internal static class MarketCommunityUiChecks
             Check(window.SendCommentButtonForTests.IsEnabled, "nonce 用例输入后启用评论按钮");
             Click(window.SendCommentButtonForTests, "触发 fake 登录失效");
             await WaitUntilAsync(() => client.Account is null &&
+                authProvider.ReadCookieHeader() is null &&
                 window.LoginButtonForTests.Visibility == Visibility.Visible &&
                 window.CommentInputForTests.Text == retainedNonceComment &&
                 FindNamed<TextBlock>(window, "MarketAccountStatusText").Text.Contains("过期", StringComparison.Ordinal),
@@ -607,42 +610,28 @@ internal static class MarketCommunityUiChecks
         public string? CookieAfterNextOpen { get; set; }
         public Uri? LastStartUri { get; private set; }
         public int OpenCount { get; private set; }
-        public int InitializeCount { get; private set; }
+        public int ReadCount { get; private set; }
 
-        public Task InitializeAsync(CancellationToken cancellationToken = default)
+        public string? ReadCookieHeader()
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            InitializeCount++;
-            return Task.CompletedTask;
+            ReadCount++;
+            return CookieHeader;
         }
 
-        public Task<string?> ReadCookieHeaderAsync(CancellationToken cancellationToken = default)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            return Task.FromResult(CookieHeader);
-        }
-
-        public Task OpenAsync(Window owner, Uri startUri, CancellationToken cancellationToken = default)
+        public Task<string?> OpenAsync(Window owner, Uri startUri, CancellationToken cancellationToken = default)
         {
             ArgumentNullException.ThrowIfNull(owner);
             cancellationToken.ThrowIfCancellationRequested();
             LastStartUri = startUri;
             OpenCount++;
-            if (CookieAfterNextOpen is not null)
-            {
-                CookieHeader = CookieAfterNextOpen;
-                CookieAfterNextOpen = null;
-            }
-
-            return Task.CompletedTask;
+            var captured = CookieAfterNextOpen;
+            CookieAfterNextOpen = null;
+            return Task.FromResult(captured);
         }
 
-        public Task ClearCookiesAsync(CancellationToken cancellationToken = default)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            CookieHeader = null;
-            return Task.CompletedTask;
-        }
+        public void SaveCookieHeader(string cookieHeader) => CookieHeader = cookieHeader;
+
+        public void ClearCookies() => CookieHeader = null;
 
         public ValueTask DisposeAsync()
         {
@@ -675,6 +664,7 @@ internal static class MarketCommunityUiChecks
         private string? _lastRestLanguage;
         private string? _lastMarketPageLanguage;
         private volatile bool _isLiked = true;
+        private int _suppressNextFormCookie;
         private byte[]? _lastSubmissionBody;
 
         public FakeMarketHandler(IReadOnlyList<SkinPackage> packages, IReadOnlyList<byte[]> packageBytes)
@@ -960,17 +950,20 @@ internal static class MarketCommunityUiChecks
             data = new { status = (int)status }
         });
 
+        internal void SuppressNextFormCookie() => Interlocked.Exchange(ref _suppressNextFormCookie, 1);
+
         private HttpResponseMessage FormReply(params string[] paths)
         {
             var html = string.Concat(paths.Select(path => $"""
                 <form action="{path}" method="post">
-                  <input type="hidden" name="liked" value="{(!_isLiked).ToString().ToLowerInvariant()}">
+                  <input type="hidden" name="Liked" value="{(!_isLiked).ToString().ToLowerInvariant()}">
                   <input type="hidden" name="requestId" value="01234567-89ab-cdef-0123-456789abcdef">
                   <input type="hidden" name="__RequestVerificationToken" value="{FormToken}">
                 </form>
                 """));
             var response = Html(html);
-            response.Headers.TryAddWithoutValidation("Set-Cookie", "__Host-Ancimen.Form=offline-form-cookie; Path=/; Secure; HttpOnly");
+            if (Interlocked.Exchange(ref _suppressNextFormCookie, 0) == 0)
+                response.Headers.TryAddWithoutValidation("Set-Cookie", "__Host-Ancimen.Form=offline-form-cookie; Path=/; Secure; HttpOnly");
             return response;
         }
 

@@ -121,10 +121,10 @@ public partial class MainWindow
     private void LibraryAddMenu_Opened(object sender, RoutedEventArgs e)
     {
         MoreActionsContextMenu_Opened(sender, e);
-        CreateLibraryFolderMenuItem.IsEnabled = _skinFolders is not null;
+        CreateLibraryFolderMenuItem.IsEnabled = CreateMultiMenuLibraryFolder.IsEnabled = _skinFolders is not null;
         var customFolderVisible = CurrentCustomFolderId is not null ? Visibility.Visible : Visibility.Collapsed;
-        RenameLibraryFolderMenuItem.Visibility = customFolderVisible;
-        DeleteLibraryFolderMenuItem.Visibility = customFolderVisible;
+        RenameLibraryFolderMenuItem.Visibility = RenameMultiMenuLibraryFolder.Visibility = customFolderVisible;
+        DeleteLibraryFolderMenuItem.Visibility = DeleteMultiMenuLibraryFolder.Visibility = customFolderVisible;
     }
 
     private void CreateLibraryFolder_Click(object sender, RoutedEventArgs e) =>
@@ -237,7 +237,9 @@ public partial class MainWindow
     private void PopulateSkinActionMenu()
     {
         OriginalWhenPreviewClosedMenuItem.Header = OriginalButton.Content;
-        OriginalWhenPreviewClosedMenuItem.Visibility = _previewClosed && _selectedImageAvailable ? Visibility.Visible : Visibility.Collapsed;
+        OriginalWhenPreviewClosedMenuItem.Visibility =
+            AppThemeService.MenuLayout == AppMenuLayout.Compact && _previewClosed && _selectedImageAvailable
+                ? Visibility.Visible : Visibility.Collapsed;
         OriginalWhenPreviewClosedMenuItem.IsEnabled = OriginalButton.IsEnabled;
         MoveSkinMenuItem.Items.Clear();
         MoveSkinMenuItem.IsEnabled = _skinFolders is not null && _selectedPackage is not null;

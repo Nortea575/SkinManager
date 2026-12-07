@@ -110,32 +110,58 @@ internal static partial class Program
     private static async Task NativeAuthenticationFailuresAsync()
     {
         var writes = 0;
+        var sessionInvalidations = 0;
+        var authenticated = true;
+        var includeForm = true;
         var issueCookie = true;
-        var rejectRedirect = false;
+        var writeStatus = HttpStatusCode.Unauthorized;
         using var client = new SkinMarketClient(new StubHandler(request =>
         {
             if (request.RequestUri?.AbsolutePath == "/api/v1/session")
-                return JsonResponse("""{"authenticated":true,"displayName":"QA"}""");
+                return JsonResponse(authenticated ? """{"authenticated":true,"displayName":"QA"}""" : """{"authenticated":false}""");
+            if (request.RequestUri?.AbsolutePath == "/api/v1/skins/ayanami/comments")
+            {
+                Check(Header(request, "Cookie") is null, "公开评论失败时也未发送账号 Cookie");
+                return new HttpResponseMessage(HttpStatusCode.Unauthorized);
+            }
             if (request.Method == HttpMethod.Get)
-                return NativeFormResponse(["/market/ayanami/like"], issueCookie);
+                return NativeFormResponse(includeForm ? ["/market/ayanami/like"] : [], issueCookie);
             writes++;
-            if (rejectRedirect) return Redirect("https://evil.example/account/login");
-            return new HttpResponseMessage(HttpStatusCode.Unauthorized);
+            return writeStatus == HttpStatusCode.Found
+                ? Redirect("https://evil.example/account/login")
+                : new HttpResponseMessage(writeStatus);
         }));
+        client.SessionInvalidated += (_, _) => sessionInvalidations++;
 
         await ThrowsAsync<InvalidOperationException>(() => client.SetLikeAsync("ayanami", true), "匿名点赞不发写请求");
         await client.RefreshAccountAsync(TestCookie);
         issueCookie = false;
-        await ThrowsAsync<SkinMarketReauthenticationException>(() => client.SetLikeAsync("ayanami", true), "缺少防伪 Cookie 时不写入");
-        Check(writes == 0, "缺少防伪令牌未发出 POST");
+        Check(await client.GetLikeStateAsync("ayanami") && await client.GetLikeStateAsync("ayanami") && client.Account is not null,
+            "重复打开真实表单形态的详情不依赖防伪 Cookie，保留本地账号");
+        await ThrowsAsync<InvalidDataException>(() => client.SetLikeAsync("ayanami", true), "缺少防伪 Cookie 时不写入");
+        Check(writes == 0 && client.Account is not null && sessionInvalidations == 0, "防伪信息缺失不退出账号");
+        await ThrowsAsync<SkinMarketReauthenticationException>(() => client.GetCommentsAsync("ayanami"), "公开评论错误按 HTTP 状态报告");
+        Check(client.Account is not null && sessionInvalidations == 0, "公开评论响应不得清除会话");
+        includeForm = false;
+        await ThrowsAsync<InvalidDataException>(() => client.GetLikeStateAsync("ayanami"), "详情表单未匹配时复核会话");
+        Check(client.Account is not null && sessionInvalidations == 0, "表单不匹配但真实会话仍有效");
+        authenticated = false;
+        await ThrowsAsync<SkinMarketReauthenticationException>(() => client.GetLikeStateAsync("ayanami"), "详情在服务端确认会话过期后提示重登录");
+        Check(client.Account is null && sessionInvalidations == 1, "会话接口确认过期后清除账号");
+        authenticated = true;
+        includeForm = true;
         issueCookie = true;
         await client.RefreshAccountAsync(TestCookie);
+        writeStatus = HttpStatusCode.Forbidden;
+        await ThrowsAsync<HttpRequestException>(() => client.SetLikeAsync("ayanami", true), "403 保留为写请求错误");
+        Check(client.Account is not null && sessionInvalidations == 1, "防伪校验拒绝不退出账号");
+        writeStatus = HttpStatusCode.Unauthorized;
         await ThrowsAsync<SkinMarketReauthenticationException>(() => client.SetLikeAsync("ayanami", true), "401 清除原生会话");
-        Check(client.Account is null && writes == 1, "失效会话不会自动重试请求");
+        Check(client.Account is null && writes == 2 && sessionInvalidations == 2, "失效会话不会自动重试请求");
         await client.RefreshAccountAsync(TestCookie);
-        rejectRedirect = true;
+        writeStatus = HttpStatusCode.Found;
         await ThrowsAsync<InvalidDataException>(() => client.SetLikeAsync("ayanami", true), "拒绝保护操作的跨源跳转");
-        Check(writes == 2, "跨源跳转不转发凭据");
+        Check(writes == 3 && client.Account is not null && sessionInvalidations == 2, "跨源跳转不转发凭据或清除会话");
     }
 
     private static async Task IgnoreLateAccountRefreshAsync()
@@ -150,15 +176,30 @@ internal static partial class Program
         client.ClearAccount();
         release.SetResult();
         Check(await pending is null && client.Account is null, "退出后延迟会话响应不能恢复账号");
+
+        var releaseDetails = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var lateDetailsClient = new SkinMarketClient(new AsyncStubHandler(async (request, _) =>
+        {
+            if (request.RequestUri!.AbsolutePath == "/api/v1/session")
+                return JsonResponse("""{"authenticated":true,"displayName":"QA"}""");
+            await releaseDetails.Task;
+            return new HttpResponseMessage(HttpStatusCode.Unauthorized);
+        }));
+        await lateDetailsClient.RefreshAccountAsync(TestCookie);
+        var oldDetail = lateDetailsClient.GetLikeStateAsync("ayanami");
+        var current = await lateDetailsClient.RefreshAccountAsync(TestCookie);
+        releaseDetails.SetResult();
+        await ThrowsAsync<SkinMarketReauthenticationException>(() => oldDetail, "过时详情仍结束原请求");
+        Check(ReferenceEquals(lateDetailsClient.Account, current), "旧页面 401 不清除已重新验证的会话");
     }
 
     private static HttpResponseMessage NativeFormResponse(string[] paths, bool issueCookie = true)
     {
         var html = string.Concat(paths.Select(path => $"""
-            <form action="{path}" method="post">
-              <input name="liked" value="false" type="hidden">
-              <input name="requestId" value="{TestRequest}" type="hidden">
-              <input name="__RequestVerificationToken" value="{TestToken}" type="hidden">
+            <form method="post" data-community-like action="{path}">
+              <input type="hidden" name="Liked" value="false" />
+              <input type="hidden" name="RequestId" value="{TestRequest}" />
+              <input name="__RequestVerificationToken" type="hidden" value="{TestToken}" />
             </form>
             """));
         var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(html, Encoding.UTF8, "text/html") };

@@ -163,6 +163,8 @@ public partial class MainWindow : Window
         Icon = App.ReadApplicationIcon();
         WindowMotion.Attach(this, animateWindow: false, animateClose: false, animateButtonPress: false);
         AppThemeService.ThemeChanged += MainWindow_ThemeChanged;
+        AppThemeService.MenuLayoutChanged += MainWindow_MenuLayoutChanged;
+        ApplyMenuLayout();
         UpdateRuntimeTargetSummary();
         _previewProfileDirectory = Path.GetFullPath(previewProfileDirectory ??
             Path.Combine(SkinManagerPaths.UserDataDirectory, "PreviewBrowser"));
@@ -206,6 +208,7 @@ public partial class MainWindow : Window
             CloseTrayResources();
             _startupLifetimeCancellation.Cancel();
             AppThemeService.ThemeChanged -= MainWindow_ThemeChanged;
+            AppThemeService.MenuLayoutChanged -= MainWindow_MenuLayoutChanged;
             AppLocalization.LanguageChanged -= MainWindow_AppLocalization_LanguageChanged;
             _runtimeActionCancellation?.Cancel();
             if (_updateCoordinator is not null)
@@ -992,6 +995,7 @@ public partial class MainWindow : Window
         RemoveRuntimeButton.IsEnabled = !_runtimeOperationInProgress && !_isEditing;
                 SelectRuntimeTargetButton.IsEnabled = !_runtimeOperationInProgress && !_isBusy && !_isEditing && _codexInstanceService is not null;
         SettingsEntryButton.IsEnabled = !_runtimeOperationInProgress && !_isBusy && !_isEditing;
+        TopSettingsButton.IsEnabled = SettingsEntryButton.IsEnabled;
         LocateConnectedWindowButton.IsEnabled = !_runtimeOperationInProgress && !_isBusy && !_isEditing &&
             _codexInstanceService is not null && _lastRuntimeStatus?.ConnectedInstance is not null;
         CancelRuntimeActionButton.Visibility = _runtimeOperationInProgress && _runtimeActionCancellable
@@ -1599,6 +1603,9 @@ public partial class MainWindow : Window
             : fullLabel;
         UpdateEntryLabel.ToolTip = fullLabel;
         UpdateEntryButton.ToolTip = fullLabel;
+        TopUpdatesLabel.Text = UpdateEntryLabel.Text;
+        TopUpdatesButton.ToolTip = fullLabel;
+        AutomationProperties.SetHelpText(TopUpdatesButton, fullLabel);
         AppMenuUpdateNotice.Text = UpdateEntryLabel.Text;
         AppMenuUpdateNotice.Visibility = _updateCoordinator is { HasAvailableUpdate: true } or { HasDownloadedUpdate: true }
             ? Visibility.Visible : Visibility.Collapsed;
@@ -1724,6 +1731,7 @@ public partial class MainWindow : Window
             return;
         }
 
+        ExitPreviewFullscreen();
         _previewClosed = true;
         _editorPreviewTimer.Stop();
         _previewWasActive = false;
@@ -2594,8 +2602,17 @@ public partial class MainWindow : Window
     private void MainWindow_PreviewMouseDown(object sender, MouseButtonEventArgs e) =>
         CancelPendingAutostartForUserInput(AppLocalization.Get("开机应用已取消：检测到手动操作，可使用“应用皮肤”继续。"));
 
-    private void MainWindow_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e) =>
+    private void MainWindow_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (IsPreviewFullscreen && e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            _ = Dispatcher.BeginInvoke(DispatcherPriority.Input, ExitPreviewFullscreen);
+            return;
+        }
+
         CancelPendingAutostartForUserInput(AppLocalization.Get("开机应用已取消：检测到手动操作，可使用“应用皮肤”继续。"));
+    }
 
     private void MainWindow_Activated(object? sender, EventArgs e)
     {
@@ -3624,6 +3641,7 @@ public partial class MainWindow : Window
 
     private void ShowNoSelection(string title, string message)
     {
+        ExitPreviewFullscreen();
         _originalTransitionSequence++;
         _selectedPackage = null;
         _previewNeedsRefresh = false;

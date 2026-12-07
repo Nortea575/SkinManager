@@ -2,6 +2,7 @@ using System.IO;
 using System.Reflection;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Automation.Peers;
 using System.Windows.Automation.Provider;
 using System.Windows.Controls;
@@ -196,13 +197,15 @@ internal static class BetaWorkspaceChecks
                 return window.ActualWidth >= 959 && window.ActualHeight >= 639 &&
                        Find<Grid>(window, "PreviewViewport").ActualHeight > 0;
             }, "主窗口最小 960×640 尺寸完成布局");
-            var entryNames = new[] { "MarketEntryButton", "AppMenuButton" };
+            var entryNames = new[] { "TopAnnouncementButton", "TopSuggestionsButton", "MarketEntryButton",
+                "TopUpdatesButton", "TopSettingsButton" };
             var entryBounds = entryNames.Select(name => GetBounds(window, Find<Button>(window, name))).ToArray();
             Require(entryNames.All(name => Find<Button>(window, name).IsVisible) &&
+                    !Find<Button>(window, "AppMenuButton").IsVisible &&
                     Find<TextBlock>(window, "AppVersionLabel").IsVisible &&
                     entryBounds.All(bounds => IsWithinBounds(bounds, new Rect(0, 0, window.ActualWidth, window.ActualHeight))) &&
                     !entryBounds.Where((bounds, index) => entryBounds.Skip(index + 1).Any(bounds.IntersectsWith)).Any(),
-                "最小窗口的版本标签、市场和应用菜单均完整且不重叠");
+                "默认多菜单各独立顶栏入口在最小窗口内完整且互不重叠");
             var appActions = Find<Button>(window, "AppMenuButton").ContextMenu.Items.OfType<MenuItem>().ToArray();
             Require(appActions.Select(item => item.Name).SequenceEqual(
                     ["SettingsEntryButton", "UpdateEntryButton", "AnnouncementButton", "SupportAuthorButton"]),
@@ -322,6 +325,14 @@ internal static class BetaWorkspaceChecks
         var store = CreateStore(Path.Combine(managerRoot, "skins"), ayanami, saya);
         var profile = Path.Combine(managerRoot, "profile");
         Directory.CreateDirectory(profile);
+        var installedPreferences = Path.Combine(managerRoot, "app-preferences.json");
+        var portablePreferences = Path.Combine(managerRoot, "portable", "data", "app-preferences.json");
+        AppThemeService.Initialize(installedPreferences);
+        Require(AppThemeService.MenuLayout == AppMenuLayout.MultiMenu && !File.Exists(installedPreferences),
+            "全新启动默认多菜单并保留未写入的首选项");
+        File.WriteAllText(installedPreferences, """{"Mode":"Night","CloseToTray":false}""");
+        AppThemeService.Initialize(installedPreferences);
+        Require(AppThemeService.MenuLayout == AppMenuLayout.MultiMenu, "旧首选项缺少菜单布局时默认多菜单");
         AppLocalization.Initialize(Path.Combine(managerRoot, "language.json"));
         AppLocalization.SetLanguage(AppLanguage.SimplifiedChinese);
         var compatibilityPath = Path.Combine(profile, "compatibility-settings.json");
@@ -333,7 +344,7 @@ internal static class BetaWorkspaceChecks
         try
         {
             await WaitForMainPreviewAsync(window, "设置迁移用主窗口加载");
-            Find<MenuItem>(window, "SettingsEntryButton").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Find<Button>(window, "TopSettingsButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             var settings = await WaitForSettingsWindowAsync(window);
             Require(settings.Title == "设置" &&
                     Find<TabItem>(settings, "GeneralTab").Header?.ToString() == "常规" &&
@@ -345,13 +356,69 @@ internal static class BetaWorkspaceChecks
                     File.ReadAllText(compatibilityPath) == legacySettings,
                 "旧固定中文偏好不再出现在设置界面，也不会因打开设置被改写");
 
+            var tabs = Find<TabControl>(settings, "SettingsTabs");
+            tabs.SelectedItem = Find<TabItem>(settings, "AppearanceTab");
+            var layout = Find<ComboBox>(settings, "MenuLayoutBox");
+            var newSkin = Find<Button>(window, "LibraryNewSkinButton");
+            var importSkin = Find<Button>(window, "LibraryImportSkinButton");
+            var folders = Find<Button>(window, "LibraryFoldersActionsButton");
+            var moreAppActions = Find<Button>(window, "AppMenuButton");
+            var moreLibraryActions = Find<Button>(window, "ImportButton");
+            var previewOptions = Find<Expander>(window, "PreviewSettingsExpander");
+            var skinList = Find<ListBox>(window, "SkinList");
+            var browser = Find<WebView2>(window, "PreviewBrowser");
+            var selected = skinList.SelectedItem;
+            var original = Find<Button>(window, "DetailsOriginalButton");
+            var compactOriginal = Find<Button>(window, "OriginalButton");
+            previewOptions.IsExpanded = true;
+            window.UpdateLayout();
+            Require(layout.IsVisible && ((ComboBoxItem)layout.SelectedItem).Content?.ToString() == "多菜单" &&
+                    ((ComboBoxItem)layout.Items[1]).Content?.ToString() == "精简" &&
+                    AutomationProperties.GetLabeledBy(layout) == Find<TextBlock>(settings, "MenuLayoutLabel") &&
+                    newSkin.IsVisible && importSkin.IsVisible && folders.IsVisible && original.IsVisible &&
+                    !moreAppActions.IsVisible && !moreLibraryActions.IsVisible && !compactOriginal.IsVisible,
+                "外观设置显示已启用的多菜单，主窗口显示独立新建、导入、分类及原图入口");
+            Require(importSkin.ContextMenu.Items.OfType<MenuItem>().Select(item => item.Header?.ToString())
+                        .SequenceEqual(["从 ZIP 包导入", "从文件夹导入"]) &&
+                    folders.ContextMenu.Items.OfType<MenuItem>().Select(item => item.Header?.ToString())
+                        .SequenceEqual(["新建分类文件夹…", "重命名当前文件夹…", "删除当前文件夹…", "刷新皮肤库"]),
+                "多菜单保留两种导入、分类管理和刷新");
+            Require(original.IsEnabled, "所选皮肤有背景时可以查看原图");
+            original.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await WaitUntilAsync(() => original.Content?.ToString() == "返回聊天预览", "独立原图入口已打开原图");
+
+            layout.SelectedIndex = 1;
+            window.UpdateLayout();
+            Require(AppThemeService.MenuLayout == AppMenuLayout.Compact && moreAppActions.IsVisible &&
+                    moreLibraryActions.IsVisible && !newSkin.IsVisible && !importSkin.IsVisible && !folders.IsVisible &&
+                    !original.IsVisible && compactOriginal.IsVisible &&
+                    compactOriginal.Content?.ToString() == "返回聊天预览" && previewOptions.IsExpanded &&
+                    ReferenceEquals(skinList.SelectedItem, selected) && ReferenceEquals(Find<WebView2>(window, "PreviewBrowser"), browser),
+                "切换精简立即恢复 2.0.0 菜单、保留选中皮肤、预览选项与原图状态");
+            compactOriginal.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await WaitUntilAsync(() => compactOriginal.Content?.ToString() == "查看原图", "精简原图入口通过同一路径返回聊天预览");
+            AppThemeService.SetMode(AppThemeMode.Day);
+            AppThemeService.Initialize(installedPreferences);
+            Require(AppThemeService.MenuLayout == AppMenuLayout.Compact && AppThemeService.Mode == AppThemeMode.Day,
+                "重新载入已安装版首选项保留精简及外观");
+
             var languageBox = Find<ComboBox>(settings, "LanguageBox");
             languageBox.SelectedItem = languageBox.Items.OfType<ComboBoxItem>()
                 .First(item => string.Equals(item.Tag?.ToString(), nameof(AppLanguage.English), StringComparison.Ordinal));
             await WaitUntilAsync(() => settings.Title == "Settings", "切换英文设置窗口");
             Require(Find<TabItem>(settings, "GeneralTab").Header?.ToString() == "General" &&
-                    Find<TabItem>(settings, "CompatibilityTab").Header?.ToString() == "Compatibility",
+                    Find<TabItem>(settings, "CompatibilityTab").Header?.ToString() == "Compatibility" &&
+                    ((ComboBoxItem)layout.Items[0]).Content?.ToString() == "Multi-menu" &&
+                    ((ComboBoxItem)layout.SelectedItem).Content?.ToString() == "Compact" &&
+                    Find<TextBlock>(settings, "MenuLayoutLabel").Text == "Menu layout",
                 "真实主窗口的设置标签会随偏好即时切换语言");
+            layout.SelectedIndex = 0;
+            window.UpdateLayout();
+            Require(!moreAppActions.IsVisible && newSkin.IsVisible &&
+                    AutomationProperties.GetName(importSkin) == "Import skin" &&
+                    AutomationProperties.GetName(folders) == "Folders" &&
+                    AutomationProperties.GetName(Find<Button>(window, "TopAnnouncementButton")) == "Announcement",
+                "切换回多菜单后各独立入口和辅助名称使用英文");
 
             Find<TabControl>(settings, "SettingsTabs").SelectedItem = Find<TabItem>(settings, "CompatibilityTab");
             var settingsScrollViewer = Find<ScrollViewer>(settings, "SettingsScrollViewer");
@@ -392,6 +459,17 @@ internal static class BetaWorkspaceChecks
                 settings,
                 Path.Combine(screenshotDirectory, "beta2-settings-compatibility-620x440.png"));
             settings.Close();
+            AppThemeService.Initialize(portablePreferences);
+            Require(AppThemeService.MenuLayout == AppMenuLayout.MultiMenu && !File.Exists(portablePreferences),
+                "独立的便携数据路径使用自己的默认菜单布局");
+            AppThemeService.SetMenuLayout(AppMenuLayout.Compact);
+            AppThemeService.Initialize(installedPreferences);
+            Require(AppThemeService.MenuLayout == AppMenuLayout.MultiMenu,
+                "便携版保存精简后，安装版仍保留其多菜单偏好");
+            AppThemeService.Initialize(portablePreferences);
+            Require(AppThemeService.MenuLayout == AppMenuLayout.Compact,
+                "重新载入便携数据路径后保留自己的精简偏好");
+            AppThemeService.Initialize(installedPreferences);
         }
         finally
         {

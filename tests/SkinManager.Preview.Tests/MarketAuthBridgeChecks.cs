@@ -1,4 +1,6 @@
 using System.IO;
+using System.Net;
+using System.Net.Http;
 using System.Text;
 using System.Windows;
 using Microsoft.Web.WebView2.Core;
@@ -37,10 +39,145 @@ internal static class MarketAuthBridgeChecks
             "从登录窗口仅交接原生账号 Cookie，支持分片");
         var unusedPath = Path.Combine(Path.GetTempPath(), $"sm-market-lazy-fixture-{Guid.NewGuid():N}");
         await using var provider = new WebView2MarketAccountAuthProvider(unusedPath);
-        await provider.InitializeAsync();
-        Require(await provider.ReadCookieHeaderAsync() is null && !Directory.Exists(unusedPath),
+        Require(provider.ReadCookieHeader() is null && !Directory.Exists(unusedPath),
             "匿名会话不创建浏览器配置目录");
+        await VerifyPersistentSessionAsync();
         await VerifyAccountWindowAsync(unusedPath, login);
+    }
+
+    private static async Task VerifyPersistentSessionAsync()
+    {
+        var root = Directory.CreateTempSubdirectory("sm-market-session-fixture-");
+        var installed = Path.Combine(root.FullName, "installed");
+        var portable = Path.Combine(root.FullName, "portable");
+        var cookieFile = Path.Combine(installed, "session.dat");
+        var requests = 0;
+        var backend = HttpStatusCode.OK;
+        var authenticated = true;
+        TaskCompletionSource? release = null;
+        var lifetime = new Window();
+
+        MarketAccountSession NewSession(string path) => new(new SkinMarketClient(new SessionFixture(async request =>
+        {
+            Require(request.Headers.GetValues("Cookie").Single() == StoredAuthFixture.Cookie,
+                "原生复核仅发送合成账号 Cookie");
+            requests++;
+            if (request.RequestUri!.AbsolutePath != "/api/v1/session")
+                return new HttpResponseMessage(HttpStatusCode.Unauthorized);
+            if (release is { } blocked) await blocked.Task.ConfigureAwait(false);
+            return new HttpResponseMessage(backend)
+            {
+                Content = new StringContent(authenticated
+                    ? """{"authenticated":true,"displayName":"DPAPI Fixture"}"""
+                    : """{"authenticated":false}""", Encoding.UTF8, "application/json")
+            };
+        })), new StoredAuthFixture(path), ownsClient: true, ownsAuthProvider: true);
+
+        try
+        {
+            await using (var first = NewSession(installed))
+            {
+                Require(await first.RefreshAsync() is null && requests == 0 && !Directory.Exists(installed),
+                    "旧版本没有会话文件时跳过网络和 WebView2");
+                backend = HttpStatusCode.ServiceUnavailable;
+                await ThrowsAsync<HttpRequestException>(() => first.SignInAsync(lifetime, first.Client.LoginUri));
+                Require(first.Account is null && !File.Exists(cookieFile), "登录票据通过服务端验证前不会落盘");
+
+                backend = HttpStatusCode.OK;
+                Require(await first.SignInAsync(lifetime, first.Client.LoginUri) is { DisplayName: "DPAPI Fixture" },
+                    "首次登录通过原生会话验证");
+                var encrypted = File.ReadAllBytes(cookieFile);
+                Require(!Encoding.UTF8.GetString(encrypted).Contains(StoredAuthFixture.Cookie, StringComparison.Ordinal),
+                    "登录票据以 Windows DPAPI 密文持久化");
+                Directory.CreateDirectory(portable);
+                File.Copy(cookieFile, Path.Combine(portable, Path.GetFileName(cookieFile)));
+            }
+
+            await using (var otherProfile = NewSession(portable))
+            {
+                var beforeCopyCheck = requests;
+                Require(await otherProfile.RefreshAsync() is null && requests == beforeCopyCheck,
+                    "将安装版密文复制给便携版资料后仍不能读取");
+            }
+
+            await using (var restarted = NewSession(installed))
+            {
+                Require(await restarted.RefreshAsync() is { DisplayName: "DPAPI Fixture" } &&
+                        !Directory.Exists(Path.Combine(installed, "EBWebView")),
+                    "新客户端重新解密并验证登录，无需启动账号窗口");
+                backend = HttpStatusCode.ServiceUnavailable;
+                await ThrowsAsync<HttpRequestException>(() => restarted.RefreshAsync());
+                Require(restarted.Account is not null && File.Exists(cookieFile), "临时服务错误保留已知账号和本地票据");
+                backend = HttpStatusCode.OK;
+                authenticated = false;
+                Require(await restarted.RefreshAsync() is null && !File.Exists(cookieFile),
+                    "服务端确认票据过期后清除会话和本地文件");
+
+                authenticated = true;
+                await restarted.SignInAsync(lifetime, restarted.Client.LoginUri);
+                await ThrowsAsync<SkinMarketReauthenticationException>(() => restarted.Client.GetLikeStateAsync("ayanami"));
+                Require(restarted.Account is null && !File.Exists(cookieFile), "受保护请求的 401 同步清除持久会话");
+
+                await restarted.SignInAsync(lifetime, restarted.Client.LoginUri);
+            }
+
+            await using (var canceled = NewSession(installed))
+            {
+                using var cancellation = new CancellationTokenSource();
+                release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var pending = canceled.RefreshAsync(cancellation.Token);
+                cancellation.Cancel();
+                release.SetResult();
+                await ThrowsAsync<OperationCanceledException>(() => pending);
+                release = null;
+                Require(canceled.Account is null && File.Exists(cookieFile), "取消恢复时丢弃迟到响应并保留票据");
+
+                await canceled.RefreshAsync();
+                await canceled.SignOutAsync();
+                Require(canceled.Account is null && !File.Exists(cookieFile), "显式退出清除本地票据");
+            }
+
+            await using var afterSignOut = NewSession(installed);
+            var beforeSignOutCheck = requests;
+            Require(await afterSignOut.RefreshAsync() is null && requests == beforeSignOutCheck,
+                "退出后重启保持匿名且不发会话请求");
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    private static async Task ThrowsAsync<T>(Func<Task> action) where T : Exception
+    {
+        try
+        {
+            await action();
+        }
+        catch (T)
+        {
+            return;
+        }
+        throw new InvalidOperationException($"预期异常 {typeof(T).Name}。");
+    }
+
+    private sealed class StoredAuthFixture(string profile) : IMarketAccountAuthProvider
+    {
+        internal const string Cookie = "__Host-Ancimen.Session=synthetic-persisted-session";
+        private readonly WebView2MarketAccountAuthProvider _storage = new(profile);
+
+        public string? ReadCookieHeader() => _storage.ReadCookieHeader();
+        public Task<string?> OpenAsync(Window owner, Uri startUri, CancellationToken cancellationToken = default) =>
+            Task.FromResult<string?>(Cookie);
+        public void SaveCookieHeader(string cookieHeader) => _storage.SaveCookieHeader(cookieHeader);
+        public void ClearCookies() => _storage.ClearCookies();
+        public ValueTask DisposeAsync() => _storage.DisposeAsync();
+    }
+
+    private sealed class SessionFixture(Func<HttpRequestMessage, Task<HttpResponseMessage>> respond) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            respond(request);
     }
 
     private static async Task VerifyAccountWindowAsync(string profilePath, Uri login)

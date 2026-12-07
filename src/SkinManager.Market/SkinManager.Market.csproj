@@ -9,5 +9,6 @@
   <ItemGroup>
     <ProjectReference Include="..\SkinManager.Core\SkinManager.Core.csproj" />
     <InternalsVisibleTo Include="SkinManager.Market.Tests" />
+    <InternalsVisibleTo Include="SkinManager" />
   </ItemGroup>
 </Project>

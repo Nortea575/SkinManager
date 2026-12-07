@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.1 · 2026-12-07
+
+- Opening a skin’s market details now keeps you signed in. Restarting SkinManager restores your sign-in while the website session is valid. Signing out clears the saved sign-in on this device.
+- Large skins can finish downloading on slow connections. Once a transfer starts, it times out only after 90 consecutive seconds without new data. Downloads can still be canceled.
+- Open the current preview full screen from the library or the editor. Press Esc or use the exit button to return to the same scene or continue editing your draft.
+- The default layout puts Settings, the skin market, and the library’s create and import actions in direct reach. To use the compact 2.0.0 layout, change the menu layout under Settings → Appearance. Your selection is saved.
+
 ## 2.0.0 · 2026-12-07
 
 - Organize skins in custom folders, move skins between folders, or search across the library. Deleting a folder returns its skins to Uncategorized.

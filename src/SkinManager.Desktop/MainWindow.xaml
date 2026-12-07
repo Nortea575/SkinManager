@@ -63,15 +63,37 @@
             <Setter Property="BorderBrush" Value="{DynamicResource DangerBorder}" />
             <Setter Property="Background" Value="{DynamicResource DangerSurface}" />
         </Style>
+        <Style x:Key="PreviewFullscreenChrome" TargetType="FrameworkElement">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsPreviewFullscreen, RelativeSource={RelativeSource AncestorType={x:Type desktop:MainWindow}}}" Value="True">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
     </Window.Resources>
 
-    <Grid Margin="16,14">
+    <Grid>
+        <Grid.Style>
+            <Style TargetType="Grid">
+                <Setter Property="Margin" Value="16,14" />
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding IsPreviewFullscreen, RelativeSource={RelativeSource AncestorType={x:Type desktop:MainWindow}}}" Value="True">
+                        <Setter Property="Margin" Value="0" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+        </Grid.Style>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <Grid Grid.Row="0" Style="{StaticResource PreviewFullscreenChrome}">
         <Grid.RowDefinitions>
             <RowDefinition Height="48" />
             <RowDefinition Height="12" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="8" />
-            <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
         <Border Grid.Row="0" Background="Transparent" BorderThickness="0" Padding="4,2">
@@ -95,6 +117,14 @@
             </StackPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right"
                         VerticalAlignment="Center">
+                <StackPanel x:Name="MultiMenuCommunityActions" Orientation="Horizontal">
+                    <Button x:Name="TopAnnouncementButton" Margin="0,0,6,0" Padding="9,5"
+                            Content="{local:Loc '公告'}" AutomationProperties.Name="{local:Loc '公告'}"
+                            Click="AnnouncementButton_Click" />
+                    <Button x:Name="TopSuggestionsButton" Margin="0,0,6,0" Padding="9,5"
+                            Content="{local:Loc '提出建议'}" AutomationProperties.Name="{local:Loc '提出建议'}"
+                            Click="SupportAuthorButton_Click" />
+                </StackPanel>
                 <Button x:Name="MarketEntryButton" Margin="0,0,6,0" Padding="9,5"
                         Click="MarketEntryButton_Click"
                         ToolTip="{local:Loc '浏览、预览并下载市场皮肤。'}"
@@ -106,6 +136,14 @@
                         <TextBlock Text="{local:Loc '皮肤市场'}" VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>
+                <StackPanel x:Name="MultiMenuAppActions" Orientation="Horizontal">
+                    <Button x:Name="TopUpdatesButton" Margin="0,0,6,0" Padding="9,5"
+                            Click="UpdateEntryButton_Click" AutomationProperties.Name="{local:Loc '版本与更新'}">
+                        <TextBlock x:Name="TopUpdatesLabel" MaxWidth="144" TextTrimming="CharacterEllipsis" />
+                    </Button>
+                    <Button x:Name="TopSettingsButton" Padding="9,5" Content="{local:Loc '设置'}"
+                            Click="SettingsEntryButton_Click" AutomationProperties.Name="{local:Loc '设置'}" />
+                </StackPanel>
                 <Button x:Name="AppMenuButton" Padding="9,5" Click="OpenActionMenu_Click"
                         AutomationProperties.Name="{local:Loc '应用菜单'}">
                     <StackPanel Orientation="Horizontal">
@@ -142,14 +180,17 @@
                        TextWrapping="Wrap" />
         </Border>
 
-        <Grid x:Name="WorkspaceGrid" Grid.Row="4">
+        </Grid>
+
+        <Grid x:Name="WorkspaceGrid" Grid.Row="1">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="WorkspaceLeftColumn" Width="262" />
                 <ColumnDefinition Width="18" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
-            <Border x:Name="LibraryBorder" Grid.Column="0" Background="{DynamicResource SidebarSurface}"
+            <Grid Grid.Column="0" Style="{StaticResource PreviewFullscreenChrome}">
+            <Border x:Name="LibraryBorder" Background="{DynamicResource SidebarSurface}"
                     BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="14">
                 <Grid>
                     <Grid x:Name="LibraryPanel" Margin="12">
@@ -252,6 +293,38 @@
                                        Foreground="{DynamicResource SecondaryText}" TextAlignment="Center" />
                         </StackPanel>
                     </Grid>
+                     <Grid x:Name="MultiMenuLibraryActions" Grid.Row="6" IsEnabled="{Binding IsEnabled, ElementName=ImportButton}">
+                         <Grid.ColumnDefinitions>
+                             <ColumnDefinition Width="*" />
+                             <ColumnDefinition Width="*" />
+                             <ColumnDefinition Width="Auto" />
+                         </Grid.ColumnDefinitions>
+                         <Button x:Name="LibraryNewSkinButton" Content="{local:Loc '新建皮肤'}" Margin="0,0,4,0"
+                                 Padding="6,5" Click="NewSkinButton_Click"
+                                 AutomationProperties.Name="{local:Loc '新建皮肤'}" />
+                         <Button x:Name="LibraryImportSkinButton" Grid.Column="1" Content="{local:Loc '导入皮肤'}"
+                                 Margin="0,0,4,0" Padding="6,5" Click="OpenActionMenu_Click"
+                                 Style="{StaticResource PrimaryButton}" AutomationProperties.Name="{local:Loc '导入皮肤'}">
+                             <Button.ContextMenu>
+                                 <ContextMenu Opened="MoreActionsContextMenu_Opened">
+                                     <MenuItem Header="{local:Loc '从 ZIP 包导入'}" Click="ImportZipMenuItem_Click" />
+                                     <MenuItem Header="{local:Loc '从文件夹导入'}" Click="ImportFolderMenuItem_Click" />
+                                 </ContextMenu>
+                             </Button.ContextMenu>
+                         </Button>
+                         <Button x:Name="LibraryFoldersActionsButton" Grid.Column="2" Content="{local:Loc '分类管理'}"
+                                 Padding="6,5" Click="OpenActionMenu_Click" AutomationProperties.Name="{local:Loc '分类管理'}">
+                             <Button.ContextMenu>
+                                 <ContextMenu Opened="LibraryAddMenu_Opened">
+                                     <MenuItem x:Name="CreateMultiMenuLibraryFolder" Header="{local:Loc '新建分类文件夹…'}" Click="CreateLibraryFolder_Click" />
+                                     <MenuItem x:Name="RenameMultiMenuLibraryFolder" Header="{local:Loc '重命名当前文件夹…'}" Click="RenameLibraryFolder_Click" />
+                                     <MenuItem x:Name="DeleteMultiMenuLibraryFolder" Header="{local:Loc '删除当前文件夹…'}" Click="DeleteLibraryFolder_Click" Tag="Danger" />
+                                     <Separator />
+                                     <MenuItem Header="{local:Loc '刷新皮肤库'}" Click="RefreshSkinLibrary_Click" />
+                                 </ContextMenu>
+                             </Button.ContextMenu>
+                         </Button>
+                     </Grid>
                      <Button x:Name="ImportButton" Grid.Row="6" Content="{local:Loc '添加'}"
                              Click="OpenActionMenu_Click" AutomationProperties.Name="{local:Loc '添加'}">
                          <Button.ContextMenu>
@@ -272,13 +345,25 @@
                 </Grid>
             </Border>
 
-            <Border x:Name="EditorPanel" Grid.Column="0" Background="{DynamicResource SidebarSurface}"
+            <Border x:Name="EditorPanel" Background="{DynamicResource SidebarSurface}"
                     BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="14"
                     Visibility="Collapsed">
                 <desktop:SkinEditorView x:Name="SkinEditor" Visibility="Collapsed" />
             </Border>
+            </Grid>
 
-            <Grid x:Name="MainContentGrid" Grid.Column="2">
+            <Grid x:Name="MainContentGrid">
+                <Grid.Style>
+                    <Style TargetType="Grid">
+                        <Setter Property="Grid.Column" Value="2" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsPreviewFullscreen, RelativeSource={RelativeSource AncestorType={x:Type desktop:MainWindow}}}" Value="True">
+                                <Setter Property="Grid.Column" Value="0" />
+                                <Setter Property="Grid.ColumnSpan" Value="3" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Grid.Style>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="*" />
                     <RowDefinition Height="Auto" />
@@ -303,7 +388,8 @@
                     <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
-                    <Grid x:Name="SelectedSummary" Grid.Row="0" Margin="0,0,0,7">
+                    <Grid Grid.Row="0" Style="{StaticResource PreviewFullscreenChrome}">
+                    <Grid x:Name="SelectedSummary" Margin="0,0,0,7">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
@@ -319,6 +405,11 @@
                                        Margin="0,2,0,0" />
                         </StackPanel>
                         <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                            <Button x:Name="DetailsOriginalButton" Margin="0,0,5,0" Padding="9,5"
+                                    Content="{Binding Content, ElementName=OriginalButton}"
+                                    IsEnabled="{Binding IsEnabled, ElementName=OriginalButton}" Click="OriginalButton_Click"
+                                    AutomationProperties.Name="{Binding Content, RelativeSource={RelativeSource Self}}"
+                                    ToolTip="{local:Loc '查看原始背景图'}" />
                             <Button x:Name="EditSkinButton" Content="{local:Loc '编辑'}" Margin="0,0,5,0" Padding="9,5"
                                     Click="EditSkinButton_Click" AutomationProperties.Name="{local:Loc '编辑皮肤'}" />
                             <Button x:Name="MoreActionsButton" Content="{local:Loc '更多'}" Padding="9,5"
@@ -350,7 +441,10 @@
                         </WrapPanel>
                     </Grid>
 
-                    <Expander x:Name="PreviewSettingsExpander" Grid.Row="1" IsExpanded="False"
+                    </Grid>
+
+                    <Grid Grid.Row="1" Style="{StaticResource PreviewFullscreenChrome}">
+                    <Expander x:Name="PreviewSettingsExpander" IsExpanded="False"
                               Margin="0,0,0,7">
                         <Expander.Header>
                             <Grid VerticalAlignment="Center">
@@ -412,6 +506,7 @@
                                                      <MultiDataTrigger.Conditions>
                                                          <Condition Binding="{Binding Visibility, ElementName=SelectedSummary}" Value="Visible" />
                                                          <Condition Binding="{Binding Visibility, ElementName=PreviewActiveHeader}" Value="Visible" />
+                                                         <Condition Binding="{Binding Visibility, ElementName=AppMenuButton}" Value="Visible" />
                                                      </MultiDataTrigger.Conditions>
                                                      <Setter Property="Visibility" Value="Visible" />
                                                  </MultiDataTrigger>
@@ -445,11 +540,23 @@
                         </Grid>
                         </Border>
                     </Expander>
+                    </Grid>
 
-                    <Grid x:Name="PreviewActiveHeader" Grid.Row="2" Margin="1,0,0,4">
+                    <Grid x:Name="PreviewActiveHeader" Grid.Row="2">
+                        <Grid.Style>
+                            <Style TargetType="Grid">
+                                <Setter Property="Margin" Value="1,0,0,4" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsPreviewFullscreen, RelativeSource={RelativeSource AncestorType={x:Type desktop:MainWindow}}}" Value="True">
+                                        <Setter Property="Margin" Value="12,7" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Grid.Style>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
@@ -462,9 +569,25 @@
                                    FontSize="10" Foreground="{DynamicResource SecondaryText}"
                                    TextTrimming="CharacterEllipsis" MaxWidth="185" Margin="6,0,8,0"
                                    ToolTip="{local:Loc '依据本地原生静态样板构建的结构预览，不是当前运行的真实客户端截图。'}" />
-                        <Button x:Name="PreviewPowerButton" Grid.Column="3" Content="{local:Loc '关闭预览'}"
+                        <Button x:Name="PreviewFullscreenButton" Grid.Column="3" Padding="8,4" MinHeight="30"
+                                Click="PreviewFullscreenButton_Click">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                    <Setter Property="Content" Value="{local:Loc '全屏预览'}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsPreviewFullscreen, RelativeSource={RelativeSource AncestorType={x:Type desktop:MainWindow}}}" Value="True">
+                                            <Setter Property="Content" Value="{local:Loc '退出全屏'}" />
+                                            <Setter Property="ToolTip" Value="{local:Loc '按 Esc 退出全屏预览'}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
+                        <Grid Grid.Column="4" Margin="6,0,0,0" Style="{StaticResource PreviewFullscreenChrome}">
+                        <Button x:Name="PreviewPowerButton" Content="{local:Loc '关闭预览'}"
                                 HorizontalAlignment="Right" Padding="8,4" MinHeight="30"
                                 Click="PreviewPowerButton_Click" ToolTip="{local:Loc '释放本地预览浏览器内存'}" />
+                        </Grid>
                     </Grid>
                     <Grid x:Name="PreviewClosedHeader" Grid.Row="2" Visibility="Collapsed"
                           Margin="1,0,0,0">
@@ -494,7 +617,7 @@
                         </Grid>
                     </Border>
 
-                    <Grid Grid.Row="4" Margin="0,3,0,0">
+                    <Grid Grid.Row="4" Margin="0,3,0,0" Style="{StaticResource PreviewFullscreenChrome}">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
@@ -551,7 +674,8 @@
                     </Grid>
                 </Grid>
 
-                <Border x:Name="RuntimeControlsBorder" Grid.Row="1" Margin="0,8,0,0" Padding="12,9"
+                <Grid Grid.Row="1" Style="{StaticResource PreviewFullscreenChrome}">
+                <Border x:Name="RuntimeControlsBorder" Margin="0,8,0,0" Padding="12,9"
                         Background="{DynamicResource SoftSurface}" BorderThickness="0" CornerRadius="12">
                     <Grid>
                         <Grid.RowDefinitions>
@@ -661,6 +785,7 @@
                         </Expander>
                     </Grid>
                 </Border>
+                </Grid>
             </Grid>
         </Grid>
     </Grid>

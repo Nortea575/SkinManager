@@ -339,40 +339,23 @@ internal static class FeedbackUiChecks
         public Uri? LastStartUri { get; private set; }
         public bool IsOpening { get; private set; }
 
-        public Task InitializeAsync(CancellationToken cancellationToken = default)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            return Task.CompletedTask;
-        }
+        public string? ReadCookieHeader() => CookieHeader;
 
-        public Task<string?> ReadCookieHeaderAsync(CancellationToken cancellationToken = default)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            return Task.FromResult(CookieHeader);
-        }
-
-        public Task OpenAsync(Window owner, Uri startUri, CancellationToken cancellationToken = default)
+        public Task<string?> OpenAsync(Window owner, Uri startUri, CancellationToken cancellationToken = default)
         {
             ArgumentNullException.ThrowIfNull(owner);
             cancellationToken.ThrowIfCancellationRequested();
             IsOpening = true;
             LastStartUri = startUri;
-            if (CookieAfterNextOpen is not null)
-            {
-                CookieHeader = CookieAfterNextOpen;
-                CookieAfterNextOpen = null;
-            }
-
+            var captured = CookieAfterNextOpen;
+            CookieAfterNextOpen = null;
             IsOpening = false;
-            return Task.CompletedTask;
+            return Task.FromResult(captured);
         }
 
-        public Task ClearCookiesAsync(CancellationToken cancellationToken = default)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            CookieHeader = null;
-            return Task.CompletedTask;
-        }
+        public void SaveCookieHeader(string cookieHeader) => CookieHeader = cookieHeader;
+
+        public void ClearCookies() => CookieHeader = null;
 
         public ValueTask DisposeAsync()
         {

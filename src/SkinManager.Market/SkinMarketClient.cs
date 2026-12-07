@@ -19,6 +19,7 @@ public sealed partial class SkinMarketClient : IDisposable
     public static Uri SiteOrigin { get; } = new("https://ancimen.top/");
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan DownloadTimeout = TimeSpan.FromSeconds(90);
+    private static readonly TimeSpan PackageIdleTimeout = TimeSpan.FromSeconds(90);
     private readonly HttpClient _httpClient;
     private readonly string _temporaryDirectory;
     private bool _disposed;
@@ -241,9 +242,17 @@ public sealed partial class SkinMarketClient : IDisposable
         return ValidateSameOrigin(raw, "皮肤详情页");
     }
 
-    public async Task<SkinPackage> DownloadPackageAsync(
+    public Task<SkinPackage> DownloadPackageAsync(
         SkinMarketItem item,
         Version managerVersion,
+        IProgress<SkinMarketDownloadProgress>? progress = null,
+        CancellationToken cancellationToken = default) =>
+        DownloadPackageAsync(item, managerVersion, PackageIdleTimeout, progress, cancellationToken);
+
+    internal async Task<SkinPackage> DownloadPackageAsync(
+        SkinMarketItem item,
+        Version managerVersion,
+        TimeSpan idleTimeout,
         IProgress<SkinMarketDownloadProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
@@ -267,11 +276,12 @@ public sealed partial class SkinMarketClient : IDisposable
         }
 
         var uri = ValidateDownloadUri(item.DownloadUrl, item.Id);
-        using var operationCancellation = CreateOperationCancellation(cancellationToken, DownloadTimeout);
+        using var networkCancellation = CreateOperationCancellation(cancellationToken);
         string? temporaryPath = null;
         try
         {
-            using var response = await SendAsync(uri, operationCancellation.Token).ConfigureAwait(false);
+            using var response = await SendAsync(uri, networkCancellation.Token).ConfigureAwait(false);
+            networkCancellation.CancelAfter(Timeout.InfiniteTimeSpan);
             Directory.CreateDirectory(_temporaryDirectory);
             var packagePath = Path.Combine(_temporaryDirectory, $"SkinManager-market-{Guid.NewGuid():N}.zip");
             temporaryPath = packagePath;
@@ -281,15 +291,18 @@ public sealed partial class SkinMarketClient : IDisposable
                 MaxDownloadBytes,
                 item.Size,
                 progress,
-                operationCancellation.Token).ConfigureAwait(false);
+                networkCancellation,
+                idleTimeout,
+                cancellationToken).ConfigureAwait(false);
             var expectedHash = Convert.FromHexString(item.Sha256);
             if (!CryptographicOperations.FixedTimeEquals(actualHash, expectedHash))
             {
                 throw new InvalidDataException(AppLocalization.Get("下载文件的 SHA-256 与市场目录不一致。请刷新目录后重试。"));
             }
 
-            var package = await Task.Run(() => SkinPackageReader.ReadZipFile(packagePath), operationCancellation.Token)
+            var package = await Task.Run(() => SkinPackageReader.ReadZipFile(packagePath), cancellationToken)
                 .ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
             if (!package.Id.Equals(item.Id, StringComparison.OrdinalIgnoreCase))
             {
                 throw new InvalidDataException(AppLocalization.Get("皮肤包 manifest ID 与市场目录中的 ID 不一致。"));
@@ -314,7 +327,8 @@ public sealed partial class SkinMarketClient : IDisposable
 
             return package;
         }
-        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException exception) when (
+            networkCancellation.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {
             throw new TimeoutException(AppLocalization.Get("下载市场皮肤超时，请重试。"), exception);
         }
@@ -409,7 +423,7 @@ public sealed partial class SkinMarketClient : IDisposable
             {
                 var errorBody = await ReadBoundedAsync(response, MaxCatalogBytes, cancellationToken)
                     .ConfigureAwait(false);
-                throw CreateHttpException(response.StatusCode, errorBody, session: null);
+                throw CreateHttpException(response.StatusCode, errorBody);
             }
         }
 
@@ -459,10 +473,11 @@ public sealed partial class SkinMarketClient : IDisposable
         long maxBytes,
         long expectedSize,
         IProgress<SkinMarketDownloadProgress>? progress,
+        CancellationTokenSource networkCancellation,
+        TimeSpan idleTimeout,
         CancellationToken cancellationToken)
     {
         var declaredLength = ValidateResponseLength(response, maxBytes, expectedSize);
-        await using var input = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         await using var output = new FileStream(
             destinationPath,
@@ -474,9 +489,12 @@ public sealed partial class SkinMarketClient : IDisposable
         var buffer = new byte[32 * 1024];
         long received = 0;
         long nextProgressAt = 0;
+        networkCancellation.CancelAfter(idleTimeout);
+        await using var input = await response.Content.ReadAsStreamAsync(networkCancellation.Token).ConfigureAwait(false);
         while (true)
         {
-            var read = await input.ReadAsync(buffer.AsMemory(0, buffer.Length), cancellationToken).ConfigureAwait(false);
+            var read = await input.ReadAsync(buffer.AsMemory(0, buffer.Length), networkCancellation.Token).ConfigureAwait(false);
+            networkCancellation.CancelAfter(Timeout.InfiniteTimeSpan);
             if (read == 0)
             {
                 break;
@@ -495,6 +513,8 @@ public sealed partial class SkinMarketClient : IDisposable
                 progress.Report(new SkinMarketDownloadProgress(received, expectedSize));
                 nextProgressAt = received + 256 * 1024;
             }
+
+            networkCancellation.CancelAfter(idleTimeout);
         }
 
         if (received != expectedSize || (declaredLength.HasValue && received != declaredLength.Value))
@@ -522,6 +542,7 @@ public sealed partial class SkinMarketClient : IDisposable
     private static SocketsHttpHandler CreateDefaultHandler() => new()
     {
         AllowAutoRedirect = false,
+        UseCookies = false,
         AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli
     };
 

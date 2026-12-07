@@ -1,6 +1,11 @@
 {
   "皮肤库启动失败。": "Could not open the skin library.",
   "应用菜单": "App menu",
+  "菜单布局": "Menu layout",
+  "多菜单": "Multi-menu",
+  "精简": "Compact",
+  "无法保存菜单布局：{0}": "Could not save the menu layout: {0}",
+  "分类管理": "Folders",
   "皮肤分类文件夹": "Skin folders",
   "全部皮肤": "All skins",
   "未分类": "Uncategorized",

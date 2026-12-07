@@ -161,6 +161,7 @@ internal partial class MarketAccountWindow : Window
             core.NavigationStarting -= AccountBrowser_NavigationStarting;
             core.NewWindowRequested -= AccountBrowser_NewWindowRequested;
             core.ProcessFailed -= AccountBrowser_ProcessFailed;
+            core.CookieManager.DeleteAllCookies();
         }
 
         AccountBrowser.Dispose();

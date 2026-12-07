@@ -42,6 +42,22 @@ public sealed partial class SkinMarketClient
         var uri = new Uri(SiteOrigin, page);
         using var request = NewRequest(HttpMethod.Get, uri, session.CookieHeader, html: true);
         using var response = await SendNativeAsync(request, cancellationToken).ConfigureAwait(false);
+        var fields = await ReadFormFieldsAsync(response, uri, action, session, cancellationToken).ConfigureAwait(false);
+        if (fields.TryGetValue(FormToken, out var token) && !string.IsNullOrWhiteSpace(token) &&
+            response.Headers.TryGetValues("Set-Cookie", out var responseCookies))
+        {
+            var cookies = new CookieContainer();
+            foreach (var cookie in responseCookies) cookies.SetCookies(uri, cookie);
+            if (cookies.GetCookies(uri)[FormCookie] is { Secure: true } formCookie)
+                return new NativeForm(session.CookieHeader + "; " + formCookie.Name + "=" + formCookie.Value, token, fields);
+        }
+
+        throw new InvalidDataException(AppLocalization.Get("市场页面没有返回有效的表单验证信息。"));
+    }
+
+    private async Task<Dictionary<string, string>> ReadFormFieldsAsync(HttpResponseMessage response, Uri uri, string action,
+        AccountSession session, CancellationToken cancellationToken)
+    {
         await EnsureNativeSuccessAsync(response, session, cancellationToken).ConfigureAwait(false);
         var html = StrictUtf8.GetString(await ReadBoundedAsync(response, MaxFormBytes, cancellationToken).ConfigureAwait(false));
 
@@ -53,7 +69,7 @@ public sealed partial class SkinMarketClient
                 !Uri.TryCreate(uri, formAction, out var target) || target != new Uri(SiteOrigin, action))
                 continue;
 
-            var fields = new Dictionary<string, string>(StringComparer.Ordinal);
+            var fields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (Match input in InputMarkup().Matches(match.Groups["body"].Value))
             {
                 var attributesOfInput = HtmlAttributes(input.Groups["attributes"].Value);
@@ -62,20 +78,13 @@ public sealed partial class SkinMarketClient
                     fields[name] = value;
             }
 
-            if (!fields.TryGetValue(FormToken, out var token) || string.IsNullOrWhiteSpace(token))
-                break;
-
-            var cookies = new CookieContainer();
-            if (response.Headers.TryGetValues("Set-Cookie", out var responseCookies))
-                foreach (var cookie in responseCookies) cookies.SetCookies(uri, cookie);
-            if (cookies.GetCookies(uri)[FormCookie] is not { Secure: true } formCookie)
-                break;
-
-            return new NativeForm(session.CookieHeader + "; " + formCookie.Name + "=" + formCookie.Value, token, fields);
+            return fields;
         }
 
-        if (action != page)
+        // The public detail page also returns 200 when the visitor's login has expired.
+        if (await ReadSessionDisplayNameAsync(session.CookieHeader, cancellationToken).ConfigureAwait(false) is null)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             InvalidateSession(session);
             throw new SkinMarketReauthenticationException(HttpStatusCode.Unauthorized);
         }
@@ -141,15 +150,19 @@ public sealed partial class SkinMarketClient
     private async Task EnsureNativeSuccessAsync(HttpResponseMessage response, AccountSession? session, CancellationToken cancellationToken)
     {
         if (response.IsSuccessStatusCode) return;
-        if (RedirectTarget(response)?.AbsolutePath == "/account/login" && session is not null)
+        if (session is not null && SessionRejected(response))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             InvalidateSession(session);
             throw new SkinMarketReauthenticationException(HttpStatusCode.Unauthorized);
         }
 
         var body = await ReadBoundedAsync(response, MaxCommunityResponseBytes, cancellationToken).ConfigureAwait(false);
-        throw CreateHttpException(response.StatusCode, body, session);
+        throw CreateHttpException(response.StatusCode, body);
     }
+
+    private static bool SessionRejected(HttpResponseMessage response) =>
+        response.StatusCode == HttpStatusCode.Unauthorized || RedirectTarget(response)?.AbsolutePath == "/account/login";
 
     private static Uri? RedirectTarget(HttpResponseMessage response)
     {
@@ -159,13 +172,10 @@ public sealed partial class SkinMarketClient
         return ValidateSameOrigin(location.OriginalString, "页面");
     }
 
-    private HttpRequestException CreateHttpException(HttpStatusCode status, byte[] body, AccountSession? session)
+    private static HttpRequestException CreateHttpException(HttpStatusCode status, byte[] body)
     {
         if (status == HttpStatusCode.Unauthorized)
-        {
-            if (session is not null) InvalidateSession(session);
             return new SkinMarketReauthenticationException(status);
-        }
 
         string? message = null;
         try

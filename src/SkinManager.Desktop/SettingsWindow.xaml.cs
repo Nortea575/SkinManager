@@ -21,6 +21,7 @@ public partial class SettingsWindow : Window
     private bool _hasInspectedMagpie;
     private bool _themeModeReady;
     private bool _updatingThemeMode;
+    private bool _updatingMenuLayout;
     private bool _languageModeReady;
     private bool _updatingLanguageMode;
     private bool _updatingStartupControls;
@@ -68,6 +69,7 @@ public partial class SettingsWindow : Window
         _languageModeReady = true;
         _themeModeReady = true;
         SetAppearanceSelection(AppThemeService.Mode);
+        SetMenuLayoutSelection();
         AppThemeService.ThemeChanged += AppThemeService_ThemeChanged;
         AppLocalization.LanguageChanged += AppLocalization_LanguageChanged;
         Closed += SettingsWindow_Closed;
@@ -155,6 +157,34 @@ public partial class SettingsWindow : Window
         _updatingThemeMode = true;
         AppearanceModeBox.SelectedIndex = mode == AppThemeMode.Day ? 1 : 0;
         _updatingThemeMode = false;
+    }
+
+    private void MenuLayoutBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_settingsReady || _updatingMenuLayout || MenuLayoutBox.SelectedItem is not ComboBoxItem item ||
+            item.Tag is not string layoutText || !Enum.TryParse<AppMenuLayout>(layoutText, out var layout))
+        {
+            return;
+        }
+
+        try
+        {
+            AppThemeService.SetMenuLayout(layout);
+            WindowStatusText.Text = string.Empty;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            SetMenuLayoutSelection();
+            WindowStatusText.Text = AppLocalization.Format("无法保存菜单布局：{0}", exception.Message);
+        }
+    }
+
+    private void SetMenuLayoutSelection()
+    {
+        _updatingMenuLayout = true;
+        MenuLayoutBox.SelectedItem = MenuLayoutBox.Items.OfType<ComboBoxItem>()
+            .First(item => string.Equals(item.Tag?.ToString(), AppThemeService.MenuLayout.ToString(), StringComparison.Ordinal));
+        _updatingMenuLayout = false;
     }
 
     private void AppLocalization_LanguageChanged(object? sender, EventArgs e)

@@ -21,6 +21,7 @@ internal sealed class MarketAccountSession : IAsyncDisposable
         AuthProvider = authProvider;
         _ownsClient = ownsClient;
         _ownsAuthProvider = ownsAuthProvider;
+        Client.SessionInvalidated += Client_SessionInvalidated;
     }
 
     internal SkinMarketClient Client { get; }
@@ -33,7 +34,7 @@ internal sealed class MarketAccountSession : IAsyncDisposable
     internal async Task<SkinMarketAccount?> RefreshAsync(CancellationToken cancellationToken = default)
     {
         ThrowIfDisposed();
-        if (AuthProvider is null)
+        if (AuthProvider is not { } provider)
         {
             return Client.Account;
         }
@@ -42,7 +43,7 @@ internal sealed class MarketAccountSession : IAsyncDisposable
         SetBusy(true);
         try
         {
-            return await RefreshCoreAsync(cancellationToken);
+            return await VerifyCookieAsync(provider, provider.ReadCookieHeader, newLogin: false, cancellationToken);
         }
         finally
         {
@@ -65,9 +66,11 @@ internal sealed class MarketAccountSession : IAsyncDisposable
         SetBusy(true);
         try
         {
-            await provider.InitializeAsync(cancellationToken);
-            await provider.OpenAsync(owner, startUri, cancellationToken);
-            return await RefreshCoreAsync(cancellationToken);
+            var cookieHeader = await provider.OpenAsync(owner, startUri, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            return cookieHeader is null
+                ? Client.Account
+                : await VerifyCookieAsync(provider, () => cookieHeader, newLogin: true, cancellationToken);
         }
         finally
         {
@@ -83,11 +86,7 @@ internal sealed class MarketAccountSession : IAsyncDisposable
         SetBusy(true);
         try
         {
-            if (AuthProvider is not null)
-            {
-                await AuthProvider.ClearCookiesAsync(cancellationToken);
-            }
-
+            AuthProvider?.ClearCookies();
             Client.ClearAccount();
             StateChanged?.Invoke(this, EventArgs.Empty);
         }
@@ -137,6 +136,7 @@ internal sealed class MarketAccountSession : IAsyncDisposable
         await _operationGate.WaitAsync();
         try
         {
+            Client.SessionInvalidated -= Client_SessionInvalidated;
             if (_ownsAuthProvider && AuthProvider is not null)
             {
                 await AuthProvider.DisposeAsync();
@@ -154,13 +154,22 @@ internal sealed class MarketAccountSession : IAsyncDisposable
         }
     }
 
-    private async Task<SkinMarketAccount?> RefreshCoreAsync(CancellationToken cancellationToken)
+    private void Client_SessionInvalidated(object? sender, EventArgs e) => AuthProvider?.ClearCookies();
+
+    private async Task<SkinMarketAccount?> VerifyCookieAsync(IMarketAccountAuthProvider provider, Func<string?> readCookieHeader,
+        bool newLogin, CancellationToken cancellationToken)
     {
-        var provider = AuthProvider
-            ?? throw new InvalidOperationException("当前窗口没有启用账号登录。");
-        await provider.InitializeAsync(cancellationToken);
-        var cookieHeader = await provider.ReadCookieHeaderAsync(cancellationToken);
-        var account = await Client.RefreshAccountAsync(cookieHeader, cancellationToken);
+        var account = await Client.RefreshAccountAsync(readCookieHeader, (cookieHeader, authenticated) =>
+        {
+            if (authenticated)
+            {
+                if (newLogin) provider.SaveCookieHeader(cookieHeader);
+            }
+            else if (!newLogin || provider.ReadCookieHeader() == cookieHeader)
+            {
+                provider.ClearCookies();
+            }
+        }, cancellationToken);
         StateChanged?.Invoke(this, EventArgs.Empty);
         return account;
     }
