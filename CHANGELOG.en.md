@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.1.0 · 2026-12-08
+
+- Open Personal Center from the main window or the skin market to use the website’s account center inside SkinManager. Both use the same sign-in.
+- Browse and preview skins, then sign in when you download or update one. SkinManager resumes the selected download after sign-in and prompts you to sign in again if your session expires.
+
 ## 2.0.1 · 2026-12-07
 
 - Opening a skin’s market details now keeps you signed in. Restarting SkinManager restores your sign-in while the website session is valid. Signing out clears the saved sign-in on this device.

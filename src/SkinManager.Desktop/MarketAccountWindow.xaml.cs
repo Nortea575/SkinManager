@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using Microsoft.Web.WebView2.Core;
@@ -11,23 +13,31 @@ internal partial class MarketAccountWindow : Window
     private readonly CoreWebView2Environment _environment;
     private readonly Uri _startUri;
     private readonly Uri _siteOrigin;
+    private readonly bool _personalCenter;
     private readonly TaskCompletionSource<bool> _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private bool _returnedToMarket;
     private bool _isInitializing;
     private bool _isClosed;
     private bool _isFinishing;
 
-    internal MarketAccountWindow(CoreWebView2Environment environment, Uri startUri)
+    internal MarketAccountWindow(CoreWebView2Environment environment, Uri startUri, bool personalCenter = false)
     {
         _environment = environment ?? throw new ArgumentNullException(nameof(environment));
         _startUri = startUri ?? throw new ArgumentNullException(nameof(startUri));
         _siteOrigin = SkinMarketClient.SiteOrigin;
-        if (!MarketAccountNavigationPolicy.IsAllowed(_startUri, _siteOrigin))
+        _personalCenter = personalCenter;
+        if (!IsAllowed(_startUri))
         {
             throw new InvalidOperationException(AppLocalization.Get("账号窗口只允许打开本站登录、注册与账号返回页。"));
         }
 
         InitializeComponent();
+        if (_personalCenter)
+        {
+            Title = AppLocalization.Get("个人中心");
+            AppLocalization.LanguageChanged += AccountWindow_LanguageChanged;
+            AccountHeader.Visibility = Visibility.Collapsed;
+        }
         Icon = App.ReadApplicationIcon();
         WindowMotion.Attach(this, animateWindow: false, animateClose: false);
         Loaded += MarketAccountWindow_Loaded;
@@ -37,6 +47,8 @@ internal partial class MarketAccountWindow : Window
 
     internal Task<bool> Completion => _completion.Task;
     internal string? CookieHeader { get; private set; }
+    internal event EventHandler? PageLoaded;
+    internal void Reload() => AccountBrowser.CoreWebView2?.Reload();
 
     private async void MarketAccountWindow_Loaded(object sender, RoutedEventArgs e)
     {
@@ -60,19 +72,18 @@ internal partial class MarketAccountWindow : Window
             core.Settings.AreDevToolsEnabled = false;
             core.Settings.IsPasswordAutosaveEnabled = false;
             core.Settings.IsGeneralAutofillEnabled = false;
-            core.CookieManager.DeleteAllCookies();
             core.NavigationStarting += AccountBrowser_NavigationStarting;
+            core.NavigationCompleted += AccountBrowser_NavigationCompleted;
             core.NewWindowRequested += AccountBrowser_NewWindowRequested;
             core.ProcessFailed += AccountBrowser_ProcessFailed;
-            LocalizedUiText.SetText(AccountStatusText, "请在本站完成登录或注册；登录后会自动返回皮肤市场。");
+            if (!_personalCenter) SetStatus("请在本站完成登录或注册；登录后会自动返回皮肤市场。");
             core.Navigate(_startUri.AbsoluteUri);
         }
         catch (Exception exception)
         {
             if (!_isClosed)
             {
-                LocalizedUiText.SetText(AccountStatusText, "账号页面无法打开：{0}", exception.Message);
-                AccountStatusText.SetResourceReference(TextBlock.ForegroundProperty, "ErrorText");
+                SetStatus("账号页面无法打开：{0}", isError: true, exception.Message);
             }
         }
     }
@@ -86,18 +97,28 @@ internal partial class MarketAccountWindow : Window
             return;
         }
 
-        if (MarketAccountNavigationPolicy.IsReturnToMarket(uri, _siteOrigin))
+        if (!_personalCenter && MarketAccountNavigationPolicy.IsReturnToMarket(uri, _siteOrigin))
         {
             e.Cancel = true;
             _ = CaptureSessionAndCloseAsync();
             return;
         }
 
-        if (!MarketAccountNavigationPolicy.IsAllowed(uri, _siteOrigin))
+        if (!IsAllowed(uri))
         {
             e.Cancel = true;
-            SetStatus("为保护账号信息，只能在本站登录或注册。", isError: true);
+            HandleExternalNavigation(uri, e.IsUserInitiated);
         }
+    }
+
+    private void AccountBrowser_NavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
+    {
+        if (!_personalCenter || e.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled) return;
+        if (e.IsSuccess)
+            AccountStatusText.Visibility = Visibility.Collapsed;
+        else
+            SetStatus("账号页面无法打开：{0}", isError: true, e.WebErrorStatus);
+        PageLoaded?.Invoke(this, EventArgs.Empty);
     }
 
     private void AccountBrowser_NewWindowRequested(object? sender, CoreWebView2NewWindowRequestedEventArgs e)
@@ -109,23 +130,45 @@ internal partial class MarketAccountWindow : Window
             return;
         }
 
-        if (MarketAccountNavigationPolicy.IsReturnToMarket(uri, _siteOrigin))
+        if (!_personalCenter && MarketAccountNavigationPolicy.IsReturnToMarket(uri, _siteOrigin))
         {
             _ = CaptureSessionAndCloseAsync();
             return;
         }
 
-        if (MarketAccountNavigationPolicy.IsAllowed(uri, _siteOrigin))
+        if (IsAllowed(uri))
         {
             AccountBrowser.CoreWebView2?.Navigate(uri.AbsoluteUri);
             return;
         }
 
-        SetStatus("只允许本站登录与注册页面，已阻止外部窗口。", isError: true);
+        HandleExternalNavigation(uri, e.IsUserInitiated);
     }
 
     private void AccountBrowser_ProcessFailed(object? sender, CoreWebView2ProcessFailedEventArgs e) =>
-        SetStatus("账号页面意外关闭，请返回市场后重试。", isError: true);
+        SetStatus("账号页面意外关闭，请重新打开后重试。", isError: true);
+
+    private bool IsAllowed(Uri target) => _personalCenter
+        ? MarketAccountNavigationPolicy.IsSameOrigin(target, _siteOrigin)
+        : MarketAccountNavigationPolicy.IsAllowed(target, _siteOrigin);
+
+    private void HandleExternalNavigation(Uri uri, bool isUserInitiated)
+    {
+        if (_personalCenter && isUserInitiated && MarketAccountNavigationPolicy.IsExternalHttps(uri, _siteOrigin))
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+            }
+            catch (Win32Exception)
+            {
+                SetStatus("无法在浏览器中打开链接。", isError: true);
+            }
+            return;
+        }
+
+        if (!_personalCenter) SetStatus("为保护账号信息，只能在本站登录或注册。", isError: true);
+    }
 
     private async Task CaptureSessionAndCloseAsync()
     {
@@ -133,7 +176,7 @@ internal partial class MarketAccountWindow : Window
         _isFinishing = true;
         try
         {
-            LocalizedUiText.SetText(AccountStatusText, "已返回皮肤市场，正在验证账号…");
+            SetStatus("已返回皮肤市场，正在验证账号…");
             var cookies = await AccountBrowser.CoreWebView2.CookieManager.GetCookiesAsync(_siteOrigin.AbsoluteUri);
             if (_isClosed) return;
             CookieHeader = WebView2MarketAccountAuthProvider.BuildCookieHeader(cookies.Select(cookie => (cookie.Name, cookie.Value)));
@@ -142,7 +185,7 @@ internal partial class MarketAccountWindow : Window
         }
         catch (Exception exception)
         {
-            if (!_isClosed) LocalizedUiText.SetText(AccountStatusText, "账号验证失败：{0}", exception.Message);
+            SetStatus("账号验证失败：{0}", isError: true, exception.Message);
         }
         finally
         {
@@ -152,29 +195,34 @@ internal partial class MarketAccountWindow : Window
 
     private void ReturnButton_Click(object sender, RoutedEventArgs e) => Close();
 
+    private void AccountWindow_LanguageChanged(object? sender, EventArgs e) =>
+        _ = Dispatcher.InvokeAsync(() => Title = AppLocalization.Get("个人中心"));
+
     private void MarketAccountWindow_Closed(object? sender, EventArgs e)
     {
         _isClosed = true;
+        if (_personalCenter) AppLocalization.LanguageChanged -= AccountWindow_LanguageChanged;
         _completion.TrySetResult(_returnedToMarket);
         if (AccountBrowser.CoreWebView2 is { } core)
         {
             core.NavigationStarting -= AccountBrowser_NavigationStarting;
+            core.NavigationCompleted -= AccountBrowser_NavigationCompleted;
             core.NewWindowRequested -= AccountBrowser_NewWindowRequested;
             core.ProcessFailed -= AccountBrowser_ProcessFailed;
-            core.CookieManager.DeleteAllCookies();
         }
 
         AccountBrowser.Dispose();
     }
 
-    private void SetStatus(string message, bool isError)
+    private void SetStatus(string message, bool isError = false, params object?[] arguments)
     {
         if (_isClosed)
         {
             return;
         }
 
-        LocalizedUiText.SetText(AccountStatusText, message);
+        LocalizedUiText.SetText(AccountStatusText, message, arguments);
+        AccountStatusText.Visibility = Visibility.Visible;
         AccountStatusText.SetResourceReference(TextBlock.ForegroundProperty,
             isError ? "ErrorText" : "SecondaryText");
     }
@@ -182,6 +230,8 @@ internal partial class MarketAccountWindow : Window
 
 internal static class MarketAccountNavigationPolicy
 {
+    internal static Uri PersonalCenterUri { get; } = new(SkinMarketClient.SiteOrigin, "/account");
+
     internal static bool IsAllowed(Uri target, Uri siteOrigin)
     {
         ArgumentNullException.ThrowIfNull(target);
@@ -208,7 +258,11 @@ internal static class MarketAccountNavigationPolicy
     private static bool IsAccountPage(Uri target) => target.AbsolutePath is
         "/account/login" or "/account/register" or "/account/forgot-password" or "/account/verify" or "/account/reset";
 
-    private static bool IsSameOrigin(Uri target, Uri siteOrigin) =>
+    internal static bool IsExternalHttps(Uri target, Uri siteOrigin) =>
+        target.IsAbsoluteUri && target.Scheme == Uri.UriSchemeHttps && target.UserInfo.Length == 0 &&
+        !IsSameOrigin(target, siteOrigin);
+
+    internal static bool IsSameOrigin(Uri target, Uri siteOrigin) =>
         target.IsAbsoluteUri && target.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
         siteOrigin.IsAbsoluteUri && siteOrigin.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
         target.IdnHost.Equals(siteOrigin.IdnHost, StringComparison.OrdinalIgnoreCase) &&

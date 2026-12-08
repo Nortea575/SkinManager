@@ -276,11 +276,18 @@ public sealed partial class SkinMarketClient : IDisposable
         }
 
         var uri = ValidateDownloadUri(item.DownloadUrl, item.Id);
+        cancellationToken.ThrowIfCancellationRequested();
+        AccountSession session;
+        lock (_sessionLock)
+        {
+            session = _session ?? throw new SkinMarketReauthenticationException(HttpStatusCode.Unauthorized);
+        }
+
         using var networkCancellation = CreateOperationCancellation(cancellationToken);
         string? temporaryPath = null;
         try
         {
-            using var response = await SendAsync(uri, networkCancellation.Token).ConfigureAwait(false);
+            using var response = await SendAsync(uri, networkCancellation.Token, session).ConfigureAwait(false);
             networkCancellation.CancelAfter(Timeout.InfiniteTimeSpan);
             Directory.CreateDirectory(_temporaryDirectory);
             var packagePath = Path.Combine(_temporaryDirectory, $"SkinManager-market-{Guid.NewGuid():N}.zip");
@@ -406,10 +413,10 @@ public sealed partial class SkinMarketClient : IDisposable
         _httpClient.Dispose();
     }
 
-    private async Task<HttpResponseMessage> SendAsync(Uri uri, CancellationToken cancellationToken)
+    private async Task<HttpResponseMessage> SendAsync(Uri uri, CancellationToken cancellationToken, AccountSession? session = null)
     {
-        using var request = NewRequest(HttpMethod.Get, uri, session: null);
-        var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+        using var request = NewRequest(HttpMethod.Get, uri, session?.CookieHeader);
+        var response = await SendNativeAsync(request, cancellationToken)
             .ConfigureAwait(false);
         if ((int)response.StatusCode is >= 300 and < 400)
         {
@@ -421,6 +428,13 @@ public sealed partial class SkinMarketClient : IDisposable
         {
             using (response)
             {
+                if (session is not null && response.StatusCode == HttpStatusCode.Unauthorized)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    InvalidateSession(session);
+                    throw new SkinMarketReauthenticationException(response.StatusCode);
+                }
+
                 var errorBody = await ReadBoundedAsync(response, MaxCatalogBytes, cancellationToken)
                     .ConfigureAwait(false);
                 throw CreateHttpException(response.StatusCode, errorBody);

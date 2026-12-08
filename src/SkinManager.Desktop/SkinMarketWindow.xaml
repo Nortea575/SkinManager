@@ -302,6 +302,8 @@
                         Click="RegisterButton_Click" AutomationProperties.Name="{local:Loc '注册皮肤市场账号'}" />
                 <Button x:Name="LogoutButton" Content="{local:Loc '退出'}" Padding="9,6" Margin="0,0,4,0"
                         Visibility="Collapsed" Click="LogoutButton_Click" AutomationProperties.Name="{local:Loc '退出皮肤市场账号'}" />
+                <Button x:Name="PersonalCenterButton" Content="{local:Loc '个人中心'}" Padding="9,6" Margin="0,0,4,0"
+                        Click="PersonalCenterButton_Click" AutomationProperties.Name="{local:Loc '个人中心'}" />
                 <Button x:Name="OpenUploadButton" Content="{local:Loc '上传皮肤'}" Padding="9,6" Margin="0,0,4,0"
                         Click="OpenUploadButton_Click" AutomationProperties.Name="{local:Loc '上传皮肤'}" />
                 <Button x:Name="RefreshButton" Content="{local:Loc '刷新'}" Padding="9,6"

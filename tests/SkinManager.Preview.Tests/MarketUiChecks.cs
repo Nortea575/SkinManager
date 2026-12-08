@@ -54,6 +54,7 @@ internal static class MarketUiChecks
         }
 
         var source = new MarketFixtureSource(fixtures);
+        var authProvider = new DownloadAuthFixture();
         var originalThemeMode = AppThemeService.Mode;
         var mainWindow = new MainWindow(
             store,
@@ -62,7 +63,8 @@ internal static class MarketUiChecks
             readRuntimeStatusOnLoad: false,
             closeAfterSuccessfulInstall: false,
             importReplacePrompt: _ => MessageBoxResult.No,
-            skinMarketClientFactory: () => new SkinMarketClient(new FixtureHandler(source)))
+            skinMarketClientFactory: () => new SkinMarketClient(new FixtureHandler(source)),
+            marketAccountAuthProviderFactory: () => authProvider)
         {
             Width = 960,
             Height = 640,
@@ -102,7 +104,8 @@ internal static class MarketUiChecks
                 "卡片展示版本、安装状态、点赞数和评论数");
             Check(marketWindow.IsCatalogVisible && !marketWindow.IsDetailsVisible && !marketWindow.IsListView,
                 "默认进入网格目录视图");
-            Check(source.ZipRequestCount == 0, "打开目录和下载封面缩略图不下载任何 ZIP 包");
+            Check(source.ZipRequestCount == 0 && authProvider.OpenCount == 0,
+                "打开目录和读取缩略图不请求 ZIP 或打开登录");
             Check(!FindVisualChildren<Microsoft.Web.WebView2.Wpf.WebView2>(marketWindow).Any(),
                 "市场目录不创建账号或预览 WebView");
             Check(FindMarketButton(marketWindow, marketWindow.Rows[0], "下载并安装皮肤").IsEnabled,
@@ -252,12 +255,31 @@ internal static class MarketUiChecks
             await ResizeWindowForCaptureAsync(marketWindow, 1060, 740, "市场窗口恢复常规尺寸");
 
             var ayanamiRow = marketWindow.Rows.First(row => row.Id == "ayanami");
-            FindMarketButton(marketWindow, ayanamiRow, "下载并安装皮肤")
-                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var installButton = FindMarketButton(marketWindow, ayanamiRow, "下载并安装皮肤");
+            var login = authProvider.WaitForNextOpen();
+            installButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await WaitUntilAsync(() => authProvider.OpenCount == 1, "未登录点击安装时打开本站登录");
+            installButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(authProvider.LastStartUri is { Host: "ancimen.top", AbsolutePath: "/language/zh" } loginUri &&
+                  Uri.UnescapeDataString(loginUri.Query).StartsWith("?returnUrl=/account/login?", StringComparison.Ordinal) &&
+                  authProvider.OpenCount == 1 &&
+                  source.ZipRequestCount == 0, "等待登录时不会请求 ZIP 或为重复点击打开第二个登录窗口");
+            FindMarketButton(marketWindow, ayanamiRow, "取消皮肤下载").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await WaitUntilAsync(() => !marketWindow.IsDownloading && login.Task.IsCanceled &&
+                    ayanamiRow.OperationStatus.Contains("下载已取消", StringComparison.Ordinal),
+                "取消下载同时取消待完成的登录");
+            Check(source.ZipRequestCount == 0 && store.GetCatalog().Count == 0, "取消未登录下载不会请求或安装 ZIP");
+
+            login = authProvider.WaitForNextOpen();
+            installButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await WaitUntilAsync(() => authProvider.OpenCount == 2, "重试下载可以再次打开登录");
+            login.SetResult("__Host-Ancimen.Session=market-ui-first");
             await WaitUntilAsync(() => store.GetCatalog().Any(entry => entry.Id == "ayanami"), "显式选择下载后安装到空皮肤库");
             await WaitUntilAsync(() => ayanamiRow.OperationStatus.Contains("加入本地皮肤库", StringComparison.Ordinal),
                 "下载成功状态明确表示皮肤已加入皮肤库");
             Check(source.ZipRequestCount == 1, "只有用户点击安装按钮后才读取皮肤 ZIP 包");
+            Check(source.LastZipCookie == "__Host-Ancimen.Session=market-ui-first",
+                "登录后沿用选中的皮肤并带上已验证的市场会话");
             Check(store.LoadSkin("ayanami").Version == fixtures.First().Package.Version, "市场包按原 manifest 版本保存");
             Check(mainWindow.MarketEntryButton.IsEnabled, "下载后主窗口仍保持正常交互");
 
@@ -272,16 +294,49 @@ internal static class MarketUiChecks
             Check(FindMarketButton(marketWindow, ayanamiRow, "下载并安装皮肤").IsEnabled,
                 "已安装旧版本的皮肤可以更新");
 
-            FindMarketButton(marketWindow, ayanamiRow, "下载并安装皮肤")
-                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            source.ZipRejectionsRemaining = 1;
+            var initialVerificationCount = source.SessionVerificationCount;
+            login = authProvider.WaitForNextOpen();
+            var updateButton = FindMarketButton(marketWindow, ayanamiRow, "下载并安装皮肤");
+            updateButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await WaitUntilAsync(() => authProvider.OpenCount == 3 &&
+                    ayanamiRow.OperationStatus.Contains("下载会话已过期", StringComparison.Ordinal),
+                "更新预先验证账号并在 ZIP 返回 401 后要求重新登录");
+            Check(source.SessionVerificationCount > initialVerificationCount && source.ZipRequestCount == 2,
+                "旧会话 ZIP 被拒绝后等待登录结果");
+            login.SetResult("__Host-Ancimen.Session=market-ui-new");
             await WaitUntilAsync(() => ayanamiRow.OperationStatus.Contains("已取消替换", StringComparison.Ordinal),
                 "重复 ID 的替换取消状态可测试");
+            Check(source.ZipRequestCount == 3 && source.LastZipCookie == "__Host-Ancimen.Session=market-ui-new",
+                "使用新会话自动重试原选中的更新一次");
             Check(store.LoadSkin("ayanami").Version == fixtures.First().Package.Version,
                 "取消替换后原有皮肤版本保持不变");
             Check(!ayanamiRow.OperationStatus.Contains("加入本地皮肤库", StringComparison.Ordinal),
                 "取消替换没有显示安装成功");
             Check(!mainWindow.RuntimeStatusMessage.Text.Contains("正在连接并应用", StringComparison.Ordinal),
                 "市场安装不会自动连接或注入皮肤");
+
+            marketWindow.OpenDetails(ayanamiRow);
+            updateButton = marketWindow.DetailsDownloadButtonForTests;
+            source.ZipRejectionsRemaining = 2;
+            login = authProvider.WaitForNextOpen();
+            updateButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await WaitUntilAsync(() => authProvider.OpenCount == 4, "更新遇到 401 后打开重新登录");
+            login.SetResult("__Host-Ancimen.Session=market-ui-rejected");
+            await WaitUntilAsync(() => !marketWindow.IsDownloading &&
+                    ayanamiRow.OperationStatus.Contains("请重新登录", StringComparison.Ordinal),
+                "重试仍返回 401 时显示重新登录提示");
+            Check(authProvider.OpenCount == 4 && source.ZipRequestCount == 5 &&
+                  ReferenceEquals(marketWindow.SelectedRow, ayanamiRow) && marketWindow.LoginButtonForTests.IsVisible,
+                "连续 401 只自动重认证和重试一次，详情保留原条目并显示登录入口");
+
+            login = authProvider.WaitForNextOpen();
+            updateButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await WaitUntilAsync(() => authProvider.OpenCount == 5, "重试可再次申请登录");
+            marketWindow.Close();
+            await WaitUntilAsync(() => !marketWindow.IsDownloading && login.Task.IsCanceled,
+                "关闭市场取消待完成的下载登录");
+            Check(source.ZipRequestCount == 5, "关闭市场后不会继续请求 ZIP");
             Console.WriteLine("通过：目录筛选、native 详情、缩略图和显式下载 UI 流程");
         }
         finally
@@ -542,16 +597,46 @@ internal static class MarketUiChecks
 
     private sealed record MarketSkinFixture(SkinPackage Package, byte[] PackageBytes, byte[] ThumbnailBytes);
 
+    private sealed class DownloadAuthFixture : IMarketAccountAuthProvider
+    {
+        private TaskCompletionSource<string?>? _nextOpen;
+        private string? _cookieHeader;
+        public int OpenCount { get; private set; }
+        public Uri? LastStartUri { get; private set; }
+
+        public TaskCompletionSource<string?> WaitForNextOpen() =>
+            _nextOpen = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public string? ReadCookieHeader() => _cookieHeader;
+        public void SaveCookieHeader(string cookieHeader) => _cookieHeader = cookieHeader;
+        public void ClearCookies() => _cookieHeader = null;
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+
+        public async Task<string?> OpenAsync(Window owner, Uri startUri, CancellationToken cancellationToken = default)
+        {
+            OpenCount++;
+            LastStartUri = startUri;
+            var open = _nextOpen ?? throw new InvalidOperationException("测试未安排登录。");
+            _nextOpen = null;
+            using var cancellation = cancellationToken.Register(() => open.TrySetCanceled(cancellationToken));
+            return await open.Task;
+        }
+    }
+
     private sealed class MarketFixtureSource(List<MarketSkinFixture> initialSkins)
     {
         private readonly object _sync = new();
         private List<MarketSkinFixture> _skins = initialSkins;
         private int _zipRequestCount;
+        private int _sessionVerificationCount;
         private string _lastCatalogQuery = string.Empty;
         private bool _includeAvailableTags = true;
         private CatalogGate? _nextCatalogGate;
 
         public int ZipRequestCount => Volatile.Read(ref _zipRequestCount);
+        public int SessionVerificationCount => Volatile.Read(ref _sessionVerificationCount);
+        public string? LastZipCookie { get; private set; }
+        public int ZipRejectionsRemaining { private get; set; }
         public string LastCatalogQuery => Volatile.Read(ref _lastCatalogQuery);
         public bool IncludeAvailableTags
         {
@@ -573,7 +658,20 @@ internal static class MarketUiChecks
         }
 
         public void RecordCatalogQuery(string query) => Volatile.Write(ref _lastCatalogQuery, query);
-        public void RecordZipRequest() => Interlocked.Increment(ref _zipRequestCount);
+        public bool RejectZipRequest(string? cookieHeader)
+        {
+            LastZipCookie = cookieHeader;
+            Interlocked.Increment(ref _zipRequestCount);
+            if (ZipRejectionsRemaining > 0)
+            {
+                ZipRejectionsRemaining--;
+                return true;
+            }
+
+            return cookieHeader is null;
+        }
+
+        public void RecordSessionVerification() => Interlocked.Increment(ref _sessionVerificationCount);
         public void SetAvailableTags(bool available)
         {
             lock (_sync)
@@ -636,6 +734,15 @@ internal static class MarketUiChecks
             var uri = request.RequestUri ?? throw new InvalidDataException("测试 HTTP 请求缺少 URI。");
             var route = uri.AbsolutePath;
             var skins = source.Snapshot();
+            var cookie = request.Headers.TryGetValues("Cookie", out var values) ? values.Single() : null;
+            if (route == "/api/v1/session")
+            {
+                source.RecordSessionVerification();
+                return cookie is null
+                    ? new HttpResponseMessage(HttpStatusCode.Unauthorized)
+                    : ContentResponse("""{"authenticated":true,"displayName":"Market fixture"}"""u8.ToArray(), "application/json");
+            }
+
             if (route.Contains("/api/v1/skins/", StringComparison.Ordinal) && route.Contains("/download", StringComparison.Ordinal))
             {
                 var id = route.Split("/api/v1/skins/", StringSplitOptions.None).Last()
@@ -646,8 +753,9 @@ internal static class MarketUiChecks
                     return new HttpResponseMessage(HttpStatusCode.NotFound);
                 }
 
-                source.RecordZipRequest();
-                return ContentResponse(skin.PackageBytes, "application/zip");
+                return source.RejectZipRequest(cookie)
+                    ? new HttpResponseMessage(HttpStatusCode.Unauthorized)
+                    : ContentResponse(skin.PackageBytes, "application/zip");
             }
 
             if (route.Contains("/api/v1/skins/", StringComparison.Ordinal) && route.Contains("/comments", StringComparison.Ordinal))

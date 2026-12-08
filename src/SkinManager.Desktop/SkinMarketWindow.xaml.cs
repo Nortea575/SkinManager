@@ -789,19 +789,20 @@ public partial class SkinMarketWindow : Window
         }
 
         _failedItemId = null;
-        var cancellation = new CancellationTokenSource();
+        using var cancellation = new CancellationTokenSource();
+        var cancellationToken = cancellation.Token;
         _downloadCancellation = cancellation;
         _downloadingRow = row;
         _isDownloading = true;
         _canCancelDownload = true;
-        row.SetDownloadProgress(0, visible: true);
-        row.SetOperationStatus("正在下载 {0}…", arguments: [FormatSize(row.Item.Size)]);
-        SetCatalogStatus("正在下载“{0}”…", arguments: [row.Name]);
+        row.SetOperationStatus("正在验证下载所需的市场账号…");
+        SetCatalogStatus("正在验证下载所需的市场账号…");
         UpdateControls();
 
         var progress = new Progress<SkinMarketDownloadProgress>(value =>
         {
-            if (_isClosed || !ReferenceEquals(_downloadCancellation, cancellation))
+            if (_isClosed || cancellationToken.IsCancellationRequested || !_canCancelDownload ||
+                !ReferenceEquals(_downloadCancellation, cancellation))
             {
                 return;
             }
@@ -814,11 +815,60 @@ public partial class SkinMarketWindow : Window
 
         try
         {
-            var package = await _client.DownloadPackageAsync(row.Item, _managerVersion, progress, cancellation.Token);
-            if (cancellation.IsCancellationRequested || _isClosed)
+            var accountSession = _accountSession!;
+            await accountSession.RefreshAsync(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            int? rejectedSessionId = null;
+            SkinPackage package;
+            for (var attempt = 0; ; attempt++)
             {
-                return;
+                var account = _client.Account;
+                if (account is null || account.SessionId == rejectedSessionId)
+                {
+                    var prompt = attempt > 0
+                        ? "下载会话已过期，请重新登录以继续下载。"
+                        : "请登录市场账号以继续下载。";
+                    row.SetDownloadProgress(0, visible: false);
+                    row.SetOperationStatus(prompt);
+                    SetCatalogStatus(prompt);
+                    await OpenAccountAsync(_client.LoginUri, cancellationToken);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    account = _client.Account;
+                    if (account is null || account.SessionId == rejectedSessionId)
+                    {
+                        _failedItemId = row.Id;
+                        var message = attempt > 0
+                            ? "请重新登录市场账号后重试下载。"
+                            : "请登录市场账号后重试下载。";
+                        row.SetOperationStatus(message, isError: true);
+                        SetCatalogStatus(message, isError: true);
+                        return;
+                    }
+                }
+
+                row.SetDownloadProgress(0, visible: true);
+                row.SetOperationStatus("正在下载 {0}…", arguments: [FormatSize(row.Item.Size)]);
+                SetCatalogStatus("正在下载“{0}”…", arguments: [row.Name]);
+                try
+                {
+                    package = await _client.DownloadPackageAsync(row.Item, _managerVersion, progress, cancellationToken);
+                    break;
+                }
+                catch (SkinMarketReauthenticationException)
+                {
+                    if (!_isClosed && _client.Account is null)
+                    {
+                        accountSession.NotifyAccountChanged();
+                    }
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (attempt > 0)
+                    {
+                        throw;
+                    }
+                    rejectedSessionId = account.SessionId;
+                }
             }
+            cancellationToken.ThrowIfCancellationRequested();
 
             _canCancelDownload = false;
             row.SetDownloadProgress(100, visible: false);
@@ -844,32 +894,42 @@ public partial class SkinMarketWindow : Window
                 SetCatalogStatus("替换已取消；现有皮肤保持不变。");
             }
         }
-        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            if (!_isClosed)
+            {
+                _failedItemId = row.Id;
+                row.SetOperationStatus("下载已取消，可以重试。");
+                SetCatalogStatus("下载已取消。");
+            }
+        }
+        catch (SkinMarketReauthenticationException) when (!_isClosed)
         {
             _failedItemId = row.Id;
-            row.SetOperationStatus("下载已取消，可以重试。");
-            SetCatalogStatus("下载已取消。");
+            row.SetOperationStatus("请重新登录市场账号后重试下载。", isError: true);
+            SetCatalogStatus("请重新登录市场账号后重试下载。", isError: true);
         }
         catch (Exception exception)
         {
-            _failedItemId = row.Id;
-            row.SetOperationStatus(DescribeError(exception), isError: true);
-            SetCatalogStatus("下载或验证失败，可重试。", isError: true);
+            if (!_isClosed)
+            {
+                _failedItemId = row.Id;
+                row.SetOperationStatus(DescribeError(exception), isError: true);
+                SetCatalogStatus("下载或验证失败，可重试。", isError: true);
+            }
         }
         finally
         {
-            if (ReferenceEquals(_downloadCancellation, cancellation))
-            {
-                _downloadCancellation = null;
-            }
-
-            cancellation.Dispose();
+            _downloadCancellation = null;
             _isDownloading = false;
             _canCancelDownload = false;
             _downloadingRow = null;
-            row.SetDownloadProgress(0, visible: false);
-            RefreshInstalledVersions();
-            UpdateControls();
+            if (!_isClosed)
+            {
+                row.SetDownloadProgress(0, visible: false);
+                RefreshInstalledVersions();
+                UpdateControls();
+            }
         }
     }
 
@@ -1254,6 +1314,5 @@ public partial class SkinMarketWindow : Window
         }
         _catalogCancellation?.Dispose();
         _thumbnailCancellation?.Dispose();
-        _downloadCancellation?.Dispose();
     }
 }

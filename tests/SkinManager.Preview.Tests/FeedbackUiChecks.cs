@@ -211,6 +211,20 @@ internal static class FeedbackUiChecks
                 () => marketWindow.IsLoaded && marketWindow.LogoutButtonForTests.IsVisible &&
                       marketWindow.AccountDisplayTextForTests.Text == "反馈测试用户",
                 "共享市场窗口读取已登录会话");
+
+            var personalCenter = (Button)marketWindow.FindName("PersonalCenterButton")!;
+            await WaitUntilAsync(() => personalCenter.IsEnabled, "市场个人中心入口可用");
+            personalCenter.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await WaitUntilAsync(() => authProvider.PortalOpened, "市场入口打开共享账号的个人中心");
+            await authProvider.PublishPortalSessionAsync(null);
+            Check(session.Account is null && feedbackWindow.LoginButtonForTests.IsVisible &&
+                  marketWindow.LoginButtonForTests.IsVisible && authProvider.CookieHeader is null,
+                "网站退出同步更新市场和反馈窗口并移除旧票据");
+            await authProvider.PublishPortalSessionAsync(TestCookie);
+            Check(session.Account is not null && !feedbackWindow.LoginButtonForTests.IsVisible &&
+                  marketWindow.LogoutButtonForTests.IsVisible,
+                "网站登录同步更新市场和反馈窗口");
+
             marketWindow.LogoutButtonForTests.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await WaitUntilAsync(
                 () => session.Account is null && feedbackWindow.LoginButtonForTests.IsVisible &&
@@ -218,6 +232,7 @@ internal static class FeedbackUiChecks
                 "市场注销同步撤销反馈表单认证");
             Check(handler.FeedbackRequestCount == 3,
                 "市场注销后反馈表单不能沿用过期会话发送");
+            Check(authProvider.BrowserCookieHeader is null, "市场退出同时清除共享网站会话");
 
             authProvider.CookieAfterNextOpen = TestCookie;
             feedbackWindow.LoginButtonForTests.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -334,12 +349,16 @@ internal static class FeedbackUiChecks
 
     private sealed class FakeAuthProvider : IMarketAccountAuthProvider
     {
+        private Func<Task>? _synchronizePortal;
         public string? CookieHeader { get; private set; }
+        public string? BrowserCookieHeader { get; private set; }
         public string? CookieAfterNextOpen { get; set; }
         public Uri? LastStartUri { get; private set; }
         public bool IsOpening { get; private set; }
+        public bool PortalOpened => _synchronizePortal is not null;
 
         public string? ReadCookieHeader() => CookieHeader;
+        public Task<string?> ReadCurrentCookieHeaderAsync() => Task.FromResult(PortalOpened ? BrowserCookieHeader : CookieHeader);
 
         public Task<string?> OpenAsync(Window owner, Uri startUri, CancellationToken cancellationToken = default)
         {
@@ -349,13 +368,33 @@ internal static class FeedbackUiChecks
             LastStartUri = startUri;
             var captured = CookieAfterNextOpen;
             CookieAfterNextOpen = null;
+            BrowserCookieHeader = captured;
             IsOpening = false;
             return Task.FromResult(captured);
+        }
+
+        public Task OpenPortalAsync(Window owner, Func<Task> synchronize, CancellationToken cancellationToken = default)
+        {
+            BrowserCookieHeader = CookieHeader;
+            _synchronizePortal = synchronize;
+            return Task.CompletedTask;
+        }
+
+        public Task PublishPortalSessionAsync(string? cookieHeader)
+        {
+            BrowserCookieHeader = cookieHeader;
+            return _synchronizePortal!();
         }
 
         public void SaveCookieHeader(string cookieHeader) => CookieHeader = cookieHeader;
 
         public void ClearCookies() => CookieHeader = null;
+
+        public Task ClearBrowserCookiesAsync(CancellationToken cancellationToken = default)
+        {
+            BrowserCookieHeader = null;
+            return Task.CompletedTask;
+        }
 
         public ValueTask DisposeAsync()
         {

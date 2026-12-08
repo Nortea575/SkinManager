@@ -28,6 +28,12 @@ internal static class MarketAuthBridgeChecks
                 !MarketAccountNavigationPolicy.IsAllowed(new Uri(origin, "/market/ayanami"), origin) &&
                 !MarketAccountNavigationPolicy.IsAllowed(new Uri(origin, "/language/en?returnUrl=%2F%2Fevil.example"), origin),
             "拒绝跨源路径、错误回跳与语言中转外跳");
+        Require(MarketAccountNavigationPolicy.PersonalCenterUri.AbsoluteUri == "https://ancimen.top/account" &&
+                MarketAccountNavigationPolicy.IsSameOrigin(new Uri(origin, "/profile/redesigned?tab=downloads"), origin) &&
+                MarketAccountNavigationPolicy.IsExternalHttps(new Uri("https://external.example/help"), origin) &&
+                !MarketAccountNavigationPolicy.IsExternalHttps(new Uri("http://external.example/help"), origin) &&
+                !MarketAccountNavigationPolicy.IsExternalHttps(new Uri("https://account@external.example/help"), origin),
+            "个人中心直接打开本站账号地址，接受新同源路径并区分外部 HTTPS 链接");
         var cookies = WebView2MarketAccountAuthProvider.BuildCookieHeader([
             ("__Host-Ancimen.Session", "chunks-2"),
             ("__Host-Ancimen.SessionC1", "first"),
@@ -42,7 +48,53 @@ internal static class MarketAuthBridgeChecks
         Require(provider.ReadCookieHeader() is null && !Directory.Exists(unusedPath),
             "匿名会话不创建浏览器配置目录");
         await VerifyPersistentSessionAsync();
-        await VerifyAccountWindowAsync(unusedPath, login);
+        await VerifyPortalSessionAsync();
+        await VerifyAccountWindowAsync(unusedPath, login, provider);
+    }
+
+    private static async Task VerifyPortalSessionAsync()
+    {
+        var root = Directory.CreateTempSubdirectory("sm-market-portal-session-fixture-");
+        const string liveCookie = "__Host-Ancimen.Session=synthetic-live-portal-session";
+        var lifetime = new Window();
+        try
+        {
+            var provider = new StoredAuthFixture(root.FullName);
+            await using var session = new MarketAccountSession(new SkinMarketClient(new SessionFixture(request =>
+            {
+                Require(request.RequestUri!.AbsolutePath == "/api/v1/session", "个人中心以服务端会话接口复核身份");
+                var cookie = request.Headers.GetValues("Cookie").Single();
+                var name = cookie == liveCookie ? "Portal Fixture" : "Restored Fixture";
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent($$"""{"authenticated":true,"displayName":"{{name}}"}""",
+                        Encoding.UTF8, "application/json")
+                });
+            })), provider, ownsClient: true, ownsAuthProvider: true);
+
+            provider.SaveCookieHeader(StoredAuthFixture.Cookie);
+            Require(await session.RefreshAsync() is { DisplayName: "Restored Fixture" }, "先复核旧版 DPAPI 票据");
+            await session.OpenPortalAsync(lifetime);
+            provider.BrowserCookieHeader = liveCookie;
+            Require(await session.RefreshAsync() is { DisplayName: "Portal Fixture" } && provider.ReadCookieHeader() == liveCookie,
+                "个人中心活动 Cookie 优先用于原生读取并更新加密快照");
+
+            provider.BrowserCookieHeader = null;
+            await provider.SynchronizePortalAsync();
+            Require(session.Account is null && await session.RefreshAsync() is null && provider.ReadCookieHeader() is null,
+                "网站退出同步清除原生账号和 DPAPI 票据，之后读取依然匿名");
+
+            provider.BrowserCookieHeader = liveCookie;
+            await provider.SynchronizePortalAsync();
+            Require(session.Account is { DisplayName: "Portal Fixture" }, "网站登录经会话验证后恢复原生账号");
+            await session.SignOutAsync();
+            Require(session.Account is null && provider.BrowserCookieHeader is null && provider.ReadCookieHeader() is null,
+                "原生退出同时清除网站 Cookie 和加密快照");
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
     }
 
     private static async Task VerifyPersistentSessionAsync()
@@ -165,12 +217,27 @@ internal static class MarketAuthBridgeChecks
     {
         internal const string Cookie = "__Host-Ancimen.Session=synthetic-persisted-session";
         private readonly WebView2MarketAccountAuthProvider _storage = new(profile);
+        private Func<Task>? _synchronizePortal;
+        internal string? BrowserCookieHeader { get; set; }
 
         public string? ReadCookieHeader() => _storage.ReadCookieHeader();
+        public Task<string?> ReadCurrentCookieHeaderAsync() =>
+            Task.FromResult(_synchronizePortal is null ? ReadCookieHeader() : BrowserCookieHeader);
         public Task<string?> OpenAsync(Window owner, Uri startUri, CancellationToken cancellationToken = default) =>
             Task.FromResult<string?>(Cookie);
+        public Task OpenPortalAsync(Window owner, Func<Task> synchronize, CancellationToken cancellationToken = default)
+        {
+            _synchronizePortal = synchronize;
+            return Task.CompletedTask;
+        }
+        internal Task SynchronizePortalAsync() => _synchronizePortal!();
         public void SaveCookieHeader(string cookieHeader) => _storage.SaveCookieHeader(cookieHeader);
         public void ClearCookies() => _storage.ClearCookies();
+        public Task ClearBrowserCookiesAsync(CancellationToken cancellationToken = default)
+        {
+            BrowserCookieHeader = null;
+            return Task.CompletedTask;
+        }
         public ValueTask DisposeAsync() => _storage.DisposeAsync();
     }
 
@@ -180,9 +247,26 @@ internal static class MarketAuthBridgeChecks
             respond(request);
     }
 
-    private static async Task VerifyAccountWindowAsync(string profilePath, Uri login)
+    private static async Task VerifyAccountWindowAsync(string profilePath, Uri login, WebView2MarketAccountAuthProvider provider)
     {
-        var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: profilePath);
+        const string loginCookie = "__Host-Ancimen.Session=synthetic-popup-session";
+        await using (var previous = new WebView2MarketAccountAuthProvider(profilePath))
+            previous.SaveCookieHeader(StoredAuthFixture.Cookie);
+        await using var session = new MarketAccountSession(new SkinMarketClient(new SessionFixture(request =>
+        {
+            var cookie = request.Headers.GetValues("Cookie").Single();
+            Require(request.RequestUri!.AbsolutePath == "/api/v1/session" && (cookie == StoredAuthFixture.Cookie || cookie == loginCookie),
+                "WebView2 用例只复核预设的本地会话数据");
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"authenticated":true,"displayName":"Browser Fixture"}""", Encoding.UTF8, "application/json")
+            });
+        })), provider, ownsClient: true, ownsAuthProvider: false);
+        Require(await session.RefreshAsync() is not null && !Directory.Exists(Path.Combine(profilePath, "EBWebView")),
+            "启动验证旧版票据时无需新建 WebView2 资料");
+        var environment = (await provider.GetBrowserSessionAsync()).Environment;
+        Require(await provider.ReadCurrentCookieHeaderAsync() == StoredAuthFixture.Cookie,
+            "初次启动 WebView2 时恢复已验证的旧版 DPAPI 会话");
         var window = new MarketAccountWindow(environment, login)
         {
             WindowStartupLocation = WindowStartupLocation.Manual,
@@ -227,12 +311,87 @@ internal static class MarketAuthBridgeChecks
         try
         {
             Require(await window.Completion.WaitAsync(TimeSpan.FromSeconds(15)) && observedPosts == 1 &&
-                    window.CookieHeader == "__Host-Ancimen.Session=synthetic-popup-session" && !window.IsVisible,
+                    window.CookieHeader == loginCookie && !window.IsVisible,
                 "WebView2 合成登录在市场回跳时交接会话并释放窗口");
         }
         finally
         {
             if (window.IsVisible) window.Close();
+        }
+
+        var portalUri = MarketAccountNavigationPolicy.PersonalCenterUri;
+        var redirectedUri = new Uri(portalUri, "/profile/redesigned?tab=downloads");
+        var portal = new MarketAccountWindow(environment, portalUri, personalCenter: true)
+        {
+            WindowStartupLocation = WindowStartupLocation.Manual,
+            Left = -2_000,
+            Top = -2_000,
+            ShowActivated = false,
+            ShowInTaskbar = false
+        };
+        var portalBrowser = (WebView2)portal.FindName("AccountBrowser");
+        var requestedPages = new List<Uri>();
+        var pageLoaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        portal.PageLoaded += (_, _) => pageLoaded.TrySetResult();
+        portalBrowser.CoreWebView2InitializationCompleted += (_, args) =>
+        {
+            if (!args.IsSuccess) return;
+            var core = portalBrowser.CoreWebView2;
+            core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All,
+                CoreWebView2WebResourceRequestSourceKinds.All);
+            core.WebResourceRequested += (_, request) =>
+            {
+                var uri = new Uri(request.Request.Uri);
+                if (uri != portalUri && uri != redirectedUri)
+                {
+                    request.Response = environment.CreateWebResourceResponse(Stream.Null, 404, "Not Found", "");
+                    return;
+                }
+
+                requestedPages.Add(uri);
+                request.Response = environment.CreateWebResourceResponse(
+                    new MemoryStream(Encoding.UTF8.GetBytes("<html><body>Offline personal center</body></html>")),
+                    200, "OK", "Content-Type: text/html; charset=utf-8");
+            };
+        };
+        portal.Show();
+        try
+        {
+            await pageLoaded.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            var manager = portalBrowser.CoreWebView2.CookieManager;
+            var cookies = await manager.GetCookiesAsync(portalUri.AbsoluteUri);
+            Require(requestedPages.SequenceEqual([portalUri]) && portal.IsVisible && !portal.Completion.IsCompleted &&
+                    cookies.Any(cookie => cookie.Name == "__Host-Ancimen.Session" && cookie.Value == "synthetic-popup-session"),
+                "真实 WebView2 个人中心直接导航到账号页并沿用已关闭登录窗口的浏览器会话");
+
+            pageLoaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            portalBrowser.CoreWebView2.Navigate(redirectedUri.AbsoluteUri);
+            await pageLoaded.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            Require(requestedPages.SequenceEqual([portalUri, redirectedUri]) && portal.IsVisible,
+                "真实 WebView2 个人中心可在新同源路径持续浏览");
+
+            manager.AddOrUpdateCookie(manager.CreateCookie("ancimen.lang", "en", portalUri.Host, "/"));
+            Require(await provider.ReadCurrentCookieHeaderAsync() == loginCookie,
+                "隐藏控制器能读取可见 WebView2 的会话 Cookie");
+            await portalBrowser.CoreWebView2.CallDevToolsProtocolMethodAsync("Network.deleteCookies",
+                """{"name":"__Host-Ancimen.Session","url":"https://ancimen.top/"}""");
+            Require(await session.RefreshAsync() is null && provider.ReadCookieHeader() is null &&
+                    await session.RefreshAsync() is null && portal.IsVisible,
+                "网站退出后的真实浏览器读取清除旧 DPAPI 票据并保持个人中心打开");
+
+            var cookie = manager.CreateCookie("__Host-Ancimen.Session", "synthetic-popup-session", portalUri.Host, "/");
+            cookie.IsSecure = true;
+            cookie.IsHttpOnly = true;
+            manager.AddOrUpdateCookie(cookie);
+            await session.SignOutAsync();
+            Require(await provider.ReadCurrentCookieHeaderAsync() is null, "原生退出清除共享资料中的身份 Cookie");
+            cookies = await manager.GetCookiesAsync(portalUri.AbsoluteUri);
+            Require(cookies.All(cookie => cookie.Name != "__Host-Ancimen.Session") && cookies.Any(cookie => cookie.Name == "ancimen.lang"),
+                "可见 WebView2 的身份 Cookie 已同步清除并保留语言偏好");
+        }
+        finally
+        {
+            portal.Close();
         }
     }
 

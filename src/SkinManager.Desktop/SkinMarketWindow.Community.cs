@@ -148,7 +148,7 @@ public partial class SkinMarketWindow
         }
     }
 
-    private async Task OpenAccountAsync(Uri startUri)
+    private async Task OpenAccountAsync(Uri startUri, CancellationToken cancellationToken = default)
     {
         if (_isAccountBusy || _isClosed)
         {
@@ -163,7 +163,9 @@ public partial class SkinMarketWindow
         }
 
         _isAccountBusy = true;
-        var cancellationToken = _accountLifetimeCancellation?.Token ?? CancellationToken.None;
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(
+            _accountLifetimeCancellation?.Token ?? CancellationToken.None, cancellationToken);
+        cancellationToken = lifetime.Token;
         SetAccountStatus("正在打开本站账号页面…");
         UpdateCommunityControls();
         try
@@ -417,6 +419,7 @@ public partial class SkinMarketWindow
         AccountDisplayText.Visibility = authenticated ? Visibility.Visible : Visibility.Collapsed;
         LoginButton.IsEnabled = authAvailable && !accountBusy;
         RegisterButton.IsEnabled = authAvailable && !accountBusy;
+        PersonalCenterButton.IsEnabled = authAvailable && !accountBusy;
         LogoutButton.IsEnabled = !accountBusy && !_isSubmitting && !_isPreparingUpload;
         OpenUploadButton.IsEnabled = !accountBusy && !_isDownloading && !_isPreparingUpload &&
             !_isSubmitting && !_isLikeBusy && !_isCommentBusy;
@@ -585,6 +588,23 @@ public partial class SkinMarketWindow
     private void RegisterButton_Click(object sender, RoutedEventArgs e) => _ = OpenAccountAsync(_client.RegistrationUri);
     private void LoginToCommentButton_Click(object sender, RoutedEventArgs e) => _ = OpenAccountAsync(_client.LoginUri);
     private void UploadLoginButton_Click(object sender, RoutedEventArgs e) => _ = OpenAccountAsync(_client.LoginUri);
+
+    private async void PersonalCenterButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_accountSession is not { AuthProvider: not null } session) return;
+        var cancellationToken = _accountLifetimeCancellation?.Token ?? CancellationToken.None;
+        try
+        {
+            await session.OpenPortalAsync(Owner ?? this, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception)
+        {
+            SetAccountStatus("账号页面无法打开：{0}", isError: true, arguments: [exception.Message]);
+        }
+    }
 
     private async void LogoutButton_Click(object sender, RoutedEventArgs e)
     {

@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Net;
 using System.Windows;
 using SkinManager.Market;
 
@@ -43,7 +45,7 @@ internal sealed class MarketAccountSession : IAsyncDisposable
         SetBusy(true);
         try
         {
-            return await VerifyCookieAsync(provider, provider.ReadCookieHeader, newLogin: false, cancellationToken);
+            return await RefreshCurrentCookieAsync(provider, cancellationToken);
         }
         finally
         {
@@ -70,11 +72,27 @@ internal sealed class MarketAccountSession : IAsyncDisposable
             cancellationToken.ThrowIfCancellationRequested();
             return cookieHeader is null
                 ? Client.Account
-                : await VerifyCookieAsync(provider, () => cookieHeader, newLogin: true, cancellationToken);
+                : await VerifyCookieAsync(provider, cookieHeader, cancellationToken);
         }
         finally
         {
             SetBusy(false);
+            _operationGate.Release();
+        }
+    }
+
+    internal async Task OpenPortalAsync(Window owner, CancellationToken cancellationToken = default)
+    {
+        ThrowIfDisposed();
+        var provider = AuthProvider
+            ?? throw new InvalidOperationException(AppLocalization.Get("当前窗口没有启用账号登录。"));
+        await _operationGate.WaitAsync(cancellationToken);
+        try
+        {
+            await provider.OpenPortalAsync(owner, SynchronizePortalAsync, cancellationToken);
+        }
+        finally
+        {
             _operationGate.Release();
         }
     }
@@ -86,7 +104,11 @@ internal sealed class MarketAccountSession : IAsyncDisposable
         SetBusy(true);
         try
         {
-            AuthProvider?.ClearCookies();
+            if (AuthProvider is { } provider)
+            {
+                await provider.ClearBrowserCookiesAsync(cancellationToken);
+                provider.ClearCookies();
+            }
             Client.ClearAccount();
             StateChanged?.Invoke(this, EventArgs.Empty);
         }
@@ -109,6 +131,8 @@ internal sealed class MarketAccountSession : IAsyncDisposable
         SetBusy(true);
         try
         {
+            if (AuthProvider is { } provider && await RefreshCurrentCookieAsync(provider, cancellationToken) is null)
+                throw new SkinMarketReauthenticationException(HttpStatusCode.Unauthorized);
             return await Client.SubmitFeedbackAsync(title, message, appVersion, attachmentPath, cancellationToken);
         }
         catch (SkinMarketReauthenticationException)
@@ -156,18 +180,53 @@ internal sealed class MarketAccountSession : IAsyncDisposable
 
     private void Client_SessionInvalidated(object? sender, EventArgs e) => AuthProvider?.ClearCookies();
 
-    private async Task<SkinMarketAccount?> VerifyCookieAsync(IMarketAccountAuthProvider provider, Func<string?> readCookieHeader,
-        bool newLogin, CancellationToken cancellationToken)
+    private async Task SynchronizePortalAsync()
     {
-        var account = await Client.RefreshAccountAsync(readCookieHeader, (cookieHeader, authenticated) =>
+        if (_disposed || AuthProvider is not { } provider) return;
+        await _operationGate.WaitAsync();
+        try
+        {
+            if (!_disposed) await RefreshCurrentCookieAsync(provider, CancellationToken.None);
+        }
+        catch (Exception exception)
+        {
+            Debug.WriteLine(exception);
+        }
+        finally
+        {
+            _operationGate.Release();
+        }
+    }
+
+    private async Task<SkinMarketAccount?> RefreshCurrentCookieAsync(IMarketAccountAuthProvider provider,
+        CancellationToken cancellationToken)
+    {
+        var cookieHeader = await provider.ReadCurrentCookieHeaderAsync();
+        cancellationToken.ThrowIfCancellationRequested();
+        return await VerifyCookieAsync(provider, cookieHeader, cancellationToken);
+    }
+
+    private async Task<SkinMarketAccount?> VerifyCookieAsync(IMarketAccountAuthProvider provider, string? cookieHeader,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrEmpty(cookieHeader))
+        {
+            provider.ClearCookies();
+            Client.ClearAccount();
+            StateChanged?.Invoke(this, EventArgs.Empty);
+            return null;
+        }
+
+        var account = await Client.RefreshAccountAsync(() => cookieHeader, (verifiedHeader, authenticated) =>
         {
             if (authenticated)
             {
-                if (newLogin) provider.SaveCookieHeader(cookieHeader);
+                provider.SaveCookieHeader(verifiedHeader);
             }
-            else if (!newLogin || provider.ReadCookieHeader() == cookieHeader)
+            else
             {
                 provider.ClearCookies();
+                Client.ClearAccount();
             }
         }, cancellationToken);
         StateChanged?.Invoke(this, EventArgs.Empty);

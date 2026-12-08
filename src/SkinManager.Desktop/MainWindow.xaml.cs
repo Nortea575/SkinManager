@@ -853,6 +853,38 @@ public partial class MainWindow : Window
         return _marketAccountSession;
     }
 
+    private async void PersonalCenterEntryButton_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            await GetMarketAccountSession().OpenPortalAsync(this, _startupLifetimeCancellation.Token);
+        }
+        catch (OperationCanceledException) when (_startupLifetimeCancellation.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception)
+        {
+            if (!_windowClosed)
+                MessageBox.Show(this, AppLocalization.Format("账号页面无法打开：{0}", exception.Message),
+                    AppLocalization.Get("个人中心"), MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private async Task RestoreMarketAccountAsync()
+    {
+        try
+        {
+            await GetMarketAccountSession().RefreshAsync(_startupLifetimeCancellation.Token);
+        }
+        catch (OperationCanceledException) when (_startupLifetimeCancellation.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception)
+        {
+            System.Diagnostics.Debug.WriteLine(exception);
+        }
+    }
+
     private void OpenFeedbackWindow(Window owner)
     {
         if (_feedbackWindow is { IsVisible: true } existing)
@@ -2410,6 +2442,7 @@ public partial class MainWindow : Window
         }
 
         _hasLoaded = true;
+        _ = RestoreMarketAccountAsync();
         InitializeInteractionFeedback();
         try
         {

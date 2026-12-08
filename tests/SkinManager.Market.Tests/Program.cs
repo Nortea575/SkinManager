@@ -52,6 +52,7 @@ internal static partial class Program
             await LimitPersistentThumbnailRetriesAsync(package, zipBytes);
             await CancelThumbnailReadWithoutRetryAsync(package, zipBytes);
             await ValidDownloadAsync(package, zipBytes);
+            await DownloadAuthenticationFailureAsync(package, zipBytes);
             await RejectWrongHashAsync(package, zipBytes);
             await RejectWrongSizeAsync(package, zipBytes);
             await RejectInvalidArchiveAsync(package);
@@ -255,10 +256,38 @@ internal static partial class Program
     private static async Task ValidDownloadAsync(SkinPackage package, byte[] zipBytes)
     {
         var item = CreateItem(package, zipBytes);
-        using var client = new SkinMarketClient(new StubHandler(_ => ZipResponse(zipBytes)));
+        var downloads = 0;
+        using var client = new SkinMarketClient(new StubHandler(request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            var cookie = request.Headers.TryGetValues("Cookie", out var values) ? values.Single() : null;
+            if (path == "/api/v1/session")
+            {
+                Check(cookie == TestDownloadCookie, "登录校验使用市场会话 Cookie");
+                return JsonResponse(DownloadSessionJson);
+            }
+            if (path.EndsWith("/download", StringComparison.Ordinal))
+            {
+                downloads++;
+                Check(cookie == TestDownloadCookie, "市场 ZIP 使用市场会话 Cookie");
+                return ZipResponse(zipBytes);
+            }
+
+            Check(cookie is null, "登录后的目录搜索和封面预览仍使用匿名请求");
+            return path == "/api/v1/skins"
+                ? JsonResponse(CreateCatalogJson(item, 1, 12, 1, 1))
+                : ThumbnailResponse(package.ImageBytes!);
+        }));
+        var managerVersion = new Version(1, 0, 0);
+        await ThrowsAsync<SkinMarketReauthenticationException>(
+            () => client.DownloadPackageAsync(item, managerVersion), "未登录下载返回可重认证错误");
+        Check(downloads == 0, "未登录不会发送 ZIP 请求");
+        await client.RefreshAccountAsync(TestDownloadCookie);
+        await client.GetPageAsync(query: item.Name);
+        await client.GetThumbnailImageAsync(item);
         var reported = new List<SkinMarketDownloadProgress>();
-        var result = await client.DownloadPackageAsync(item, new Version(1, 0, 0), new InlineProgress<SkinMarketDownloadProgress>(reported.Add));
-        Check(result.Id == package.Id && result.Version == package.Version, "流式下载后验证 SHA-256、ZIP 与 manifest");
+        var result = await client.DownloadPackageAsync(item, managerVersion, new InlineProgress<SkinMarketDownloadProgress>(reported.Add));
+        Check(downloads == 1 && result.Id == package.Id && result.Version == package.Version, "流式下载后验证 SHA-256、ZIP 与 manifest");
         Check(reported.Count > 0 && reported[^1].BytesReceived == zipBytes.Length, "报告下载进度");
     }
 
@@ -419,7 +448,7 @@ internal static partial class Program
     private static async Task RejectWrongHashAsync(SkinPackage package, byte[] zipBytes)
     {
         var item = CreateItem(package, zipBytes) with { Sha256 = new string('0', 64) };
-        using var client = new SkinMarketClient(new StubHandler(_ => ZipResponse(zipBytes)));
+        using var client = await CreateSignedInDownloadClientAsync(_ => ZipResponse(zipBytes));
         await ThrowsAsync<InvalidDataException>(
             () => client.DownloadPackageAsync(item, new Version(1, 0, 0)), "拒绝 SHA-256 不匹配的文件");
     }
@@ -427,7 +456,7 @@ internal static partial class Program
     private static async Task RejectWrongSizeAsync(SkinPackage package, byte[] zipBytes)
     {
         var item = CreateItem(package, zipBytes) with { Size = zipBytes.LongLength - 1 };
-        using var client = new SkinMarketClient(new StubHandler(_ => ZipResponse(zipBytes)));
+        using var client = await CreateSignedInDownloadClientAsync(_ => ZipResponse(zipBytes));
         await ThrowsAsync<InvalidDataException>(
             () => client.DownloadPackageAsync(item, new Version(1, 0, 0)), "拒绝与目录大小不一致的文件");
     }
@@ -436,7 +465,7 @@ internal static partial class Program
     {
         var bytes = Encoding.UTF8.GetBytes("not a skin zip");
         var item = CreateItem(package, bytes);
-        using var client = new SkinMarketClient(new StubHandler(_ => ZipResponse(bytes)));
+        using var client = await CreateSignedInDownloadClientAsync(_ => ZipResponse(bytes));
         await ThrowsAsync<InvalidDataException>(
             () => client.DownloadPackageAsync(item, new Version(1, 0, 0)), "拒绝哈希正确但 ZIP 格式无效的包");
     }
@@ -444,7 +473,7 @@ internal static partial class Program
     private static async Task RejectManifestVersionMismatchAsync(SkinPackage package, byte[] zipBytes)
     {
         var item = CreateItem(package, zipBytes) with { Version = "99.0.0" };
-        using var client = new SkinMarketClient(new StubHandler(_ => ZipResponse(zipBytes)));
+        using var client = await CreateSignedInDownloadClientAsync(_ => ZipResponse(zipBytes));
         await ThrowsAsync<InvalidDataException>(
             () => client.DownloadPackageAsync(item, new Version(1, 0, 0)), "拒绝 manifest 版本与目录不一致的包");
     }
@@ -496,7 +525,7 @@ internal static partial class Program
         var zipBytes = memory.ToArray();
         var item = CreateItem(package, zipBytes);
         var downloads = 0;
-        using var client = new SkinMarketClient(new StubHandler(request =>
+        using var client = await CreateSignedInDownloadClientAsync(request =>
         {
             if (request.RequestUri!.AbsolutePath.EndsWith("/download", StringComparison.Ordinal))
             {
@@ -505,7 +534,7 @@ internal static partial class Program
             }
 
             return JsonResponse(CreateCatalogJson(item, 1, 12, 1, 1));
-        }));
+        });
 
         var row = (await client.GetPageAsync(1, 12)).Items.Single();
         Check(row is { Appearance: "light", SkinFormatVersion: 2, EffectiveMinimumManagerVersion: "1.1.6" } &&
@@ -544,11 +573,11 @@ internal static partial class Program
 
         var item = CreateItem(package, zipBytes) with { MinimumManagerVersion = SkinMarketClient.GifMinimumManagerVersion };
         var requestCount = 0;
-        using var client = new SkinMarketClient(new StubHandler(_ =>
+        using var client = await CreateSignedInDownloadClientAsync(_ =>
         {
             requestCount++;
             return ZipResponse(zipBytes);
-        }));
+        });
         Check(!SkinMarketClient.IsManagerCompatible(item.MinimumManagerVersion, new Version(1, 1, 3), out _) &&
               SkinMarketClient.IsManagerCompatible(item.MinimumManagerVersion, new Version(1, 1, 4, 0), out _),
             "市场兼容性阻挡 1.1.3 并允许 Beta 1 程序版本 1.1.4.0");
@@ -571,12 +600,12 @@ internal static partial class Program
         Directory.CreateDirectory(temporaryDirectory);
         try
         {
-            using var client = new SkinMarketClient(new StubHandler(_ =>
+            using var client = await CreateSignedInDownloadClientAsync(_ =>
             {
                 var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(stream) };
                 response.Content.Headers.ContentLength = zipBytes.LongLength;
                 return response;
-            }), temporaryDirectory);
+            }, temporaryDirectory);
             using var cancellation = new CancellationTokenSource();
             var download = client.DownloadPackageAsync(item, new Version(1, 0, 0), cancellationToken: cancellation.Token);
             await stream.ReadStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
@@ -597,30 +626,33 @@ internal static partial class Program
     {
         var item = CreateItem(package, zipBytes);
         var requestCount = 0;
-        using var client = new SkinMarketClient(new StubHandler(_ =>
+        using var client = await CreateSignedInDownloadClientAsync(_ =>
         {
             requestCount++;
             var response = new HttpResponseMessage(HttpStatusCode.Redirect);
             response.Headers.Location = new Uri("https://evil.example/skin.zip");
             return response;
-        }));
+        });
         await ThrowsAsync<InvalidDataException>(
             () => client.DownloadPackageAsync(item, new Version(1, 0, 0)), "拒绝 HTTP 重定向");
-        Check(requestCount == 1, "重定向目标未被请求");
+        Check(requestCount == 1 && client.Account is not null, "重定向目标未被请求，市场会话保留");
     }
 
     private static async Task RejectCrossOriginUrlAsync(SkinPackage package, byte[] zipBytes)
     {
         var item = CreateItem(package, zipBytes) with { DownloadUrl = "https://evil.example/package.zip" };
         var requestCount = 0;
-        using var client = new SkinMarketClient(new StubHandler(_ =>
+        using var client = await CreateSignedInDownloadClientAsync(_ =>
         {
             requestCount++;
             return ZipResponse(zipBytes);
-        }));
+        });
         await ThrowsAsync<InvalidDataException>(
             () => client.DownloadPackageAsync(item, new Version(1, 0, 0)), "拒绝跨源下载地址");
-        Check(requestCount == 0, "跨源下载地址未被请求");
+        await ThrowsAsync<InvalidDataException>(
+            () => client.DownloadPackageAsync(item with { DownloadUrl = "https://ancimen.top/api/v1/session" }, new Version(1, 0, 0)),
+            "拒绝同源但与皮肤 ZIP 不匹配的地址");
+        Check(requestCount == 0, "无效下载地址未被请求");
     }
 
     private static SkinMarketItem CreateItem(SkinPackage package, byte[] bytes) => new(
