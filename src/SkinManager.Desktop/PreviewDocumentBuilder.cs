@@ -14,7 +14,8 @@ internal sealed record PreviewDocument(
     PreviewOptions Options,
     string AppearancePreference,
     string FixturePage,
-    byte[] HtmlBytes)
+    byte[] HtmlBytes,
+    NativeSkinStylePayload? MarketStyle = null)
 {
     public string HostUri => $"https://{PreviewDocumentBuilder.PreviewHost}/{Generation}/viewport/index.html";
 }
@@ -27,7 +28,8 @@ internal static class PreviewDocumentBuilder
     internal const int CanvasHeight = 800;
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
-    public static PreviewDocument Build(BasePackage basePackage, SkinPackage? package, PreviewOptions options)
+    public static PreviewDocument Build(BasePackage basePackage, SkinPackage? package, PreviewOptions options,
+        NativeSkinStylePayload? marketStyle = null)
     {
         ArgumentNullException.ThrowIfNull(basePackage);
         ArgumentNullException.ThrowIfNull(options);
@@ -43,7 +45,7 @@ internal static class PreviewDocumentBuilder
         html = SetRootAttribute(html, "data-fixture-page", fixturePage);
         html = SetRootAttribute(html, "data-fixture-sidebar", sidebar);
         html = SetRootAttribute(html, "data-fixture-dialog", "none");
-        html = SetRootAttribute(html, "data-skin-preview-mode", package is null || options.ShowOriginalBase ? "base" : "package");
+        html = SetRootAttribute(html, "data-skin-preview-mode", (package is null && marketStyle is null) || options.ShowOriginalBase ? "base" : "package");
         html = SetInactiveFixturePages(html, fixturePage);
         html = EnsureNativeStylesheets(html, basePackage);
         html = EnsurePreviewCascadeLayer(html);
@@ -59,7 +61,8 @@ internal static class PreviewDocumentBuilder
             options with { Scene = scene, Appearance = appearancePreference },
             appearancePreference,
             fixturePage,
-            new UTF8Encoding(false).GetBytes(html));
+            new UTF8Encoding(false).GetBytes(html),
+            marketStyle);
     }
 
     internal static byte[] BuildHostHtml(PreviewDocument document) => Encoding.UTF8.GetBytes($$"""

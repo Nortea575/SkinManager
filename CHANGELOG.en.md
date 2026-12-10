@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.2.0 · 2026-12-11
+
+- Open the skin market in SkinManager to browse the website in list or grid view, read pinned announcements, submit skins, and send feedback. The market and Personal Center share one sign-in.
+- Select **Download and install** to add a skin to the local library. If you need to sign in, SkinManager resumes the installation afterward.
+- Select **Preview in SkinManager** on a market detail page to see the skin and its animation in the desktop preview.
+- After restoring your account session, SkinManager checks in automatically when the website setting is enabled. The desktop app and website share the same daily check-in record.
+
 ## 2.1.0 · 2026-12-08
 
 - Open Personal Center from the main window or the skin market to use the website’s account center inside SkinManager. Both use the same sign-in.

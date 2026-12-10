@@ -1,0 +1,12 @@
+{
+  "市场皮肤预览": "Market Skin Preview",
+  "正在加载市场预览…": "Loading market preview…",
+  "此皮肤暂未提供公开预览。": "A public preview is unavailable for this skin.",
+  "暂时无法显示市场预览。": "The market preview could not be displayed.",
+  "正在加载预览背景…": "Loading preview background…",
+  "正在加载背景动画…": "Loading background animation…",
+  "缺少 WebView2 运行时，安装后可打开市场预览。": "Install the WebView2 Runtime to open market previews.",
+  "此皮肤的预览格式与当前版本不兼容。": "This version cannot display the skin’s preview format.",
+  "背景动画暂时不可用，当前显示静态图。": "The background animation is unavailable. The still image is displayed.",
+  "预览背景暂时不可用。": "The preview background is unavailable."
+}

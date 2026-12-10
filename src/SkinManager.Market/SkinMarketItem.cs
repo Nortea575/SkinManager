@@ -24,7 +24,8 @@ public sealed record SkinMarketItem(
     int CommentCount = 0,
     bool LikedByMe = false,
     long DownloadCount = 0,
-    IReadOnlyList<string>? AvailableAppearances = null)
+    IReadOnlyList<string>? AvailableAppearances = null,
+    bool DownloadAvailable = true)
 {
     public string EffectiveDescription => string.IsNullOrWhiteSpace(FullDescription) ? Description : FullDescription;
     public string? EffectiveThumbnailUrl => string.IsNullOrWhiteSpace(ThumbnailUrl) ? PreviewUrl : ThumbnailUrl;

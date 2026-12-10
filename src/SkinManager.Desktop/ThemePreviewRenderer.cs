@@ -103,6 +103,9 @@ public sealed class ThemePreviewRenderer : IDisposable
     private long _displayRequestSequence;
     private ResolvedSkin? _currentResolvedSkin;
     private bool _isShowingOriginalImage;
+    private MarketImage? _marketImage;
+    private MarketImage? _pendingMarketImage;
+    private TaskCompletionSource<bool>? _marketImageDecoded;
 
     public ThemePreviewRenderer(WebView2 webView, string userDataFolder, BasePackage basePackage)
     {
@@ -190,6 +193,61 @@ public sealed class ThemePreviewRenderer : IDisposable
         ArgumentNullException.ThrowIfNull(package);
         ArgumentNullException.ThrowIfNull(options);
         return DisplayAsync(package, options);
+    }
+
+    internal Task<bool> DisplayMarketAsync(NativeSkinStylePayload style, PreviewOptions options, CancellationToken cancellationToken) =>
+        DisplayAsync(null, options, style, cancellationToken);
+
+    internal async Task<bool> SetMarketImageAsync(MarketPreviewResource resource, CancellationToken cancellationToken)
+    {
+        var observedRequest = Volatile.Read(ref _displayRequestSequence);
+        await _displayGate.WaitAsync(cancellationToken);
+        try
+        {
+            if (!IsLatestDisplayRequest(observedRequest) || !_currentDocumentReady ||
+                _currentDocument is not { MarketStyle: { Background: { } background } style } document)
+            {
+                return false;
+            }
+
+            var frame = _previewFrame!;
+            var image = new MarketImage(Guid.NewGuid().ToString("N"), resource);
+            var url = $"https://{PreviewDocumentBuilder.PreviewHost}/{document.Generation}/market/{image.Id}";
+            var message = $"skin-manager-market-image|{document.Generation}|{image.Id}|";
+            var decoded = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _pendingMarketImage = image;
+            _marketImageDecoded = decoded;
+            await frame.ExecuteScriptAsync($$"""
+                (() => {
+                  const image = new Image();
+                  image.src = {{JsonSerializer.Serialize(url)}};
+                  const report = (decoded) => window.chrome.webview.postMessage({{JsonSerializer.Serialize(message)}} + decoded);
+                  image.decode().then(() => report(true), () => report(false));
+                })()
+                """);
+            if (!await decoded.Task.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken) ||
+                !IsLatestDisplayRequest(observedRequest))
+            {
+                return false;
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            await frame.ExecuteScriptAsync(NativeSkinStyleBuilder.BuildApplyScript(
+                style with { Background = background with { ImageUrl = url } }));
+            if (!IsLatestDisplayRequest(observedRequest))
+            {
+                return false;
+            }
+
+            _marketImage = image;
+            return true;
+        }
+        finally
+        {
+            _marketImageDecoded = null;
+            _pendingMarketImage = null;
+            _displayGate.Release();
+        }
     }
 
     public async Task<bool> DisplayOriginalImageAsync(string imagePath)
@@ -455,6 +513,7 @@ public sealed class ThemePreviewRenderer : IDisposable
         _backgroundPositionMode = false;
         Interlocked.Increment(ref _displayRequestSequence);
         _navigationCompletion?.TrySetCanceled();
+        _marketImageDecoded?.TrySetCanceled();
         if (_webView.CoreWebView2 is { } core)
         {
             core.WebResourceRequested -= Core_WebResourceRequested;
@@ -469,18 +528,21 @@ public sealed class ThemePreviewRenderer : IDisposable
         _webView.Dispose();
         _initializationTask = null;
         _currentDocument = null;
+        _marketImage = null;
+        _pendingMarketImage = null;
         _navigationCompletion = null;
         _hostNavigationId = null;
         SetCurrentResolvedSkin(null);
     }
 
-    private async Task<bool> DisplayAsync(SkinPackage? package, PreviewOptions options)
+    private async Task<bool> DisplayAsync(SkinPackage? package, PreviewOptions options,
+        NativeSkinStylePayload? marketStyle = null, CancellationToken cancellationToken = default)
     {
         ThrowIfDisposed();
-        var requestedDocument = PreviewDocumentBuilder.Build(_basePackage, package, options);
+        var requestedDocument = PreviewDocumentBuilder.Build(_basePackage, package, options, marketStyle);
         var requestSequence = Interlocked.Increment(ref _displayRequestSequence);
         _navigationCompletion?.TrySetResult(false);
-        await _displayGate.WaitAsync();
+        await _displayGate.WaitAsync(cancellationToken);
         try
         {
             if (!IsLatestDisplayRequest(requestSequence))
@@ -488,7 +550,7 @@ public sealed class ThemePreviewRenderer : IDisposable
                 return false;
             }
 
-            var core = await EnsureInitializedAsync();
+            var core = await EnsureInitializedAsync().WaitAsync(cancellationToken);
             if (!IsLatestDisplayRequest(requestSequence))
             {
                 return false;
@@ -517,6 +579,7 @@ public sealed class ThemePreviewRenderer : IDisposable
             var previousDocument = _currentDocument;
             var clearPreviousBackgroundPositionMode = _currentDocumentReady && previousDocument is not null && _backgroundPositionMode;
             _currentDocument = requestedDocument;
+            _marketImage = null;
             _currentDocumentReady = false;
             SetCurrentResolvedSkin(null);
 
@@ -535,15 +598,15 @@ public sealed class ThemePreviewRenderer : IDisposable
             DetachPreviewFrame();
             core.Navigate(requestedDocument.HostUri);
 
-            var success = await completion.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            var success = await completion.Task.WaitAsync(TimeSpan.FromSeconds(30), cancellationToken);
             if (!success || !ReferenceEquals(_currentDocument, requestedDocument))
             {
                 return false;
             }
 
             await ApplyPreviewAsync(_previewFrame!, requestedDocument,
-                () => IsLatestDisplayRequest(requestSequence) && ReferenceEquals(_currentDocument, requestedDocument) && !_disposed);
-            var completed = IsLatestDisplayRequest(requestSequence) && ReferenceEquals(_currentDocument, requestedDocument);
+                () => IsLatestDisplayRequest(requestSequence) && ReferenceEquals(_currentDocument, requestedDocument) && !cancellationToken.IsCancellationRequested);
+            var completed = IsLatestDisplayRequest(requestSequence) && ReferenceEquals(_currentDocument, requestedDocument) && !cancellationToken.IsCancellationRequested;
             if (completed)
             {
                 _currentDocumentReady = true;
@@ -584,6 +647,13 @@ public sealed class ThemePreviewRenderer : IDisposable
         if (!isCurrent()) return;
         await frame.ExecuteScriptAsync(PreviewDialogBootstrapScript);
         if (!isCurrent()) return;
+        if (document.MarketStyle is { } style)
+        {
+            await frame.ExecuteScriptAsync(NativeSkinStyleBuilder.BuildApplyScript(
+                style.Background is { } background ? style with { Background = background with { ImageUrl = null } } : style));
+            return;
+        }
+
         var appearance = await GetActualAppearanceAsync(frame, document);
         if (!isCurrent()) return;
         await ApplyAppearanceAsync(frame, document, appearance, isCurrent);
@@ -1078,7 +1148,9 @@ public sealed class ThemePreviewRenderer : IDisposable
         Directory.CreateDirectory(_userDataFolder);
         _webView.DefaultBackgroundColor = System.Drawing.Color.Transparent;
         var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: _userDataFolder);
+        ThrowIfDisposed();
         await _webView.EnsureCoreWebView2Async(environment);
+        ThrowIfDisposed();
         var core = _webView.CoreWebView2 ?? throw new InvalidOperationException(AppLocalization.Get("WebView2 初始化后没有可用的浏览器控制器。 "));
         var settings = core.Settings;
         settings.IsScriptEnabled = true;
@@ -1131,6 +1203,15 @@ public sealed class ThemePreviewRenderer : IDisposable
         if (resourceNamespace.Equals("skin", StringComparison.OrdinalIgnoreCase))
         {
             ServeSkinResource(args, document, relativePath);
+            return;
+        }
+
+        if (resourceNamespace == "market")
+        {
+            var image = _pendingMarketImage?.Id == relativePath ? _pendingMarketImage : _marketImage;
+            args.Response = image?.Id == relativePath
+                ? MakeResponse(image.Resource.Bytes, 200, "OK", image.Resource.MediaType)
+                : MakeResponse(Array.Empty<byte>(), 404, "Not Found", "text/plain; charset=utf-8");
             return;
         }
 
@@ -1297,6 +1378,13 @@ public sealed class ThemePreviewRenderer : IDisposable
         }
 
         var parts = message.Split('|');
+        if (parts.Length == 4 && parts[0] == "skin-manager-market-image" &&
+            parts[1] == document.Generation && parts[2] == _pendingMarketImage?.Id)
+        {
+            _marketImageDecoded?.TrySetResult(parts[3] == "true");
+            return;
+        }
+
         if (parts.Length == 3 &&
             parts[0].Equals("skin-manager-component", StringComparison.Ordinal) &&
             parts[1].Equals(document.Generation, StringComparison.Ordinal) &&
@@ -1396,7 +1484,7 @@ public sealed class ThemePreviewRenderer : IDisposable
         return generation.Length == 32 && generation.All(Uri.IsHexDigit) &&
                 (resourceNamespace.Equals("base", StringComparison.OrdinalIgnoreCase) ||
                  resourceNamespace.Equals("skin", StringComparison.OrdinalIgnoreCase) ||
-                 resourceNamespace == "viewport") &&
+                 resourceNamespace is "viewport" or "market") &&
                IsSafePackagePath(relativePath);
     }
 
@@ -1428,6 +1516,8 @@ public sealed class ThemePreviewRenderer : IDisposable
         ".webm" => "video/webm",
         _ => "application/octet-stream"
     };
+
+    private sealed record MarketImage(string Id, MarketPreviewResource Resource);
 
     private void ThrowIfDisposed()
     {

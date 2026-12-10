@@ -142,7 +142,9 @@ internal partial class MarketAccountWindow : Window
             return;
         }
 
-        HandleExternalNavigation(uri, e.IsUserInitiated);
+        var isAuthorization = Uri.TryCreate(AccountBrowser.CoreWebView2?.Source, UriKind.Absolute, out var page) &&
+            MarketAccountNavigationPolicy.CanOpenExternalAuthorization(uri, page, _siteOrigin);
+        HandleExternalNavigation(uri, e.IsUserInitiated, isAuthorization);
     }
 
     private void AccountBrowser_ProcessFailed(object? sender, CoreWebView2ProcessFailedEventArgs e) =>
@@ -152,9 +154,10 @@ internal partial class MarketAccountWindow : Window
         ? MarketAccountNavigationPolicy.IsSameOrigin(target, _siteOrigin)
         : MarketAccountNavigationPolicy.IsAllowed(target, _siteOrigin);
 
-    private void HandleExternalNavigation(Uri uri, bool isUserInitiated)
+    private void HandleExternalNavigation(Uri uri, bool isUserInitiated, bool isAuthorization = false)
     {
-        if (_personalCenter && isUserInitiated && MarketAccountNavigationPolicy.IsExternalHttps(uri, _siteOrigin))
+        if ((_personalCenter || isAuthorization) && isUserInitiated &&
+            MarketAccountNavigationPolicy.IsExternalHttps(uri, _siteOrigin))
         {
             try
             {
@@ -256,7 +259,17 @@ internal static class MarketAccountNavigationPolicy
     }
 
     private static bool IsAccountPage(Uri target) => target.AbsolutePath is
-        "/account/login" or "/account/register" or "/account/forgot-password" or "/account/verify" or "/account/reset";
+        "/account/login" or "/account/register" or "/account/forgot-password" or "/account/verify" or "/account/reset" ||
+        IsExternalAuthorizationPage(target);
+
+    private static bool IsExternalAuthorizationPage(Uri target) => target.AbsolutePath is
+        "/account/external/begin/github" or "/account/external/begin/google" or "/account/external/redeem";
+
+    internal static bool CanOpenExternalAuthorization(Uri target, Uri page, Uri siteOrigin) =>
+        IsSameOrigin(page, siteOrigin) && IsExternalAuthorizationPage(page) &&
+        IsExternalHttps(target, siteOrigin) && target.Port == 443 &&
+        ((target.IdnHost, target.AbsolutePath) is ("github.com", "/login/oauth/authorize") or
+            ("accounts.google.com", "/o/oauth2/v2/auth"));
 
     internal static bool IsExternalHttps(Uri target, Uri siteOrigin) =>
         target.IsAbsoluteUri && target.Scheme == Uri.UriSchemeHttps && target.UserInfo.Length == 0 &&

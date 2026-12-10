@@ -118,9 +118,6 @@
             <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right"
                         VerticalAlignment="Center">
                 <StackPanel x:Name="MultiMenuCommunityActions" Orientation="Horizontal">
-                    <Button x:Name="TopAnnouncementButton" Margin="0,0,6,0" Padding="9,5"
-                            Content="{local:Loc '公告'}" AutomationProperties.Name="{local:Loc '公告'}"
-                            Click="AnnouncementButton_Click" />
                     <Button x:Name="TopSuggestionsButton" Margin="0,0,6,0" Padding="9,5"
                             Content="{local:Loc '提出建议'}" AutomationProperties.Name="{local:Loc '提出建议'}"
                             Click="SupportAuthorButton_Click" />
@@ -166,7 +163,6 @@
                                 </MenuItem.Header>
                             </MenuItem>
                             <Separator />
-                            <MenuItem x:Name="AnnouncementButton" Header="{local:Loc '公告'}" Click="AnnouncementButton_Click" />
                             <MenuItem x:Name="SupportAuthorButton" Header="{local:Loc '提出建议'}" Click="SupportAuthorButton_Click"
                                       AutomationProperties.Name="{local:Loc '提出建议'}" />
                         </ContextMenu>

@@ -79,11 +79,11 @@ public partial class MainWindow : Window
     private bool _allowWindowClose;
     private bool _closePreparationInProgress;
     private UpdatesWindow? _updatesWindow;
-    private SkinMarketWindow? _skinMarketWindow;
+    private DesktopMarketWindow? _skinMarketWindow;
     private SettingsWindow? _settingsWindow;
     private SupportAuthorWindow? _supportAuthorWindow;
-    private FeedbackWindow? _feedbackWindow;
     private MarketAccountSession? _marketAccountSession;
+    private Task? _marketAccountStartup;
     private SkinPackage? _editOriginalPackage;
     private string? _editOriginalId;
     private string? _recentlySavedSkinId;
@@ -217,13 +217,13 @@ public partial class MainWindow : Window
                 _updateCoordinator.Dispose();
             }
             _skinMarketWindow?.Close();
-            _announcementWindow?.Close();
-            _feedbackWindow?.Close();
             _settingsWindow?.Close();
             _supportAuthorWindow?.Close();
             if (_marketAccountSession is { } accountSession)
             {
                 _marketAccountSession = null;
+                if (_marketAccountStartup is { } startup)
+                    await startup;
                 await accountSession.DisposeAsync();
             }
             _previewStatusSequence++;
@@ -641,7 +641,11 @@ public partial class MainWindow : Window
         }
 
         var window = new SupportAuthorWindow { Owner = this };
-        window.FeedbackRequested += (_, _) => OpenFeedbackWindow(window);
+        window.FeedbackRequested += async (_, _) =>
+        {
+            if (OpenMarketWindow() is { } market)
+                await market.OpenFeedbackAsync();
+        };
         _supportAuthorWindow = window;
         window.Closed += (_, _) =>
         {
@@ -738,11 +742,12 @@ public partial class MainWindow : Window
 
     private void MarketEntryButton_Click(object sender, RoutedEventArgs e) => OpenMarketWindow();
 
-    private void SubmitSavedSkinButton_Click(object sender, RoutedEventArgs e)
+    private async void SubmitSavedSkinButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_selectedPackage is { } package && SkinMarketClient.HasSubmissionBackground(package))
+        if (_selectedPackage is { } package && SkinMarketClient.HasSubmissionBackground(package) &&
+            OpenMarketWindow() is { } market)
         {
-            OpenMarketWindow()?.OpenUploadForSkin(package.Id);
+            await market.OpenSubmissionAsync(path => _store.ExportZip(package.Id, path, overwriteExisting: false));
         }
     }
 
@@ -785,35 +790,28 @@ public partial class MainWindow : Window
         window.Show();
     }
 
-    internal SkinMarketWindow? OpenMarketWindow(SkinMarketClient? clientOverride = null)
+    internal DesktopMarketWindow? OpenMarketWindow()
     {
-        if (_runtimeOperationInProgress || _isBusy || _isEditing)
-        {
-            clientOverride?.Dispose();
-            return null;
-        }
-
         if (_skinMarketWindow is { IsVisible: true } existing)
         {
-            clientOverride?.Dispose();
             existing.Activate();
             return existing;
         }
 
-        var accountSession = clientOverride is null ? GetMarketAccountSession() : null;
-        var client = clientOverride ?? accountSession?.Client ?? new SkinMarketClient();
-        var accountAuthProvider = clientOverride is null ? null : _marketAccountAuthProviderFactory?.Invoke();
-        var window = new SkinMarketWindow(
-            client,
+        if (_runtimeOperationInProgress || _isBusy || _isEditing)
+            return null;
+
+        var accountSession = GetMarketAccountSession();
+        if (accountSession.AuthProvider is not WebView2MarketAccountAuthProvider authProvider)
+            throw new InvalidOperationException(AppLocalization.Get("皮肤市场需要 WebView2 账号配置。"));
+
+        var window = new DesktopMarketWindow(
+            accountSession,
+            authProvider,
             UpdateCoordinator.ReadCurrentVersion(),
             SaveMarketPackageAsync,
-            ReadInstalledSkinVersions,
-            accountAuthProvider,
-            useDefaultAccountAuth: clientOverride is null && accountSession is null &&
-                                   _skinMarketClientFactory is null && _marketAccountAuthProviderFactory is null,
-            readLocalSkinCatalog: _store.GetCatalog,
-            exportLocalSkinPackage: (id, path) => _store.ExportZip(id, path, overwriteExisting: true),
-            accountSession: accountSession)
+            id => _store.GetCatalog().FirstOrDefault(entry => entry.Id.Equals(id, StringComparison.OrdinalIgnoreCase))?.Version,
+            OpenNativeMarketPreviewAsync)
         {
             Owner = this
         };
@@ -829,8 +827,6 @@ public partial class MainWindow : Window
         return window;
     }
 
-    internal SkinMarketWindow? MarketWindow => _skinMarketWindow;
-
     private MarketAccountSession GetMarketAccountSession()
     {
         if (_marketAccountSession is not null)
@@ -841,9 +837,7 @@ public partial class MainWindow : Window
         var client = _skinMarketClientFactory?.Invoke() ?? new SkinMarketClient();
         var authProvider = _marketAccountAuthProviderFactory?.Invoke();
         if (_marketAccountAuthProviderFactory is null && _skinMarketClientFactory is null)
-        {
             authProvider = new WebView2MarketAccountAuthProvider();
-        }
 
         _marketAccountSession = new MarketAccountSession(
             client,
@@ -874,7 +868,7 @@ public partial class MainWindow : Window
     {
         try
         {
-            await GetMarketAccountSession().RefreshAsync(_startupLifetimeCancellation.Token);
+            await GetMarketAccountSession().RestoreAndCheckInAsync(_startupLifetimeCancellation.Token);
         }
         catch (OperationCanceledException) when (_startupLifetimeCancellation.IsCancellationRequested)
         {
@@ -883,26 +877,6 @@ public partial class MainWindow : Window
         {
             System.Diagnostics.Debug.WriteLine(exception);
         }
-    }
-
-    private void OpenFeedbackWindow(Window owner)
-    {
-        if (_feedbackWindow is { IsVisible: true } existing)
-        {
-            existing.Activate();
-            return;
-        }
-
-        var window = new FeedbackWindow(GetMarketAccountSession()) { Owner = owner };
-        _feedbackWindow = window;
-        window.Closed += (_, _) =>
-        {
-            if (ReferenceEquals(_feedbackWindow, window))
-            {
-                _feedbackWindow = null;
-            }
-        };
-        window.Show();
     }
 
     private async Task<bool> SaveMarketPackageAsync(SkinPackage package)
@@ -923,9 +897,6 @@ public partial class MainWindow : Window
             UpdateLibraryWarning();
         }
     }
-
-    private IReadOnlyDictionary<string, string> ReadInstalledSkinVersions() =>
-        _store.GetCatalog().ToDictionary(entry => entry.Id, entry => entry.Version, StringComparer.OrdinalIgnoreCase);
 
     private async void LocateConnectedWindowButton_Click(object sender, RoutedEventArgs e)
     {
@@ -2442,7 +2413,7 @@ public partial class MainWindow : Window
         }
 
         _hasLoaded = true;
-        _ = RestoreMarketAccountAsync();
+        _marketAccountStartup = RestoreMarketAccountAsync();
         InitializeInteractionFeedback();
         try
         {

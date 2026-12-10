@@ -1,9 +1,6 @@
 using System.IO;
-using System.Net;
-using System.Net.Http;
 using System.Reflection;
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Windows;
@@ -64,7 +61,10 @@ internal static class DesktopShellChecks
             }
 
             window.Show();
-            await VerifyAnnouncementAsync(window);
+            Check(window.FindName("TopAnnouncementButton") is null &&
+                  window.FindName("AnnouncementButton") is null &&
+                  window.FindName("MarketEntryButton") is Button,
+                "The desktop market keeps its entry and the standalone announcement is removed");
             var monitor = typeof(MainWindow).GetField("_runtimeStatusRefreshTimer", BindingFlags.Instance | BindingFlags.NonPublic)
                 ?.GetValue(window) as DispatcherTimer ?? throw new InvalidOperationException("Runtime status monitor unavailable.");
             await WaitUntilAsync(() => monitor.IsEnabled);
@@ -384,61 +384,6 @@ internal static class DesktopShellChecks
         return window;
     }
 
-    private static async Task VerifyAnnouncementAsync(MainWindow owner)
-    {
-        var response = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var handler = new AnnouncementFixtureHandler { Respond = response.Task.WaitAsync };
-        using var httpClient = new HttpClient(handler);
-        var client = new AnnouncementClient(httpClient);
-
-        Check(!owner.OwnedWindows.OfType<AnnouncementWindow>().Any(),
-            "Starting the main window opens no announcement window");
-        var window = owner.OpenAnnouncementWindow(client);
-        await WaitUntilAsync(() => handler.Requests == 1);
-        Check(window.StatusText.Text == AppLocalization.Get("正在读取公告…") &&
-              ReferenceEquals(owner.OpenAnnouncementWindow(client), window) && handler.Requests == 1,
-            "Opening a native announcement shows loading and focusing it again issues no request");
-        response.SetResult(JsonResponse(
-            """{"announcement":{"title":"公告标题","body":"第一行\n<b>纯文本</b>","publishedAt":"2026-11-30T08:00:00Z"}}"""));
-        await WaitUntilAsync(() => window.AnnouncementContent.IsVisible);
-        Check(window.AnnouncementTitle.Text == "公告标题" &&
-              window.AnnouncementBody.Text == "第一行\n<b>纯文本</b>" &&
-              window.AnnouncementDate.Text == DateTimeOffset.Parse("2026-11-30T08:00:00Z")
-                  .ToLocalTime().ToString("D", AppLocalization.Culture),
-            "Announcement renders the title, local date, and plain text");
-        window.Close();
-
-        handler.Respond = _ => Task.FromResult(JsonResponse("""{"announcement":null}"""));
-        window = owner.OpenAnnouncementWindow(client);
-        await WaitUntilAsync(() => window.StatusText.Text == AppLocalization.Get("暂无公告。"));
-        Check(handler.Requests == 2, "Opening after a close issues one fresh GET and can show an empty result");
-        window.Close();
-
-        handler.Respond = _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
-        window = owner.OpenAnnouncementWindow(client);
-        await WaitUntilAsync(() => window.StatusText.Text == AppLocalization.Get("无法读取公告。"));
-        Check(handler.Requests == 3, "A failed request shows an error with no retry");
-        window.Close();
-
-        var canceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        handler.Respond = async token =>
-        {
-            using var registration = token.Register(() => canceled.SetResult());
-            await Task.Delay(Timeout.InfiniteTimeSpan, token);
-            return JsonResponse("""{"announcement":null}""");
-        };
-        window = owner.OpenAnnouncementWindow(client);
-        await WaitUntilAsync(() => handler.Requests == 4);
-        window.Close();
-        await canceled.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        Check(handler.Requests == 4, "Closing an in-progress announcement cancels its single GET");
-    }
-
-    private static HttpResponseMessage JsonResponse(string json) => new(HttpStatusCode.OK)
-    {
-        Content = new StringContent(json, Encoding.UTF8, "application/json")
-    };
-
     private static async Task WaitUntilAsync(Func<bool> condition)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
@@ -455,25 +400,6 @@ internal static class DesktopShellChecks
             throw new InvalidOperationException(message);
         }
         Console.WriteLine($"PASS {message}");
-    }
-
-    private sealed class AnnouncementFixtureHandler : HttpMessageHandler
-    {
-        internal int Requests { get; private set; }
-        internal required Func<CancellationToken, Task<HttpResponseMessage>> Respond { get; set; }
-
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            if (request.Method != HttpMethod.Get || request.Content is not null || request.Headers.Authorization is not null ||
-                request.RequestUri?.AbsoluteUri != "https://ancimen.top/api/v1/announcement" ||
-                request.Headers.AcceptLanguage.SingleOrDefault()?.Value != "zh-CN")
-            {
-                throw new InvalidOperationException("Unexpected announcement HTTP request.");
-            }
-
-            Requests++;
-            return Respond(cancellationToken);
-        }
     }
 
     private sealed class AppearanceFixtureInstance(CodexInstance instance) : ICodexInstanceService

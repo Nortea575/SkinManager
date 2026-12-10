@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net;
 using System.Windows;
+using Microsoft.Web.WebView2.Core;
 using SkinManager.Market;
 
 namespace SkinManager.Desktop;
@@ -32,6 +33,43 @@ internal sealed class MarketAccountSession : IAsyncDisposable
     internal bool IsBusy => _isBusy;
 
     internal event EventHandler? StateChanged;
+
+    internal async Task RestoreAndCheckInAsync(CancellationToken cancellationToken = default)
+    {
+        ThrowIfDisposed();
+        if (AuthProvider is not { } provider)
+            return;
+
+        SkinMarketAccount? account = null;
+        await _operationGate.WaitAsync(cancellationToken);
+        try
+        {
+            if (provider.ReadCookieHeader() is { } cookie)
+                account = await VerifyCookieAsync(provider, cookie, cancellationToken);
+        }
+        finally
+        {
+            _operationGate.Release();
+        }
+
+        if (account is not null)
+            await Client.AutomaticCheckInAsync(account.SessionId, cancellationToken);
+    }
+
+    internal async Task RegisterMarketBrowserAsync(WebView2MarketAccountAuthProvider provider, CoreWebView2 core,
+        CancellationToken cancellationToken)
+    {
+        ThrowIfDisposed();
+        await _operationGate.WaitAsync(cancellationToken);
+        try
+        {
+            await provider.RegisterMarketBrowserAsync(core, cancellationToken);
+        }
+        finally
+        {
+            _operationGate.Release();
+        }
+    }
 
     internal async Task<SkinMarketAccount?> RefreshAsync(CancellationToken cancellationToken = default)
     {

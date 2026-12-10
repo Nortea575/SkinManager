@@ -467,7 +467,6 @@ internal static class Beta2UiChecks
             Path.Combine(managerRoot, "preview-profile"),
             readRuntimeStatusOnLoad: false,
             codexInstanceService: fakeInstances,
-            skinMarketClientFactory: MarketUiChecks.CreateReviewClientFactory(ayanamiBytes),
             startupPreferencesService: startupPreferences);
         var manualLaunchCalls = 0;
         var manualApplyCalls = 0;
@@ -487,7 +486,6 @@ internal static class Beta2UiChecks
             pollInterval: TimeSpan.FromMilliseconds(5)));
 
         SettingsWindow? settings = null;
-        SkinMarketWindow? market = null;
         SupportAuthorWindow? support = null;
         InstancesWindow? instances = null;
         UpdatesWindow? updates = null;
@@ -524,17 +522,6 @@ internal static class Beta2UiChecks
             managerStartupCheckBox.IsChecked = true;
             Require(startupRun.IsEnabled() && applyStartupCheckBox.IsChecked == true && applyStartupCheckBox.IsEnabled,
                 "重新开启管理器自启后恢复第二项生效条件");
-
-            Find<Button>(window, "MarketEntryButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            market = await WaitForWindowAsync<SkinMarketWindow>("打开本地 fixture 市场窗口");
-            await WaitUntilAsync(() => market.Rows.Count == 1 && market.IsCatalogVisible, "本地市场目录加载");
-            await WaitUntilAsync(() => market.Opacity >= 0.999 &&
-                                      market.Rows.Count == 1 &&
-                                      market.Rows[0].HasThumbnail &&
-                                      !market.Rows[0].IsThumbnailLoading,
-                "市场窗口淡入与 Ayanami 封面缩略图稳定");
-            await SaveWindowScreenshotAsync(market,
-                Path.Combine(screenshotDirectory, "皮肤市场-夜间-说明.png"));
 
             Find<MenuItem>(window, "SupportAuthorButton").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             support = await WaitForWindowAsync<SupportAuthorWindow>("打开提出建议面板");
@@ -618,7 +605,7 @@ internal static class Beta2UiChecks
             var browserHeight = browser.ActualHeight;
             var browserOpacity = browser.Opacity;
             AppThemeService.SetMode(AppThemeMode.Day);
-            var openWindows = new Window[] { window, market, settings, support, instances, updates, confirmation };
+            var openWindows = new Window[] { window, settings, support, instances, updates, confirmation };
             foreach (var openWindow in openWindows)
             {
                 openWindow.UpdateLayout();
@@ -697,7 +684,6 @@ internal static class Beta2UiChecks
                 settings.AppearanceModeBox.IsDropDownOpen = false;
                 settings.Close();
             }
-            market?.Close();
             support?.Close();
             instances?.Close();
             updates?.Close();

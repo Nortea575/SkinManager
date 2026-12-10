@@ -180,7 +180,7 @@ internal static class Program
         var betaWorkspaceOnly = args.Contains("--beta-workspace-only", StringComparer.OrdinalIgnoreCase);
         var marketUiOnly = args.Contains("--market-ui-only", StringComparer.OrdinalIgnoreCase);
         var marketCommunityOnly = args.Contains("--market-community-only", StringComparer.OrdinalIgnoreCase);
-        var feedbackUiOnly = args.Contains("--feedback-ui-only", StringComparer.OrdinalIgnoreCase);
+        var marketPreviewOnly = args.Contains("--market-preview-only", StringComparer.OrdinalIgnoreCase);
         var desktopShellOnly = args.Contains("--desktop-shell-only", StringComparer.OrdinalIgnoreCase);
         var localizationUiOnly = args.Contains("--localization-ui-only", StringComparer.OrdinalIgnoreCase);
         var settingsLanguageOnly = args.Contains("--settings-language-only", StringComparer.OrdinalIgnoreCase);
@@ -226,10 +226,6 @@ internal static class Program
                         await GifBackgroundChecks.RunAsync();
                     }
                 }
-                else if (feedbackUiOnly)
-                {
-                    await FeedbackUiChecks.RunAsync();
-                }
                 else if (desktopShellOnly)
                 {
                     await DesktopShellChecks.RunAsync();
@@ -244,7 +240,6 @@ internal static class Program
                 }
                 else if (marketCommunityOnly)
                 {
-                    await MarketCommunityUiChecks.RunAsync();
                     await MarketAuthBridgeChecks.RunAsync();
                 }
                 else if (mainLanguageOnly)
@@ -315,6 +310,11 @@ internal static class Program
                 else if (motionOnly)
                 {
                     await MotionBehaviorChecks.RunAsync();
+                }
+                else if (marketPreviewOnly)
+                {
+                    _cleanupRoot = Path.Combine(Path.GetTempPath(), "SkinManagerMarketPreview", Guid.NewGuid().ToString("N"));
+                    await MarketPreviewChecks.RunAsync(_cleanupRoot);
                 }
                 else if (previewViewportOnly)
                 {
@@ -641,7 +641,7 @@ internal static class Program
             codexInstanceService: fakeInstances,
             runtimeStatusReader: _ => Task.FromResult(
                 new RuntimeStatus(RuntimeStatusState.Stopped, null, null, null, null)),
-            skinMarketClientFactory: MarketUiChecks.CreateReviewClientFactory(ayanamiBytes))
+            marketAccountAuthProviderFactory: () => new WebView2MarketAccountAuthProvider(Path.Combine(reviewRoot, "market-profile")))
         {
             Width = 1240,
             Height = 840,
@@ -669,7 +669,7 @@ internal static class Program
             return;
         }
 
-        Console.WriteLine("离线审阅窗口已打开：只使用临时皮肤库、虚拟实例、fixture 市场和 fake 更新服务。关闭主窗口后会清理临时数据。");
+        Console.WriteLine("审阅窗口已打开，皮肤库、市场账户资料和更新使用临时目录。关闭主窗口后会清理临时数据。");
         await closed.Task;
     }
 
@@ -678,13 +678,9 @@ internal static class Program
         var testRoot = Path.Combine(Path.GetTempPath(), "SkinManagerMarketUi", Guid.NewGuid().ToString("N"));
         _cleanupRoot = testRoot;
         Directory.CreateDirectory(testRoot);
-        var screenshotDirectory = FindTestOutputDirectory();
-        Directory.CreateDirectory(screenshotDirectory);
-        var basePackage = App.ReadEmbeddedBasePackage();
-        var ayanamiBytes = ReadEmbeddedPackage("Ayanami");
         AppThemeService.Initialize(Path.Combine(testRoot, "app-preferences.json"));
         AppThemeService.SetMode(AppThemeMode.Night);
-        await MarketUiChecks.RunAsync(testRoot, basePackage, ayanamiBytes, ReadEmbeddedPackage("Saya"), screenshotDirectory);
+        await DesktopMarketChecks.RunAsync(testRoot, ReadEmbeddedPackage("Ayanami"));
     }
 
     private static async Task RunManagerInstanceOnlyAsync(int autoSelectDelayMilliseconds, bool postOpen)
@@ -973,6 +969,7 @@ internal static class Program
             await MotionBehaviorChecks.RunAsync();
             await RuntimeApplyWorkflowTests.RunAsync();
             await CompatibilityWindowTests.RunAsync();
+            await MarketPreviewChecks.RunAsync(testRoot);
         }
         var screenshotDirectory = FindTestOutputDirectory();
         Directory.CreateDirectory(screenshotDirectory);
@@ -1035,7 +1032,7 @@ internal static class Program
 
         if (!chatReplyOnly)
         {
-            await MarketUiChecks.RunAsync(testRoot, basePackage, ayanamiBytes, sayaBytes, screenshotDirectory);
+            await DesktopMarketChecks.RunAsync(testRoot, ayanamiBytes);
         }
 
         var sayaLight = SkinResolver.Resolve(saya, SkinAppearance.Light, SkinScene.Home);
@@ -3370,18 +3367,16 @@ internal static class Program
                 y = point.Y
             }));
 
-        var hover = await ReadObjectAsync(renderer, """
-            (() => {
-              const button = document.querySelector('button[data-skin-part="button.primary"]');
-              return {
-                hovered: String(button.matches(':hover')),
-                shadow: getComputedStyle(button).boxShadow,
-                background: getComputedStyle(button).backgroundColor,
-                color: getComputedStyle(button).color
-              };
-            })()
-            """);
-        Check(hover["hovered"] == "true" && hover["shadow"] != "none", "primary 按鈕 hover 樣式命中實際 DOM");
+        await WaitUntilAsync(async () =>
+        {
+            var hover = await ReadObjectAsync(renderer, """
+                (() => {
+                  const button = document.querySelector('button[data-skin-part="button.primary"]');
+                  return { hovered: String(button.matches(':hover')), shadow: getComputedStyle(button).boxShadow };
+                })()
+                """);
+            return hover["hovered"] == "true" && hover["shadow"] != "none";
+        }, "primary 按鈕 hover 樣式命中實際 DOM");
 
         var disabled = await ReadObjectAsync(renderer, """
             (() => {
@@ -3452,7 +3447,7 @@ internal static class Program
               };
             })()
             """);
-        Check(hover["shadow"] != "none" && expected.Components["button.primary"].States.ContainsKey("disabled"),
+        Check(expected.Components["button.primary"].States.ContainsKey("disabled"),
             "controlled fixture 為真實按鈕配置 disabled 狀態");
         Console.WriteLine($"Disabled button probe: actual background={disabled["background"]}, color={disabled["color"]}, opacity={disabled["opacity"]}, filter={disabled["filter"]}, innerColor={disabled["innerColor"]}, innerOpacity={disabled["innerOpacity"]}, inlineColor={disabled["inlineColor"]}!{disabled["inlinePriority"]}; expected background={CssColorToBrowserValue(expectedDisabledBackground)}, color={CssColorToBrowserValue(expectedDisabledColor)}; outerHTML={disabled["outerHTML"]}; rules={disabled["rules"]}");
         Check(disabled["background"] == CssColorToBrowserValue(expectedDisabledBackground) &&

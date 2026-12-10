@@ -29,7 +29,9 @@ internal sealed class WebView2MarketAccountAuthProvider : IMarketAccountAuthProv
     private readonly string _userDataFolder;
     private readonly string _sessionPath;
     private readonly byte[] _sessionEntropy;
+    private Task<CoreWebView2Environment>? _environment;
     private Task<BrowserSession>? _browserSession;
+    private CoreWebView2? _marketBrowser;
     private volatile string? _verifiedCookieHeader;
     private MarketAccountWindow? _loginWindow;
     private MarketAccountWindow? _portalWindow;
@@ -100,9 +102,12 @@ internal sealed class WebView2MarketAccountAuthProvider : IMarketAccountAuthProv
         }
     }
 
-    public async Task<string?> ReadCurrentCookieHeaderAsync() => _browserSession is { } session
-        ? await ReadBrowserCookieHeaderAsync(await session)
-        : ReadCookieHeader();
+    public async Task<string?> ReadCurrentCookieHeaderAsync()
+    {
+        if (_marketBrowser is { } market)
+            return await ReadBrowserCookieHeaderAsync(market.CookieManager);
+        return _browserSession is { } session ? await ReadBrowserCookieHeaderAsync(await session) : ReadCookieHeader();
+    }
 
     public async Task<string?> OpenAsync(Window owner, Uri startUri, CancellationToken cancellationToken = default)
     {
@@ -114,11 +119,13 @@ internal sealed class WebView2MarketAccountAuthProvider : IMarketAccountAuthProv
             throw new InvalidOperationException(AppLocalization.Get("账号窗口只允许打开本站登录或注册页面。"));
         owner.Dispatcher.VerifyAccess();
 
-        var browser = await GetBrowserSessionAsync();
+        var environment = _marketBrowser is null
+            ? (await GetBrowserSessionAsync()).Environment
+            : await GetEnvironmentAsync();
         cancellationToken.ThrowIfCancellationRequested();
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        var window = new MarketAccountWindow(browser.Environment, startUri) { Owner = owner };
+        var window = new MarketAccountWindow(environment, startUri) { Owner = owner };
         _loginWindow = window;
         window.Show();
         using var cancellation = cancellationToken.Register(() =>
@@ -206,9 +213,8 @@ internal sealed class WebView2MarketAccountAuthProvider : IMarketAccountAuthProv
 
     public async Task ClearBrowserCookiesAsync(CancellationToken cancellationToken = default)
     {
-        if (_browserSession is null && !Directory.Exists(Path.Combine(_userDataFolder, "EBWebView"))) return;
-        var browser = await GetBrowserSessionAsync();
-        var core = browser.Controller.CoreWebView2;
+        if (_marketBrowser is null && _browserSession is null && !Directory.Exists(Path.Combine(_userDataFolder, "EBWebView"))) return;
+        var core = _marketBrowser ?? (await GetBrowserSessionAsync()).Controller.CoreWebView2;
         var url = SkinMarketClient.SiteOrigin.AbsoluteUri;
         var cookies = await core.CookieManager.GetCookiesAsync(url);
         cancellationToken.ThrowIfCancellationRequested();
@@ -245,29 +251,42 @@ internal sealed class WebView2MarketAccountAuthProvider : IMarketAccountAuthProv
         }
     }
 
+    internal async Task<CoreWebView2Environment> GetEnvironmentAsync()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var environment = _environment ??= CoreWebView2Environment.CreateAsync(userDataFolder: _userDataFolder);
+        try
+        {
+            return await environment;
+        }
+        catch
+        {
+            if (ReferenceEquals(_environment, environment)) _environment = null;
+            throw;
+        }
+    }
+
+    internal async Task RegisterMarketBrowserAsync(CoreWebView2 core, CancellationToken cancellationToken)
+    {
+        await SeedVerifiedCookieAsync(core.CookieManager);
+        cancellationToken.ThrowIfCancellationRequested();
+        _marketBrowser = core;
+    }
+
+    internal void UnregisterMarketBrowser(CoreWebView2 core)
+    {
+        if (ReferenceEquals(_marketBrowser, core)) _marketBrowser = null;
+    }
+
     private async Task<BrowserSession> CreateBrowserSessionAsync()
     {
-        Directory.CreateDirectory(_userDataFolder);
-        var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: _userDataFolder);
+        var environment = await GetEnvironmentAsync();
         var controller = await environment.CreateCoreWebView2ControllerAsync(MessageOnlyWindow);
         try
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
             var browser = new BrowserSession(environment, controller);
-            // WebView2 session cookies can disappear when the browser process exits. Only seed them from a verified restore.
-            if (await ReadBrowserCookieHeaderAsync(browser) is null && _verifiedCookieHeader is { } restored)
-            {
-                var manager = controller.CoreWebView2.CookieManager;
-                foreach (var part in restored.Split("; "))
-                {
-                    var separator = part.IndexOf('=');
-                    var name = part[..separator];
-                    if (!IsSessionCookie(name)) continue;
-                    var cookie = manager.CreateCookie(name, part[(separator + 1)..], SkinMarketClient.SiteOrigin.Host, "/");
-                    cookie.IsSecure = true;
-                    cookie.IsHttpOnly = true;
-                    manager.AddOrUpdateCookie(cookie);
-                }
-            }
+            await SeedVerifiedCookieAsync(controller.CoreWebView2.CookieManager);
             return browser;
         }
         catch
@@ -277,9 +296,29 @@ internal sealed class WebView2MarketAccountAuthProvider : IMarketAccountAuthProv
         }
     }
 
-    private static async Task<string?> ReadBrowserCookieHeaderAsync(BrowserSession browser)
+    private async Task SeedVerifiedCookieAsync(CoreWebView2CookieManager manager)
     {
-        var cookies = await browser.Controller.CoreWebView2.CookieManager.GetCookiesAsync(SkinMarketClient.SiteOrigin.AbsoluteUri);
+        if (await ReadBrowserCookieHeaderAsync(manager) is not null || _verifiedCookieHeader is not { } restored)
+            return;
+
+        foreach (var part in restored.Split("; "))
+        {
+            var separator = part.IndexOf('=');
+            var name = part[..separator];
+            if (!IsSessionCookie(name)) continue;
+            var cookie = manager.CreateCookie(name, part[(separator + 1)..], SkinMarketClient.SiteOrigin.Host, "/");
+            cookie.IsSecure = true;
+            cookie.IsHttpOnly = true;
+            manager.AddOrUpdateCookie(cookie);
+        }
+    }
+
+    private static Task<string?> ReadBrowserCookieHeaderAsync(BrowserSession browser) =>
+        ReadBrowserCookieHeaderAsync(browser.Controller.CoreWebView2.CookieManager);
+
+    private static async Task<string?> ReadBrowserCookieHeaderAsync(CoreWebView2CookieManager manager)
+    {
+        var cookies = await manager.GetCookiesAsync(SkinMarketClient.SiteOrigin.AbsoluteUri);
         return BuildCookieHeader(cookies.Select(cookie => (cookie.Name, cookie.Value)));
     }
 

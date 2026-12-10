@@ -260,6 +260,11 @@ public sealed partial class SkinMarketClient : IDisposable
         ArgumentNullException.ThrowIfNull(managerVersion);
         ThrowIfDisposed();
 
+        if (!item.DownloadAvailable)
+        {
+            throw new InvalidDataException(AppLocalization.Get("该皮肤已暂停下载。"));
+        }
+
         if (item.Size is <= 0 or > MaxDownloadBytes)
         {
             throw new InvalidDataException(AppLocalization.Get("市场皮肤包大小无效或超过 64 MB 上限。"));
@@ -567,7 +572,7 @@ public sealed partial class SkinMarketClient : IDisposable
         return source;
     }
 
-    private static SkinMarketItem ReadItem(JsonElement element)
+    private static SkinMarketItem ReadItem(JsonElement element, bool requireDownloadAvailability = false)
     {
         var id = RequiredString(element, "id", 64);
         if (!SkinIdPattern().IsMatch(id))
@@ -612,7 +617,10 @@ public sealed partial class SkinMarketClient : IDisposable
             OptionalInt32(element, "commentCount"),
             OptionalBoolean(element, "likedByMe"),
             ReadDownloadCount(element),
-            availableAppearances);
+            availableAppearances,
+            requireDownloadAvailability
+                ? RequiredBoolean(element, "downloadAvailable")
+                : !element.TryGetProperty("downloadAvailable", out _) || OptionalBoolean(element, "downloadAvailable"));
     }
 
     private static IReadOnlyList<string> ReadV2Appearances(JsonElement element)

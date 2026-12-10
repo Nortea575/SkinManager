@@ -197,7 +197,7 @@ internal static class BetaWorkspaceChecks
                 return window.ActualWidth >= 959 && window.ActualHeight >= 639 &&
                        Find<Grid>(window, "PreviewViewport").ActualHeight > 0;
             }, "主窗口最小 960×640 尺寸完成布局");
-            var entryNames = new[] { "TopAnnouncementButton", "TopSuggestionsButton", "MarketEntryButton",
+            var entryNames = new[] { "TopSuggestionsButton", "MarketEntryButton", "PersonalCenterEntryButton",
                 "TopUpdatesButton", "TopSettingsButton" };
             var entryBounds = entryNames.Select(name => GetBounds(window, Find<Button>(window, name))).ToArray();
             Require(entryNames.All(name => Find<Button>(window, name).IsVisible) &&
@@ -208,8 +208,8 @@ internal static class BetaWorkspaceChecks
                 "默认多菜单各独立顶栏入口在最小窗口内完整且互不重叠");
             var appActions = Find<Button>(window, "AppMenuButton").ContextMenu.Items.OfType<MenuItem>().ToArray();
             Require(appActions.Select(item => item.Name).SequenceEqual(
-                    ["SettingsEntryButton", "UpdateEntryButton", "AnnouncementButton", "SupportAuthorButton"]),
-                "应用菜单保留设置、更新、公告和提出建议入口");
+                    ["SettingsEntryButton", "UpdateEntryButton", "SupportAuthorButton"]),
+                "应用菜单保留设置、更新和提出建议入口");
             Require(Find<Button>(window, "SelectRuntimeTargetButton").IsVisible,
                 "连接区保留‘选择窗口’入口");
             await Program.SaveManagerWindowScreenshotAsync(
@@ -417,7 +417,7 @@ internal static class BetaWorkspaceChecks
             Require(!moreAppActions.IsVisible && newSkin.IsVisible &&
                     AutomationProperties.GetName(importSkin) == "Import skin" &&
                     AutomationProperties.GetName(folders) == "Folders" &&
-                    AutomationProperties.GetName(Find<Button>(window, "TopAnnouncementButton")) == "Announcement",
+                    AutomationProperties.GetName(Find<Button>(window, "MarketEntryButton")) == "Open skin market",
                 "切换回多菜单后各独立入口和辅助名称使用英文");
 
             Find<TabControl>(settings, "SettingsTabs").SelectedItem = Find<TabItem>(settings, "CompatibilityTab");
