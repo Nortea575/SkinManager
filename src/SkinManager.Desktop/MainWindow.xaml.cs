@@ -216,7 +216,7 @@ public partial class MainWindow : Window
                 _updateCoordinator.PropertyChanged -= UpdateCoordinator_PropertyChanged;
                 _updateCoordinator.Dispose();
             }
-            _skinMarketWindow?.Close();
+            _skinMarketWindow?.ClosePermanently();
             _settingsWindow?.Close();
             _supportAuthorWindow?.Close();
             if (_marketAccountSession is { } accountSession)
@@ -801,6 +801,13 @@ public partial class MainWindow : Window
         if (_runtimeOperationInProgress || _isBusy || _isEditing)
             return null;
 
+        if (_skinMarketWindow is { } hidden)
+        {
+            hidden.Show();
+            hidden.Activate();
+            return hidden;
+        }
+
         var accountSession = GetMarketAccountSession();
         if (accountSession.AuthProvider is not WebView2MarketAccountAuthProvider authProvider)
             throw new InvalidOperationException(AppLocalization.Get("皮肤市场需要 WebView2 账号配置。"));
@@ -810,7 +817,7 @@ public partial class MainWindow : Window
             authProvider,
             UpdateCoordinator.ReadCurrentVersion(),
             SaveMarketPackageAsync,
-            id => _store.GetCatalog().FirstOrDefault(entry => entry.Id.Equals(id, StringComparison.OrdinalIgnoreCase))?.Version,
+            _store,
             OpenNativeMarketPreviewAsync)
         {
             Owner = this

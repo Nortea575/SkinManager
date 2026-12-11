@@ -1,9 +1,11 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
 using SkinManager.Market;
 
@@ -18,35 +20,47 @@ internal partial class DesktopMarketWindow : Window
     private readonly WebView2MarketAccountAuthProvider _authProvider;
     private readonly Version _managerVersion;
     private readonly Func<SkinPackage, Task<bool>> _installPackage;
-    private readonly Func<string, string?> _readInstalledVersion;
+    private readonly SkinStore _store;
     private readonly Func<Window, string, CancellationToken, Task> _openPreview;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly TaskCompletionSource<CoreWebView2> _browserReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private CoreWebView2? _browser;
+    private IReadOnlyList<SkinCatalogEntry>? _installedCatalog;
+    private readonly Dictionary<string, string> _installedVersions = new(StringComparer.OrdinalIgnoreCase);
     private CancellationTokenSource? _installCancellation;
     private DirectoryInfo? _submissionFolder;
     private string? _observedCookie;
+    private ulong? _navigationId;
     private bool _synchronizingAccount;
+    private bool _checkReopenedAccount;
+    private int _installedStatusDirty;
+    private bool _hasLoadedPage;
+    private bool _browserDisposed;
+    private bool _browserFailed;
+    private bool _closePermanently;
     private bool _working;
     private bool _closing;
     private bool _savingPackage;
 
     internal DesktopMarketWindow(MarketAccountSession accountSession, WebView2MarketAccountAuthProvider authProvider,
-        Version managerVersion, Func<SkinPackage, Task<bool>> installPackage, Func<string, string?> readInstalledVersion,
+        Version managerVersion, Func<SkinPackage, Task<bool>> installPackage, SkinStore store,
         Func<Window, string, CancellationToken, Task> openPreview)
     {
         _accountSession = accountSession;
         _authProvider = authProvider;
         _managerVersion = managerVersion;
         _installPackage = installPackage;
-        _readInstalledVersion = readInstalledVersion;
+        _store = store;
         _openPreview = openPreview;
 
         InitializeComponent();
         Icon = App.ReadApplicationIcon();
         WindowMotion.Attach(this, animateWindow: false, animateClose: false);
         Loaded += InitializeBrowser;
-        Closing += (_, e) => e.Cancel = _savingPackage;
+        Closing += WindowClosing;
         Closed += DisposeBrowser;
+        IsVisibleChanged += WindowVisibilityChanged;
+        _store.CatalogChanged += CatalogChanged;
     }
 
     private SkinMarketClient Client => _accountSession.Client;
@@ -63,6 +77,7 @@ internal partial class DesktopMarketWindow : Window
             cancellationToken.ThrowIfCancellationRequested();
 
             var core = MarketBrowser.CoreWebView2;
+            _browser = core;
             await _accountSession.RegisterMarketBrowserAsync(_authProvider, core, cancellationToken);
             _observedCookie = _authProvider.ReadCookieHeader();
             core.Settings.AreDevToolsEnabled = false;
@@ -85,7 +100,11 @@ internal partial class DesktopMarketWindow : Window
         {
             _browserReady.TrySetCanceled();
             if (!_closing)
+            {
+                _browserFailed = true;
+                ReleaseBrowser();
                 SetStatus("皮肤市场无法打开：{0}", isError: true, exception.Message);
+            }
         }
     }
 
@@ -93,7 +112,10 @@ internal partial class DesktopMarketWindow : Window
     {
         if (Uri.TryCreate(e.Uri, UriKind.Absolute, out var uri) &&
             MarketAccountNavigationPolicy.IsSameOrigin(uri, SkinMarketClient.SiteOrigin))
+        {
+            _navigationId = e.NavigationId;
             return;
+        }
 
         e.Cancel = true;
         if (uri is not null && e.IsUserInitiated && !e.IsRedirected)
@@ -102,6 +124,9 @@ internal partial class DesktopMarketWindow : Window
 
     private async void NavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
     {
+        if (_navigationId == e.NavigationId)
+            _navigationId = null;
+
         if (!_working && e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled)
         {
             if (e.IsSuccess)
@@ -110,22 +135,39 @@ internal partial class DesktopMarketWindow : Window
                 SetStatus("皮肤市场无法打开：{0}", isError: true, e.WebErrorStatus);
         }
 
-        if (!e.IsSuccess || _synchronizingAccount || _closing)
+        if (!e.IsSuccess)
+            return;
+
+        _hasLoadedPage = true;
+        SendInstalledStatusChanged();
+        await SynchronizeAccountAsync();
+    }
+
+    private async Task SynchronizeAccountAsync()
+    {
+        if (!IsVisible || _synchronizingAccount || _closing || _browserFailed || !_hasLoadedPage)
             return;
 
         _synchronizingAccount = true;
         var cancellationToken = _lifetime.Token;
         try
         {
-            var cookie = await _authProvider.ReadCurrentCookieHeaderAsync();
-            cancellationToken.ThrowIfCancellationRequested();
-            if (cookie != _observedCookie)
+            do
             {
-                await _accountSession.RefreshAsync(cancellationToken);
-                _observedCookie = cookie;
-            }
+                var reloadIfChanged = _checkReopenedAccount;
+                _checkReopenedAccount = false;
+                var cookie = await _authProvider.ReadCurrentCookieHeaderAsync();
+                cancellationToken.ThrowIfCancellationRequested();
+                if (cookie != _observedCookie)
+                {
+                    await _accountSession.RefreshAsync(cancellationToken);
+                    _observedCookie = cookie;
+                    if (reloadIfChanged && IsVisible && _navigationId is null)
+                        _browser?.Reload();
+                }
+            } while (_checkReopenedAccount && IsVisible);
         }
-        catch (OperationCanceledException) when (_closing)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
         }
         catch (Exception exception)
@@ -167,25 +209,64 @@ internal partial class DesktopMarketWindow : Window
         }
     }
 
-    private void ProcessFailed(object? sender, CoreWebView2ProcessFailedEventArgs e) =>
+    private void ProcessFailed(object? sender, CoreWebView2ProcessFailedEventArgs e)
+    {
+        if (e.ProcessFailedKind is not (CoreWebView2ProcessFailedKind.BrowserProcessExited or CoreWebView2ProcessFailedKind.RenderProcessExited))
+            return;
+
+        _browserFailed = true;
+        _lifetime.Cancel();
+        NavigationBar.IsEnabled = false;
         SetStatus("皮肤市场页面意外关闭，请重新打开后重试。", isError: true);
+        if (!IsVisible)
+            _ = Dispatcher.BeginInvoke(ClosePermanently);
+    }
 
     private async void WebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
-        if (_working || _closing || !DesktopMarketBridge.TryReadMessage(e.Source,
-                MarketBrowser.CoreWebView2.Source, e.WebMessageAsJson, out var action, out var slug))
+        if (_closing || _browserFailed || _browser is not { } core)
             return;
 
-        if (action == "install")
-            await InstallAsync(slug);
+        var request = DesktopMarketBridge.ReadMessage(e.Source, core.Source, e.WebMessageAsJson);
+        if (request is DesktopMarketBridge.InstalledStatusRequest installedStatus)
+        {
+            if (!IsVisible)
+            {
+                Interlocked.Exchange(ref _installedStatusDirty, 1);
+                return;
+            }
+
+            try
+            {
+                var versions = GetInstalledVersions();
+                core.PostWebMessageAsJson(JsonSerializer.Serialize(new
+                {
+                    version = 1,
+                    action = DesktopMarketBridge.InstalledStatusAction,
+                    requestId = installedStatus.RequestId,
+                    installed = installedStatus.Items.Select(item => versions.GetValueOrDefault(item.Slug) == item.Version).ToArray()
+                }));
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                Debug.WriteLine(exception);
+            }
+            return;
+        }
+
+        if (!IsVisible || _working || request is not DesktopMarketBridge.SkinRequest skin)
+            return;
+
+        if (skin.Action == "install")
+            await InstallAsync(skin.Slug);
         else
         {
             _working = true;
             try
             {
-                await _openPreview(this, slug, _lifetime.Token);
+                await _openPreview(this, skin.Slug, _lifetime.Token);
             }
-            catch (OperationCanceledException) when (_closing)
+            catch (OperationCanceledException) when (_closing || _browserFailed)
             {
             }
             catch (Exception exception)
@@ -300,7 +381,7 @@ internal partial class DesktopMarketWindow : Window
             SetStatus("该皮肤已暂停下载。", isError: true);
         else if (!SkinMarketClient.IsManagerCompatible(item, _managerVersion, out var reason))
             SetStatus("{0}", isError: true, reason);
-        else if (_readInstalledVersion(item.Id) == item.Version)
+        else if (GetInstalledVersions().GetValueOrDefault(item.Id) == item.Version)
             SetStatus("此版本已安装。");
         else
             return true;
@@ -308,8 +389,49 @@ internal partial class DesktopMarketWindow : Window
         return false;
     }
 
+    private Dictionary<string, string> GetInstalledVersions()
+    {
+        var catalog = _store.GetCatalog();
+        if (!ReferenceEquals(_installedCatalog, catalog))
+        {
+            _installedVersions.Clear();
+            foreach (var entry in catalog)
+                _installedVersions.TryAdd(entry.Id, entry.Version);
+            _installedCatalog = catalog;
+        }
+
+        return _installedVersions;
+    }
+
+    private void CatalogChanged(object? sender, EventArgs e)
+    {
+        if (Interlocked.Exchange(ref _installedStatusDirty, 1) == 0)
+            _ = Dispatcher.InvokeAsync(SendInstalledStatusChanged, DispatcherPriority.Background);
+    }
+
+    private void SendInstalledStatusChanged()
+    {
+        if (Volatile.Read(ref _installedStatusDirty) == 0 || !IsVisible || _closing || _browserFailed ||
+            _navigationId is not null || _browser is not { } core)
+            return;
+
+        try
+        {
+            if (DesktopMarketBridge.IsMarketPage(core.Source) && Interlocked.Exchange(ref _installedStatusDirty, 0) != 0)
+                core.PostWebMessageAsJson(DesktopMarketBridge.InstalledStatusChangedMessage);
+        }
+        catch (Exception exception) when (exception is COMException or InvalidOperationException)
+        {
+            Interlocked.Exchange(ref _installedStatusDirty, 1);
+            Debug.WriteLine(exception);
+        }
+    }
+
     internal async Task OpenFeedbackAsync()
     {
+        if (_browserFailed)
+            return;
+
         try
         {
             var core = await _browserReady.Task.WaitAsync(_lifetime.Token);
@@ -323,6 +445,9 @@ internal partial class DesktopMarketWindow : Window
 
     internal async Task OpenSubmissionAsync(Action<string> exportSelectedSkin)
     {
+        if (_browserFailed)
+            return;
+
         if (_working)
         {
             SetStatus("请在当前市场操作完成后再打开投稿。", isError: true);
@@ -357,7 +482,7 @@ internal partial class DesktopMarketWindow : Window
             temporaryFolder = null;
             SetStatus("已选中本地皮肤 ZIP。请检查网站表单后提交。");
         }
-        catch (OperationCanceledException) when (_closing || _browserReady.Task.IsCanceled)
+        catch (OperationCanceledException) when (_closing || _browserFailed || _browserReady.Task.IsCanceled)
         {
         }
         catch (Exception exception)
@@ -444,12 +569,78 @@ internal partial class DesktopMarketWindow : Window
         StatusBar.Visibility = Visibility.Visible;
     }
 
+    private void WindowClosing(object? sender, CancelEventArgs e)
+    {
+        if (_closePermanently)
+            return;
+
+        if (_savingPackage)
+        {
+            e.Cancel = true;
+            return;
+        }
+
+        if (_working || !_hasLoadedPage || _browserFailed || _navigationId is not null || !IsVisible || _browser is not { } core)
+            return;
+
+        e.Cancel = true;
+        Hide();
+        _ = SuspendBrowserAsync(core);
+    }
+
+    private async Task SuspendBrowserAsync(CoreWebView2 core)
+    {
+        await Dispatcher.Yield(DispatcherPriority.Background);
+        if (IsVisible || _closing || _browserFailed)
+            return;
+
+        try
+        {
+            await core.TrySuspendAsync();
+        }
+        catch (Exception exception) when (exception is COMException or InvalidOperationException)
+        {
+            Debug.WriteLine(exception);
+        }
+    }
+
+    private async void WindowVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (IsVisible && _hasLoadedPage)
+        {
+            _checkReopenedAccount = true;
+            SendInstalledStatusChanged();
+            await SynchronizeAccountAsync();
+        }
+    }
+
+    internal void ClosePermanently()
+    {
+        if (_closing)
+            return;
+
+        _closePermanently = true;
+        Close();
+    }
+
     private void DisposeBrowser(object? sender, EventArgs e)
     {
         _closing = true;
         _lifetime.Cancel();
         _browserReady.TrySetCanceled();
-        if (MarketBrowser.CoreWebView2 is { } core)
+        _store.CatalogChanged -= CatalogChanged;
+        ReleaseBrowser();
+        _submissionFolder?.Delete(recursive: true);
+        _lifetime.Dispose();
+    }
+
+    private void ReleaseBrowser()
+    {
+        if (_browserDisposed)
+            return;
+
+        _browserDisposed = true;
+        if (_browser is { } core)
         {
             _authProvider.UnregisterMarketBrowser(core);
             core.NavigationStarting -= NavigationStarting;
@@ -458,10 +649,9 @@ internal partial class DesktopMarketWindow : Window
             core.NewWindowRequested -= NewWindowRequested;
             core.WebMessageReceived -= WebMessageReceived;
             core.ProcessFailed -= ProcessFailed;
+            _browser = null;
         }
 
         MarketBrowser.Dispose();
-        _submissionFolder?.Delete(recursive: true);
-        _lifetime.Dispose();
     }
 }

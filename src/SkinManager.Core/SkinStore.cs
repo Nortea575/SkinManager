@@ -19,6 +19,7 @@ public sealed class SkinStore
     public string DataDirectory { get; }
     public string SkinsDirectory { get; }
     public string? LastLoadWarning { get; private set; }
+    public event EventHandler? CatalogChanged;
 
     public void Initialize()
     {
@@ -99,6 +100,8 @@ public sealed class SkinStore
         {
             _catalog = null;
         }
+
+        CatalogChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private IReadOnlyList<SkinCatalogEntry> ReadCatalog()
@@ -227,6 +230,8 @@ public sealed class SkinStore
             _catalog = null;
             CommitPackage(package, replaceExisting);
         }
+
+        CatalogChanged?.Invoke(this, EventArgs.Empty);
     }
 
     public void Delete(string id)
@@ -245,6 +250,8 @@ public sealed class SkinStore
                 File.Delete(directory);
             }
         }
+
+        CatalogChanged?.Invoke(this, EventArgs.Empty);
     }
 
     public void ExportZip(string id, string destinationPath, bool overwriteExisting = false)

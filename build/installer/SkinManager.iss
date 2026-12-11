@@ -1,5 +1,5 @@
 #ifndef ProductVersion
-  #define ProductVersion "2.2.0"
+  #define ProductVersion "2.3.0"
 #endif
 #ifndef PublishRoot
   #define PublishRoot "..\..\artifacts\publish\installer-stage"
@@ -33,6 +33,7 @@ SetupIconFile=..\..\assets\icons\SkinManager.ico
 UninstallDisplayIcon={app}\SkinManager.exe
 WizardStyle=modern
 Compression=lzma2
+LZMAUseSeparateProcess=yes
 SolidCompression=yes
 CloseApplications=yes
 RestartApplications=no

@@ -36,19 +36,33 @@ internal static class DesktopMarketChecks
         Check(!Directory.Exists(Path.Combine(profile, "EBWebView")) && session.Account?.DisplayName == "Fixture",
             "Saved account is verified and check-in starts without WebView2");
 
-        string? installedVersion = null;
+        var store = new SkinStore(Path.Combine(testRoot, "desktop-market-skins"));
+        store.Initialize();
+        store.Save(package, replaceExisting: false);
         string? previewed = null;
+        var previewCancelled = false;
         var window = new DesktopMarketWindow(session, provider, new Version(2, 2, 0), installed =>
         {
             Check(installed.Id == package.Id && installed.Version == package.Version, "Install passes the validated package to the library");
-            installedVersion = installed.Version;
+            store.Save(installed, replaceExisting: false);
             return Task.FromResult(true);
-        }, _ => installedVersion, (_, slug, _) =>
+        }, store, async (_, slug, cancellationToken) =>
         {
             previewed = slug;
-            return Task.CompletedTask;
+            if (slug == "cancel-preview")
+            {
+                try
+                {
+                    await Task.Delay(Timeout.Infinite, cancellationToken);
+                }
+                finally
+                {
+                    previewCancelled = cancellationToken.IsCancellationRequested;
+                }
+            }
         });
         var view = (WebView2)window.FindName("MarketBrowser");
+        var catalogLoads = 0;
         var firstDocument = new TaskCompletionSource<CoreWebView2>(TaskCreationOptions.RunContinuationsAsynchronously);
         view.CoreWebView2InitializationCompleted += (_, result) =>
         {
@@ -76,7 +90,10 @@ internal static class DesktopMarketChecks
             core.NavigationCompleted += (_, e) =>
             {
                 if (e.IsSuccess && core.Source == "https://ancimen.top/market?desktop=1")
+                {
+                    catalogLoads++;
                     firstDocument.TrySetResult(core);
+                }
             };
         };
 
@@ -90,13 +107,49 @@ internal static class DesktopMarketChecks
             Check(await provider.ReadCurrentCookieHeaderAsync() == MarketFixture.Cookie,
                 "Market WebView receives the restored shared profile cookie");
             Check(await core.ExecuteScriptAsync("""
-                window.skinManagerDesktop.version === 1 && Object.isFrozen(window.skinManagerDesktop) &&
+                window.skinManagerDesktop.version === 1 && window.skinManagerDesktop.installedStatus === true &&
+                Object.isFrozen(window.skinManagerDesktop) &&
                 Object.getOwnPropertyDescriptor(window, 'skinManagerDesktop').writable === false &&
                 document.querySelector('iframe').contentWindow.skinManagerDesktop === undefined
                 """) == "true", "Bridge marker is immutable and only injected in the top-level page");
 
             handler.ReleaseCheckIn.SetResult();
             await checkIn;
+            await core.ExecuteScriptAsync("""
+                window.fixtureChanges = 0;
+                window.chrome.webview.addEventListener('message', event => {
+                    if (event.data.action === 'installed-status-changed') window.fixtureChanges++;
+                });
+                """);
+            var requestedVersions = new[]
+            {
+                new { slug = package.Id.ToUpperInvariant(), version = package.Version },
+                new { slug = package.Id, version = package.Version + "-other" },
+                new { slug = "missing-skin", version = package.Version }
+            };
+            var nativeRequests = handler.Requests.Count;
+            Check(await ReadInstalledStatusAsync(core, requestedVersions) == "[true,false,false]",
+                "Before clicking, installed status matches IDs and exact versions in request order");
+            var catalog = store.GetCatalog();
+            var manifestPath = Path.Combine(store.SkinsDirectory, package.Id, "skin.json");
+            var manifest = File.ReadAllBytes(manifestPath);
+            File.Delete(manifestPath);
+            try
+            {
+                Check(await ReadInstalledStatusAsync(core, requestedVersions) == "[true,false,false]" &&
+                      ReferenceEquals(catalog, store.GetCatalog()) && handler.Requests.Count == nativeRequests,
+                    "Repeated status queries reuse the catalog snapshot without reading skin files or calling the site API");
+            }
+            finally
+            {
+                File.WriteAllBytes(manifestPath, manifest);
+            }
+
+            store.Delete(package.Id);
+            await WaitForScriptAsync(core, "window.fixtureChanges", "1");
+            Check(await ReadInstalledStatusAsync(core, requestedVersions) == "[false,false,false]",
+                "Deleting a local package invalidates installed status on the visible catalog");
+
             await core.ExecuteScriptAsync($$"""
                 document.querySelector('iframe').contentWindow.chrome.webview.postMessage({version:1, action:'preview', slug:'{{package.Id}}'});
                 window.chrome.webview.postMessage({version:1, action:'preview', slug:'next-skin'});
@@ -117,8 +170,43 @@ internal static class DesktopMarketChecks
                 window.chrome.webview.postMessage({version:1, action:'install', slug:'{{package.Id}}'});
                 window.chrome.webview.postMessage({version:1, action:'install', slug:'{{package.Id}}'});
                 """);
-            await WaitUntilAsync(() => installedVersion == package.Version);
-            Check(handler.Downloads == 1, "A duplicate install message shares one operation");
+            await WaitForScriptAsync(core, "window.fixtureChanges", "2");
+            Check(handler.Downloads == 1 && await ReadInstalledStatusAsync(core, requestedVersions) == "[true,false,false]",
+                "A duplicate install message downloads once and successful installation updates status");
+
+            window.Close();
+            await WaitUntilAsync(() => !window.IsVisible && core.IsSuspended);
+            store.Delete(package.Id);
+            await Task.Run(() => store.Save(package, replaceExisting: false));
+            store.Delete(package.Id);
+            Check(await provider.ReadCurrentCookieHeaderAsync() == MarketFixture.Cookie && core.IsSuspended &&
+                  ReadHiddenController(provider) is null,
+                "Hidden library changes and shared cookie reads leave the existing WebView suspended");
+
+            var requestsBeforeReopen = handler.Requests.Count;
+            window.Show();
+            await WaitUntilAsync(() => !core.IsSuspended);
+            await WaitForScriptAsync(core, "window.fixtureChanges", "3");
+            Check(ReferenceEquals(core, view.CoreWebView2) && catalogLoads == 1 && handler.Requests.Count == requestsBeforeReopen &&
+                  await ReadInstalledStatusAsync(core, requestedVersions) == "[false,false,false]",
+                "Reopening the same document resumes it and delivers one notification for all hidden changes");
+
+            window.Close();
+            await WaitUntilAsync(() => core.IsSuspended);
+            await session.SignOutAsync();
+            Check(core.IsSuspended && ReadHiddenController(provider) is null,
+                "Shared sign-out updates the profile without waking or creating a market WebView");
+            window.Show();
+            await WaitUntilAsync(() => catalogLoads == 2);
+            Check(ReferenceEquals(core, view.CoreWebView2) && await core.ExecuteScriptAsync("window.fixtureChanges") == "null" &&
+                  await provider.ReadCurrentCookieHeaderAsync() is null,
+                "An account change reloads the page in the same WebView on reopen");
+
+            var accountCookie = core.CookieManager.CreateCookie("__Host-Ancimen.Session", "desktop-market-fixture", "ancimen.top", "/");
+            accountCookie.IsSecure = true;
+            accountCookie.IsHttpOnly = true;
+            core.CookieManager.AddOrUpdateCookie(accountCookie);
+            await session.RefreshAsync();
 
             await window.OpenSubmissionAsync(path =>
             {
@@ -132,10 +220,32 @@ internal static class DesktopMarketChecks
             await window.OpenFeedbackAsync();
             await WaitUntilAsync(() => core.Source == "https://ancimen.top/market/feedback");
             Check(core.Source == "https://ancimen.top/market/feedback", "Feedback stays in the shared market WebView");
+
+            store.Save(package, replaceExisting: false);
+            var detailUri = $"https://ancimen.top/market/{package.Id}";
+            var detailLoaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            core.NavigationCompleted += (_, e) =>
+            {
+                if (e.IsSuccess && core.Source == detailUri)
+                    detailLoaded.TrySetResult();
+            };
+            core.Navigate(detailUri);
+            await detailLoaded.Task.WaitAsync(TimeSpan.FromSeconds(8));
+            Check(await ReadInstalledStatusAsync(core, requestedVersions[..1]) == "[true]",
+                "The real market detail WebView reports its own exact installed version before a click");
+
+            core.Navigate("https://ancimen.top/market?desktop=1");
+            await WaitUntilAsync(() => catalogLoads == 3);
+            await core.ExecuteScriptAsync("""
+                window.chrome.webview.postMessage({version:1, action:'preview', slug:'cancel-preview'});
+                """);
+            await WaitUntilAsync(() => previewed == "cancel-preview");
+            window.Close();
+            await WaitUntilAsync(() => previewCancelled);
         }
         finally
         {
-            window.Close();
+            window.ClosePermanently();
             handler.ReleaseCheckIn.TrySetResult();
         }
 
@@ -150,7 +260,7 @@ internal static class DesktopMarketChecks
         }
         Check(submittedPath is not null && !File.Exists(submittedPath) && browserDisposed &&
               ReadHiddenController(provider) is null && await provider.ReadCurrentCookieHeaderAsync() == MarketFixture.Cookie,
-            "Closing releases the market WebView and submission ZIP while retaining account sign-in");
+            "Closing during an active preview cancels it and releases the WebView and ZIP while retaining account sign-in");
     }
 
     private static void VerifyMessageBoundary()
@@ -158,9 +268,8 @@ internal static class DesktopMarketChecks
         const string valid = """{"version":1,"action":"install","slug":"saya"}""";
         const string market = "https://ancimen.top/market?desktop=1";
         const string detail = "https://ancimen.top/market/saya";
-        Check(DesktopMarketBridge.TryReadMessage(market, market, valid, out var action, out var slug) &&
-              action == "install" && slug == "saya" &&
-              DesktopMarketBridge.TryReadMessage(detail, detail, valid, out _, out _),
+        Check(DesktopMarketBridge.ReadMessage(market, market, valid) is DesktopMarketBridge.SkinRequest { Action: "install", Slug: "saya" } &&
+              DesktopMarketBridge.ReadMessage(detail, detail, valid) is DesktopMarketBridge.SkinRequest,
             "Desktop bridge accepts the current catalog and matching market details");
         foreach (var (source, current, json) in new[]
         {
@@ -171,7 +280,62 @@ internal static class DesktopMarketChecks
             (market, market, valid.Replace("install", "submit", StringComparison.Ordinal)),
             (market, market, valid.Replace("1", "2", StringComparison.Ordinal)), (market, market, "{")
         })
-            Check(!DesktopMarketBridge.TryReadMessage(source, current, json, out _, out _), "Bridge ignored an invalid web message");
+            Check(DesktopMarketBridge.ReadMessage(source, current, json) is null, "Bridge ignored an invalid web message");
+
+        const string status = """
+            {"version":1,"action":"installed-status","requestId":"3a896c5d-622c-431a-b650-b2c910a523af","items":[{"slug":"saya","version":"1.0.0"}]}
+            """;
+        Check(DesktopMarketBridge.ReadMessage(market, market, status) is DesktopMarketBridge.InstalledStatusRequest { Items.Length: 1 } &&
+              DesktopMarketBridge.ReadMessage(detail, detail, status) is DesktopMarketBridge.InstalledStatusRequest,
+            "Installed status accepts only bounded requests on the current catalog or matching detail");
+        var multiItemStatus = status.Replace("""{"slug":"saya","version":"1.0.0"}""",
+            """{"slug":"saya","version":"1.0.0"},{"slug":"saya","version":"1.0.1"}""", StringComparison.Ordinal);
+        Check(DesktopMarketBridge.ReadMessage(market, market, multiItemStatus) is DesktopMarketBridge.InstalledStatusRequest { Items.Length: 2 } &&
+              DesktopMarketBridge.ReadMessage(detail, detail, multiItemStatus) is null &&
+              DesktopMarketBridge.ReadMessage(detail, market, status) is null,
+            "Only the current catalog may batch status queries and a previous document cannot query it");
+        foreach (var path in new[] { "/market/submit", "/market/SUBMISSIONS", "/market/feedback", "/market/saya/preview", "/market/other", "/account" })
+        {
+            var source = $"https://ancimen.top{path}";
+            Check(DesktopMarketBridge.ReadMessage(source, source, status) is null, $"Installed status rejected {path}");
+        }
+
+        foreach (var json in new[]
+        {
+            status.Replace("3a896c5d-622c-431a-b650-b2c910a523af", "bad", StringComparison.Ordinal),
+            status.Replace("saya", "../saya", StringComparison.Ordinal),
+            status.Replace("1.0.0", new string('0', 129), StringComparison.Ordinal),
+            status.Replace("{\"slug\":\"saya\",\"version\":\"1.0.0\"}", string.Join(',', Enumerable.Repeat("""{"slug":"saya","version":"1.0.0"}""", 33)), StringComparison.Ordinal),
+            status + new string(' ', 8192)
+        })
+            Check(DesktopMarketBridge.ReadMessage(market, market, json) is null, "Installed status rejected a malformed or oversized payload");
+    }
+
+    private static async Task<string> ReadInstalledStatusAsync(CoreWebView2 core, object items)
+    {
+        var requestId = Guid.NewGuid().ToString("D");
+        var request = JsonSerializer.Serialize(new { version = 1, action = "installed-status", requestId, items });
+        await core.ExecuteScriptAsync($$"""
+            window.fixtureReply = null;
+            window.chrome.webview.addEventListener('message', function readStatus(event) {
+                if (event.data.version !== 1 || event.data.action !== 'installed-status' || event.data.requestId !== '{{requestId}}') return;
+                window.chrome.webview.removeEventListener('message', readStatus);
+                window.fixtureReply = event.data.installed;
+            });
+            window.chrome.webview.postMessage({{request}});
+            """);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        string reply;
+        while ((reply = await core.ExecuteScriptAsync("window.fixtureReply")) == "null")
+            await Task.Delay(25, timeout.Token);
+        return reply;
+    }
+
+    private static async Task WaitForScriptAsync(CoreWebView2 core, string script, string expected)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        while (await core.ExecuteScriptAsync(script) != expected)
+            await Task.Delay(25, timeout.Token);
     }
 
     private static void VerifyExternalAccountNavigation()

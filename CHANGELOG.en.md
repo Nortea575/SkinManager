@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3.0 · 2026-12-11
+
+- The skin market marks matching local versions as **Installed** in grid, list, and detail views. Installing or removing a skin updates the current page.
+- Reopening an idle market window returns to the same page. The market pauses rendering while hidden.
+- Setup can upgrade an existing installation in place, keeping its installation folder, skin library, and preferences.
+
 ## 2.2.0 · 2026-12-11
 
 - Open the skin market in SkinManager to browse the website in list or grid view, read pinned announcements, submit skins, and send feedback. The market and Personal Center share one sign-in.
