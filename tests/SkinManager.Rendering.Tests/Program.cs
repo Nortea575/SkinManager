@@ -9,6 +9,25 @@ var ayanamiDirectory = Path.Combine(AppContext.BaseDirectory, "skin", "ayanami")
 var package = SkinPackageReader.ReadFolder(ayanamiDirectory);
 var runtimeScript = SkinRuntimeCompiler.BuildRuntimeScript(package);
 GifRuntimeChecks.Run();
+foreach (var extension in new[] { "mp4", "webm" })
+{
+    var file = $"loop.{extension}";
+    var bytes = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "fixtures", "videos", file));
+    var draft = SkinDraft.CreateNew("video-preview", "Video preview");
+    draft.SetBackgroundImage(bytes, file);
+    var videoPackage = draft.BuildPackage();
+    using var runtime = JsonDocument.Parse(ExtractRuntimePackage(SkinRuntimeCompiler.BuildRuntimeScript(videoPackage)));
+    var resource = runtime.RootElement.GetProperty("images").EnumerateObject().Single();
+    Require(resource.Value.GetString() == $"data:video/{extension};base64,{Convert.ToBase64String(bytes)}",
+        $"Embedded {extension} uses the correct MIME type and unmodified video stream.");
+    foreach (var theme in runtime.RootElement.GetProperty("styles").EnumerateObject())
+    foreach (var scene in theme.Value.EnumerateObject())
+    {
+        var background = scene.Value.GetProperty("background");
+        Require(background.GetProperty("isVideo").GetBoolean() && background.GetProperty("imageUrl").GetString() == resource.Name,
+            $"Every {extension} scene reuses the same video key.");
+    }
+}
 var sayaPackage = SkinPackageReader.ReadFolder(Path.Combine(AppContext.BaseDirectory, "skin", "saya"));
 var changedAppearanceScripts = new Dictionary<string, string>();
 foreach (var (sample, authored, other) in new[]

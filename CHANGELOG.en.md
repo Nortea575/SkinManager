@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.4.0 · 2026-12-14
+
+- Create local skins with MP4 (H.264) or WebM (VP8 or VP9) videos. Backgrounds loop silently and support position, brightness, and opacity adjustments. The limit is 32 MB per file. The skin market does not yet accept video packages.
+- Select **Wallpaper Engine** next to **Skin Market** to scan your Steam libraries or a folder of your choice. SkinManager reads each project's project.json file.
+- Find and organize recognized wallpapers in custom folders on the new **Wallpaper Engine** tab. Organizing them leaves the original files in place. Wallpaper Engine projects cannot yet be applied to Codex.
+
 ## 2.3.0 · 2026-12-11
 
 - The skin market marks matching local versions as **Installed** in grid, list, and detail views. Installing or removing a skin updates the current page.

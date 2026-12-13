@@ -1019,9 +1019,9 @@ public partial class SkinEditorView : UserControl
         ? CaptureSnapshot()
         : snapshot with { Manifest = Draft.Manifest.DeepClone().AsObject() };
 
-    private void PushUndoSnapshot(JsonObject? manifest = null)
+    private void PushUndoSnapshot(EditorSnapshot? previous = null)
     {
-        _undo.Push(CaptureSnapshot(manifest));
+        _undo.Push(previous ?? CaptureSnapshot());
         if (_undo.Count > 40)
         {
             var keepNewest = _undo.Take(40).Reverse().ToArray();
@@ -1152,11 +1152,12 @@ public partial class SkinEditorView : UserControl
             return;
         }
 
-        var hasImage = !string.IsNullOrWhiteSpace(ReadString(Draft.Manifest["background"] as JsonObject, "image"));
+        var path = ReadString(Draft.Manifest["background"] as JsonObject, "image");
+        var isVideo = SkinPackageReader.IsSupportedVideoPath(path);
         LocalizedUiText.SetText(CreationBackgroundPathText,
-            hasImage ? "已选择背景图片" : "可拖入 PNG、JPG 或 GIF，也可使用纯色背景");
+            isVideo ? "已选择背景视频，将静音循环播放" : path is not null ? "已选择背景图片" : "PNG、JPG、GIF、MP4 或 WebM，单个文件不超过 32 MB");
         LocalizedUiText.SetToolTip(CreationBackgroundPathText,
-            hasImage ? "背景图片已添加，可调整背景明暗与位置。" : "可拖入 PNG、JPG 或 GIF，也可使用纯色背景");
+            path is not null && !isVideo ? "背景图片已添加，可调整背景明暗与位置。" : "视频支持 H.264 编码的 MP4 和 VP8 或 VP9 编码的 WebM，自动静音循环播放。");
     }
 
     private void UpdateBackgroundImageLabels(string? imagePath = null)
@@ -1167,10 +1168,11 @@ public partial class SkinEditorView : UserControl
         }
 
         imagePath ??= ReadString(GetScopedObject("background"), "image");
-        var fallback = SelectedScope == "base" ? "未选择背景图" : "沿用基础背景图";
-        var tooltipFallback = SelectedScope == "base" ? "未选择背景图" : "当前范围未覆盖图片，将沿用基础背景图";
         if (imagePath is null)
         {
+            var usesVideo = SkinPackageReader.IsSupportedVideoPath(ReadString(Draft.Manifest["background"] as JsonObject, "image"));
+            var fallback = SelectedScope == "base" ? "未选择背景素材" : usesVideo ? "沿用基础背景视频" : "沿用基础背景图";
+            var tooltipFallback = SelectedScope != "base" && !usesVideo ? "当前范围未覆盖图片，将沿用基础背景图" : fallback;
             LocalizedUiText.SetText(BackgroundImagePathText, fallback);
             LocalizedUiText.SetToolTip(BackgroundImagePathText, tooltipFallback);
             return;
@@ -1243,8 +1245,8 @@ public partial class SkinEditorView : UserControl
 
         var dialog = new OpenFileDialog
         {
-            Title = AppLocalization.Get("选择背景图片"),
-            Filter = AppLocalization.Get("图片文件|*.png;*.jpg;*.jpeg;*.gif|所有文件|*.*"),
+            Title = AppLocalization.Get("选择图片或视频"),
+            Filter = AppLocalization.Get("图片和视频|*.png;*.jpg;*.jpeg;*.gif;*.mp4;*.webm|视频文件|*.mp4;*.webm|图片文件|*.png;*.jpg;*.jpeg;*.gif|所有文件|*.*"),
             CheckFileExists = true,
             Multiselect = false
         };
@@ -1284,13 +1286,20 @@ public partial class SkinEditorView : UserControl
             var info = new FileInfo(path);
             if (info.Length == 0 || info.Length > SkinPackageReader.MaxSingleFileBytes)
             {
-                throw new InvalidDataException(AppLocalization.Get("背景图片不能为空或超过单文件大小上限（32 MB）。"));
+                throw new InvalidDataException(AppLocalization.Get(info.Length > 0 && SkinPackageReader.IsSupportedVideoPath(path)
+                    ? "视频超过 32 MB。请截短视频或降低码率后重试。"
+                    : "背景素材为空或超过单文件大小上限（32 MB）。"));
             }
 
             var bytes = File.ReadAllBytes(path);
-            _ = PreviewImageCropper.ReadDimensions(bytes);
-            PushUndoSnapshot();
+            if (SkinPackageReader.IsSupportedImagePath(path))
+            {
+                _ = PreviewImageCropper.ReadDimensions(bytes);
+            }
+
+            var before = CaptureSnapshot();
             SetBackgroundImageInScope(bytes, Path.GetFileName(path));
+            PushUndoSnapshot(before);
             _redo.Clear();
             PruneDraftResources();
             _loading = true;
@@ -1305,7 +1314,7 @@ public partial class SkinEditorView : UserControl
             ClearValidationError();
             DraftChanged?.Invoke(this, new SkinEditorChangedEventArgs(resourcesChanged: true));
         }
-        catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)
+        catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or NotSupportedException or FormatException)
         {
             SetValidationError(exception.Message);
         }
@@ -1323,7 +1332,7 @@ public partial class SkinEditorView : UserControl
         var rootImagePath = ReadString(rootBackground, "image");
         Draft.SetBackgroundImage(bytes, originalName);
         var imagePath = ReadString(Draft.Manifest["background"] as JsonObject, "image")
-            ?? throw new InvalidDataException(AppLocalization.Get("无法保存背景图资源路径。"));
+            ?? throw new InvalidDataException(AppLocalization.Get("无法保存背景素材路径。"));
         if (rootImagePath is null)
         {
             RemoveNode(Draft.Manifest, ["background", "image"]);
@@ -1534,7 +1543,7 @@ public partial class SkinEditorView : UserControl
         EndColorPickerSession();
         if (changed)
         {
-            PushUndoSnapshot(originalManifest);
+            PushUndoSnapshot(CaptureSnapshot(originalManifest));
             _redo.Clear();
             UpdateHistoryControls();
             UpdateDirtyState();

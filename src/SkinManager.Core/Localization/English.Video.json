@@ -1,0 +1,21 @@
+{
+  "背景素材": "Background media",
+  "素材透明度（%）": "Media transparency (%)",
+  "背景素材为空或超过单文件大小上限（32 MB）。": "The background file is empty or exceeds the 32 MB limit.",
+  "背景素材名称必须是单个包内文件名。": "The background asset must have a single filename inside the package.",
+  "背景素材只支持 PNG、JPG、JPEG、GIF、MP4 或 WebM。": "Choose a PNG, JPG, JPEG, GIF, MP4, or WebM background.",
+  "皮肤包只能包含 skin.json 和 PNG、JPG、JPEG、GIF、MP4、WebM 素材。": "A skin package can contain only skin.json and PNG, JPG, JPEG, GIF, MP4, or WebM files.",
+  "皮肤包缺少背景素材“{0}”。": "The skin package is missing the background file “{0}”.",
+  "视频文件必须是 MP4 或 WebM。": "The video must be an MP4 or WebM file.",
+  "视频尺寸无效或过大。": "The video dimensions are invalid or too large.",
+  "不是有效的 MP4 文件头。": "The MP4 header is invalid.",
+  "MP4 缺少影片信息或媒体数据。": "The MP4 file is missing movie metadata or media data.",
+  "MP4 需要有效的 H.264 视频轨道。": "MP4 files require a valid H.264 video track.",
+  "MP4 数据块不完整。": "The MP4 file contains an incomplete box.",
+  "不是有效的 WebM 文件头。": "The WebM header is invalid.",
+  "WebM 缺少完整的媒体段。": "The WebM file is missing a complete segment.",
+  "WebM 需要有效的 VP8 或 VP9 视频轨道。": "WebM files require a valid VP8 or VP9 video track.",
+  "WebM 缺少视频帧。": "The WebM file contains no video frames.",
+  "WebM 数据块不完整。": "The WebM file contains an incomplete element.",
+  "WebM 整数字段无效。": "The WebM file contains an invalid integer field."
+}

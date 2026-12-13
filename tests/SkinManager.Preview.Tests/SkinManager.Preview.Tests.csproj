@@ -10,6 +10,9 @@
     <RootNamespace>SkinManager.Preview.Tests</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <Content Include="..\fixtures\videos\loop.*"
+             Link="fixtures\videos\%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\fixtures\images\transparent-animation.gif"
              Link="fixtures\images\transparent-animation.gif"
              CopyToOutputDirectory="PreserveNewest" />

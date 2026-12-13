@@ -205,8 +205,8 @@ public sealed partial class SkinMarketClient
         var package = SkinPackageReader.ReadZipBytes(packageBytes);
         var minimumVersion = MinimumManagerVersionForPackage(draft.MinimumManagerVersion,
             package.Files.Keys, package.Definition.FormatVersion);
-        if (!HasSubmissionBackground(package))
-            throw new InvalidDataException(AppLocalization.Get("市场投稿要求皮肤包含可用的背景图片。"));
+        if (SubmissionBackgroundIssue(package) is { } issue)
+            throw new InvalidDataException(AppLocalization.Get(issue));
 
         var form = await ReadFormAsync("/market/submit", "/market/submit", session, timeout.Token).ConfigureAwait(false);
         using var contents = BuildNativePost(form);

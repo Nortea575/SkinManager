@@ -106,11 +106,11 @@ public static class SkinDefinitionCatalog
     private static readonly SkinFieldDefinition[] BackgroundPropertyDefinitionArray =
     [
         new("color", SkinValueKind.Color, "背景底色", DefaultValue: "#F7F9FC", EditorKind: SkinEditorFieldKind.Color, EditorDefaultVisible: true, AllowNoneText: true),
-        new("image", SkinValueKind.String, "背景图片", EditorKind: SkinEditorFieldKind.Unsupported),
+        new("image", SkinValueKind.String, "背景素材", EditorKind: SkinEditorFieldKind.Unsupported),
         new("fit", SkinValueKind.String, "背景适配", EditorKind: SkinEditorFieldKind.Unsupported),
         new("focusX", SkinValueKind.Ratio, "水平焦点位置（%）", "%", "50", SkinEditorFieldKind.Number, SkinFieldDisplayTransform.PositionPercent, EditorDefaultVisible: true),
         new("focusY", SkinValueKind.Ratio, "垂直焦点位置（%）", "%", "50", SkinEditorFieldKind.Number, SkinFieldDisplayTransform.PositionPercent, EditorDefaultVisible: true),
-        new("opacity", SkinValueKind.Ratio, "图片透明度（%）", "%", "0", SkinEditorFieldKind.Number, SkinFieldDisplayTransform.TransparencyPercent, EditorDefaultVisible: true),
+        new("opacity", SkinValueKind.Ratio, "素材透明度（%）", "%", "0", SkinEditorFieldKind.Number, SkinFieldDisplayTransform.TransparencyPercent, EditorDefaultVisible: true),
         new("overlayColor", SkinValueKind.Color, "覆盖层颜色", DefaultValue: "#000000", EditorKind: SkinEditorFieldKind.Color, EditorDefaultVisible: true, AllowNoneText: true),
         new("overlayOpacity", SkinValueKind.Ratio, "覆盖层透明度（%）", "%", "100", SkinEditorFieldKind.Number, SkinFieldDisplayTransform.TransparencyPercent, EditorDefaultVisible: true)
     ];

@@ -1,5 +1,6 @@
 using System.IO;
 using System.Globalization;
+using System.Net.Http.Headers;
 using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
@@ -103,6 +104,7 @@ public sealed class ThemePreviewRenderer : IDisposable
     private long _displayRequestSequence;
     private ResolvedSkin? _currentResolvedSkin;
     private bool _isShowingOriginalImage;
+    private string? _currentVideoUri;
     private MarketImage? _marketImage;
     private MarketImage? _pendingMarketImage;
     private TaskCompletionSource<bool>? _marketImageDecoded;
@@ -121,6 +123,7 @@ public sealed class ThemePreviewRenderer : IDisposable
     public int BlockedExternalNavigationRequests { get; private set; }
     public ResolvedSkin? CurrentResolvedSkin => _currentResolvedSkin;
     public bool IsShowingOriginalImage => _isShowingOriginalImage;
+    internal bool HasVideoPlaybackError { get; private set; }
     public bool IsCurrentPackageReady(SkinPackage package)
     {
         ArgumentNullException.ThrowIfNull(package);
@@ -128,6 +131,7 @@ public sealed class ThemePreviewRenderer : IDisposable
     }
 
     public event EventHandler? CurrentResolvedSkinChanged;
+    public event EventHandler? VideoPlaybackFailed;
     public event EventHandler<PreviewComponentSelectedEventArgs>? ComponentSelected;
     public event EventHandler<PreviewBackgroundFocusEventArgs>? BackgroundFocusChanged;
     public List<string> ServedResourcePaths { get; } = [];
@@ -255,7 +259,7 @@ public sealed class ThemePreviewRenderer : IDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(imagePath);
         ThrowIfDisposed();
 
-        if (!SkinPackageReader.IsSupportedImagePath(imagePath) || !IsSafePackagePath(imagePath))
+        if (!SkinPackageReader.IsSupportedBackgroundPath(imagePath) || !IsSafePackagePath(imagePath))
         {
             return false;
         }
@@ -282,23 +286,34 @@ public sealed class ThemePreviewRenderer : IDisposable
 
             ResumeIfSuspended(core);
             var imageUri = $"https://{PreviewDocumentBuilder.PreviewHost}/{document.Generation}/skin/{PreviewDocumentBuilder.EncodeRelativePath(imagePath)}";
-            var script = """
+            var isVideo = SkinPackageReader.IsSupportedVideoPath(imagePath);
+            SetVideoSource(isVideo ? imageUri : null);
+            var script = $$"""
                 (() => {
-                  const imageUri = __ORIGINAL_IMAGE_URI__;
+                  const imageUri = {{JsonSerializer.Serialize(imageUri)}};
                   const root = document.documentElement;
                   const body = document.body;
                   root.style.cssText = "width:100%;height:100%;overflow:hidden;background:transparent;";
-                  body.replaceChildren();
                   body.style.cssText = "margin:0;width:100vw;height:100vh;overflow:hidden;display:grid;place-items:center;background:transparent;";
+                  const background = window.__SKIN_MANAGER_NATIVE_FILL__.background;
+                  if ({{JsonSerializer.Serialize(isVideo)}}) {
+                    for (const child of [...body.children]) {
+                      if (child.id !== "skin-manager-background") child.remove();
+                    }
+                    background.sync({ isVideo: true, imageUrl: imageUri, fit: "contain", color: "transparent" });
+                    document.querySelector("#skin-manager-background video").id = "skin-manager-original-image";
+                    return;
+                  }
+                  background.remove();
+                  body.replaceChildren();
                   const image = document.createElement("img");
                   image.id = "skin-manager-original-image";
-                  image.alt = __ORIGINAL_IMAGE_ALT__;
+                  image.alt = {{JsonSerializer.Serialize(AppLocalization.Get("皮肤背景原图"))}};
                   image.src = imageUri;
                   image.style.cssText = "display:block;width:100%;height:100%;max-width:100%;max-height:100%;object-fit:contain;";
                   body.appendChild(image);
                 })();
-                """.Replace("__ORIGINAL_IMAGE_URI__", JsonSerializer.Serialize(imageUri), StringComparison.Ordinal)
-                .Replace("__ORIGINAL_IMAGE_ALT__", JsonSerializer.Serialize(AppLocalization.Get("皮肤背景原图")), StringComparison.Ordinal);
+                """;
             await _previewFrame!.ExecuteScriptAsync(script);
             if (!IsLatestDisplayRequest(requestSequence))
             {
@@ -579,6 +594,7 @@ public sealed class ThemePreviewRenderer : IDisposable
             var previousDocument = _currentDocument;
             var clearPreviousBackgroundPositionMode = _currentDocumentReady && previousDocument is not null && _backgroundPositionMode;
             _currentDocument = requestedDocument;
+            SetVideoSource(null);
             _marketImage = null;
             _currentDocumentReady = false;
             SetCurrentResolvedSkin(null);
@@ -721,6 +737,7 @@ public sealed class ThemePreviewRenderer : IDisposable
 
         var payload = NativeSkinStyleBuilder.Build(resolvedSkin, imageUrl);
         if (!isCurrent()) return;
+        SetVideoSource(payload.Background?.IsVideo == true ? imageUrl : null);
         await frame.ExecuteScriptAsync(NativeSkinStyleBuilder.BuildApplyScript(payload));
         if (!isCurrent()) return;
         await frame.ExecuteScriptAsync(BuildBackgroundPositionScript(_backgroundPositionMode, document.Generation));
@@ -865,12 +882,14 @@ public sealed class ThemePreviewRenderer : IDisposable
               if (!mode) {
                 mode = window[key] = { enabled: false, generation: "", active: null, installed: false };
                 mode.backgroundUrl = (image) => {
+                  if (image instanceof HTMLVideoElement) return image.src;
                   const value = getComputedStyle(image).backgroundImage.trim();
                   const match = /^url\((?:"([^"]+)"|'([^']+)'|([^)]*))\)$/.exec(value);
                   return (match?.[1] || match?.[2] || match?.[3] || "").trim();
                 };
                 mode.readFocus = (image) => {
-                  const value = getComputedStyle(image).backgroundPosition || image.style.backgroundPosition;
+                  const style = getComputedStyle(image);
+                  const value = image instanceof HTMLVideoElement ? style.objectPosition : style.backgroundPosition;
                   const axes = value.trim().split(/\s+/);
                   const readAxis = (part, axis) => {
                     if (/^-?(?:\d+\.?\d*|\.\d+)%$/.test(part)) return Number.parseFloat(part) / 100;
@@ -888,25 +907,33 @@ public sealed class ThemePreviewRenderer : IDisposable
                 mode.measure = async (image, expectedUrl) => {
                   const url = mode.backgroundUrl(image);
                   if (!url || url !== expectedUrl) return null;
-                  const probe = new Image();
-                  probe.src = url;
-                  try {
-                    if (!(probe.complete && probe.naturalWidth > 0)) await probe.decode();
-                  } catch {
-                    return null;
+                  const isVideo = image instanceof HTMLVideoElement;
+                  let naturalWidth = image.videoWidth;
+                  let naturalHeight = image.videoHeight;
+                  if (!isVideo) {
+                    const probe = new Image();
+                    probe.src = url;
+                    try {
+                      if (!(probe.complete && probe.naturalWidth > 0)) await probe.decode();
+                    } catch {
+                      return null;
+                    }
+                    naturalWidth = probe.naturalWidth;
+                    naturalHeight = probe.naturalHeight;
                   }
-                  if (probe.naturalWidth <= 0 || probe.naturalHeight <= 0 || mode.backgroundUrl(image) !== expectedUrl) return null;
+                  if (naturalWidth <= 0 || naturalHeight <= 0 || mode.backgroundUrl(image) !== expectedUrl) return null;
 
                   const bounds = image.getBoundingClientRect();
                   const viewportWidth = bounds.width;
                   const viewportHeight = bounds.height;
                   if (viewportWidth <= 0 || viewportHeight <= 0) return null;
-                  const size = getComputedStyle(image).backgroundSize.trim().toLowerCase().split(",")[0].trim();
-                  let renderedWidth = probe.naturalWidth;
-                  let renderedHeight = probe.naturalHeight;
+                  const style = getComputedStyle(image);
+                  const size = isVideo ? style.objectFit : style.backgroundSize.trim().toLowerCase().split(",")[0].trim();
+                  let renderedWidth = naturalWidth;
+                  let renderedHeight = naturalHeight;
                   if (size === "cover" || size === "contain") {
-                    const scaleX = viewportWidth / probe.naturalWidth;
-                    const scaleY = viewportHeight / probe.naturalHeight;
+                    const scaleX = viewportWidth / naturalWidth;
+                    const scaleY = viewportHeight / naturalHeight;
                     const scale = size === "cover" ? Math.max(scaleX, scaleY) : Math.min(scaleX, scaleY);
                     renderedWidth *= scale;
                     renderedHeight *= scale;
@@ -924,11 +951,11 @@ public sealed class ThemePreviewRenderer : IDisposable
                       renderedWidth = width;
                       renderedHeight = height;
                     } else if (width !== null) {
-                      const scale = width / probe.naturalWidth;
+                      const scale = width / naturalWidth;
                       renderedWidth = width;
                       renderedHeight *= scale;
                     } else if (height !== null) {
-                      const scale = height / probe.naturalHeight;
+                      const scale = height / naturalHeight;
                       renderedWidth *= scale;
                       renderedHeight = height;
                     }
@@ -946,7 +973,8 @@ public sealed class ThemePreviewRenderer : IDisposable
                   );
                 };
                 mode.apply = (active) => {
-                  active.image.style.backgroundPosition = `${(active.focusX * 100).toFixed(4)}% ${(active.focusY * 100).toFixed(4)}%`;
+                  const property = active.image instanceof HTMLVideoElement ? "objectPosition" : "backgroundPosition";
+                  active.image.style[property] = `${(active.focusX * 100).toFixed(4)}% ${(active.focusY * 100).toFixed(4)}%`;
                 };
                 mode.finish = (phase, force = false) => {
                   const active = mode.active;
@@ -964,7 +992,7 @@ public sealed class ThemePreviewRenderer : IDisposable
                   const layer = mode.layer;
                   if (!layer || event.target !== layer || document.elementFromPoint(event.clientX, event.clientY) !== layer) return;
                   const image = document.querySelector("#skin-manager-background .skin-manager-image");
-                  if (!image || !image.style.backgroundImage) return;
+                  if (!image) return;
                   const imageUrl = mode.backgroundUrl(image);
                   if (!imageUrl) return;
                   const focus = mode.readFocus(image);
@@ -1108,6 +1136,15 @@ public sealed class ThemePreviewRenderer : IDisposable
               if (mode.active && mode.active.image === image) mode.apply(mode.active);
             })()
             """;
+    }
+
+    private void SetVideoSource(string? uri)
+    {
+        if (_currentVideoUri != uri)
+        {
+            _currentVideoUri = uri;
+            HasVideoPlaybackError = false;
+        }
     }
 
     private void SetCurrentResolvedSkin(ResolvedSkin? resolvedSkin)
@@ -1266,7 +1303,8 @@ public sealed class ThemePreviewRenderer : IDisposable
             return;
         }
 
-        args.Response = MakeResponse(bytes, 200, "OK", ContentTypeFor(relativePath));
+        var mediaHeaders = SkinPackageReader.IsSupportedVideoPath(relativePath) ? args.Request.Headers : null;
+        args.Response = MakeResponse(bytes, 200, "OK", ContentTypeFor(relativePath), mediaHeaders);
         ServedResourcePaths.Add(relativePath);
         ServedSkinResourcePaths.Add(relativePath);
         if (Path.GetExtension(relativePath).Equals(".css", StringComparison.OrdinalIgnoreCase))
@@ -1279,14 +1317,40 @@ public sealed class ThemePreviewRenderer : IDisposable
         }
     }
 
-    private CoreWebView2WebResourceResponse MakeResponse(byte[] bytes, int statusCode, string reasonPhrase, string contentType)
+    private CoreWebView2WebResourceResponse MakeResponse(byte[] bytes, int statusCode, string reasonPhrase, string contentType,
+        CoreWebView2HttpRequestHeaders? mediaHeaders = null)
     {
-        var content = new MemoryStream(bytes, writable: false);
-        return _webView.CoreWebView2!.Environment.CreateWebResourceResponse(
-            content,
-            statusCode,
-            reasonPhrase,
-            $"Content-Type: {contentType}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff");
+        var headers = $"Content-Type: {contentType}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff";
+        var offset = 0;
+        var count = bytes.Length;
+        if (mediaHeaders is not null)
+        {
+            headers += "\r\nAccept-Ranges: bytes";
+            if (mediaHeaders.Contains("Range") && RangeHeaderValue.TryParse(mediaHeaders.GetHeader("Range"), out var ranges)
+                && ranges.Unit.Equals("bytes", StringComparison.OrdinalIgnoreCase) && ranges.Ranges.Count == 1)
+            {
+                var range = ranges.Ranges.Single();
+                var start = range.From ?? Math.Max(0, bytes.Length - range.To!.Value);
+                var end = range.From.HasValue && range.To.HasValue
+                    ? Math.Min(bytes.Length - 1, range.To.Value) : bytes.Length - 1;
+                if (start > end)
+                {
+                    (statusCode, reasonPhrase, count) = (416, "Range Not Satisfiable", 0);
+                    headers += $"\r\nContent-Range: bytes */{bytes.Length}";
+                }
+                else
+                {
+                    (statusCode, reasonPhrase) = (206, "Partial Content");
+                    offset = (int)start;
+                    count = (int)(end - start + 1);
+                    headers += $"\r\nContent-Range: bytes {start}-{end}/{bytes.Length}";
+                }
+            }
+            headers += $"\r\nContent-Length: {count}";
+        }
+
+        var content = new MemoryStream(bytes, offset, count, writable: false);
+        return _webView.CoreWebView2!.Environment.CreateWebResourceResponse(content, statusCode, reasonPhrase, headers);
     }
 
     private void Host_NavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs args)
@@ -1378,6 +1442,13 @@ public sealed class ThemePreviewRenderer : IDisposable
         }
 
         var parts = message.Split('|');
+        if (parts.Length == 2 && parts[0] == "skin-manager-video-error" && parts[1] == _currentVideoUri)
+        {
+            HasVideoPlaybackError = true;
+            VideoPlaybackFailed?.Invoke(this, EventArgs.Empty);
+            return;
+        }
+
         if (parts.Length == 4 && parts[0] == "skin-manager-market-image" &&
             parts[1] == document.Generation && parts[2] == _pendingMarketImage?.Id)
         {

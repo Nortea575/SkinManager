@@ -154,22 +154,22 @@
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <StackPanel Margin="1,10,5,8">
                         <TextBlock Text="{local:Loc '从素材开始'}" FontSize="16" FontWeight="SemiBold" />
-                        <TextBlock Text="{local:Loc '选择背景图片，或用纯色开始。'}"
+                        <TextBlock Text="{local:Loc '选择图片、视频或纯色背景。'}"
                                    FontSize="11" Foreground="{DynamicResource SecondaryText}"
                                    TextWrapping="Wrap" Margin="0,3,0,8" />
-                        <TextBlock x:Name="CreationBackgroundPathText" Text="{local:Loc '可拖入 PNG、JPG 或 GIF，也可使用纯色背景'}"
+                        <TextBlock x:Name="CreationBackgroundPathText" Text="{local:Loc 'PNG、JPG、GIF、MP4 或 WebM，单个文件不超过 32 MB'}"
                                    FontSize="11" Foreground="{DynamicResource SecondaryText}"
-                                   TextTrimming="CharacterEllipsis" ToolTip="{local:Loc '可拖入 PNG、JPG 或 GIF，也可使用纯色背景'}"
+                                   TextWrapping="Wrap" ToolTip="{local:Loc '视频支持 H.264 编码的 MP4 和 VP8 或 VP9 编码的 WebM，自动静音循环播放。'}"
                                    Margin="0,0,0,6" />
                         <Border x:Name="BackgroundDropZone" Padding="8" Margin="0,0,0,7"
                                 Background="{DynamicResource PanelSurface}" BorderBrush="{DynamicResource ControlLine}"
                                 BorderThickness="1" CornerRadius="8" AllowDrop="True"
                                 DragOver="BackgroundDropZone_DragOver" Drop="BackgroundDropZone_Drop">
-                            <TextBlock Text="{local:Loc '拖放背景图片到这里'}" FontSize="11" Foreground="{DynamicResource SecondaryText}"
+                            <TextBlock Text="{local:Loc '拖放图片或视频到这里'}" FontSize="11" Foreground="{DynamicResource SecondaryText}"
                                        HorizontalAlignment="Center" TextAlignment="Center" />
                         </Border>
                         <WrapPanel Margin="0,0,0,8">
-                            <Button x:Name="CreationChooseBackgroundButton" Content="{local:Loc '选择图片'}" Padding="9,5"
+                            <Button x:Name="CreationChooseBackgroundButton" Content="{local:Loc '选择图片或视频'}" Padding="9,5"
                                     Click="ChooseBackgroundButton_Click" />
                         <Button x:Name="CreationUseColorButton" Content="{local:Loc '使用纯色'}" Padding="9,5" Margin="5,0,0,0"
                                     Click="CreationUseColorButton_Click" />
@@ -411,12 +411,13 @@
             <TabItem Header="{local:Loc '背景'}">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <StackPanel Margin="1,10,5,8">
-                        <TextBlock Text="{local:Loc '背景图片'}" FontSize="13" FontWeight="SemiBold" />
-                        <TextBlock x:Name="BackgroundImagePathText" Text="{local:Loc '未选择背景图'}"
+                        <TextBlock Text="{local:Loc '背景素材'}" FontSize="13" FontWeight="SemiBold" />
+                        <TextBlock x:Name="BackgroundImagePathText" Text="{local:Loc '未选择背景素材'}"
                                    FontSize="11" Foreground="{DynamicResource SecondaryText}"
                                    TextTrimming="CharacterEllipsis" Margin="0,4,0,8" />
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,13">
-                            <Button Content="{local:Loc '选择图片'}" Padding="10,6" Click="ChooseBackgroundButton_Click" />
+                            <Button Content="{local:Loc '选择图片或视频'}" Padding="10,6" Click="ChooseBackgroundButton_Click"
+                                    ToolTip="{local:Loc '视频支持 H.264 编码的 MP4 和 VP8 或 VP9 编码的 WebM，自动静音循环播放。'}" />
                             <Button x:Name="RemoveBackgroundButton" Content="{local:Loc '移除'}" Padding="10,6"
                                     Margin="6,0,0,0" Click="RemoveBackgroundButton_Click" />
                         </StackPanel>
@@ -426,7 +427,7 @@
                             <ComboBoxItem Content="{local:Loc '覆盖 · cover'}" Tag="cover" />
                             <ComboBoxItem Content="{local:Loc '包含 · contain'}" Tag="contain" />
                         </ComboBox>
-                        <TextBlock Text="{local:Loc '图片位置与透明度'}" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,5" />
+                        <TextBlock Text="{local:Loc '素材位置与透明度'}" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,5" />
                         <TextBlock Text="{local:Loc '透明度和焦点位置都使用 0% 到 100%。留空可恢复皮肤默认值。'}"
                                    FontSize="11" Foreground="{DynamicResource SecondaryText}"
                                    TextWrapping="Wrap" Margin="0,0,0,6" />

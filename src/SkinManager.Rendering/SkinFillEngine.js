@@ -160,10 +160,39 @@ const createSkinBackground = (host) => {
   const activeAttribute = "data-skin-background-active";
   let originalActive = null;
   let background = host.id ? document.getElementById(host.id) : null;
+  let video = null;
+
+  const stopVideo = () => {
+    if (!video) return;
+    document.removeEventListener("visibilitychange", syncPlayback);
+    video.onerror = null;
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
+    video.remove();
+    video = null;
+  };
+
+  const videoFailed = () => {
+    video.style.visibility = "hidden";
+    host.onVideoError?.(video.src);
+  };
+
+  const syncPlayback = () => {
+    const current = video;
+    current.autoplay = !document.hidden;
+    if (document.hidden) current.pause();
+    else current.play().catch((error) => {
+      // A source switch or hiding the window cancels a pending play().
+      if (video === current && error.name !== "AbortError" && !current.error) videoFailed();
+    });
+  };
 
   const sync = (config) => {
     const root = document.documentElement;
     originalActive ??= { value: root.getAttribute(activeAttribute) };
+    const imageUrl = config?.imageUrl ? host.resolveImageUrl(config.imageUrl) : "";
+    if (video && (!config?.isVideo || video.getAttribute("src") !== imageUrl || video.parentElement !== background)) stopVideo();
     if (!config) {
       background?.remove();
       background = null;
@@ -196,22 +225,42 @@ const createSkinBackground = (host) => {
 
     let image = background.querySelector(".skin-manager-image");
     let overlay = background.querySelector(".skin-manager-overlay");
-    const imageUrl = config.imageUrl ? host.resolveImageUrl(config.imageUrl) : "";
     if (imageUrl) {
+      if (config.isVideo && image && image !== video) {
+        image.remove();
+        image = null;
+      }
       if (!image) {
-        image = document.createElement("div");
+        image = document.createElement(config.isVideo ? "video" : "div");
         image.className = "skin-manager-image";
         image.setAttribute("data-skin-manager-owned", "true");
         Object.assign(image.style, { position: "absolute", inset: "0", backgroundRepeat: "no-repeat" });
         background.insertBefore(image, overlay);
+        if (config.isVideo) {
+          video = image;
+          Object.assign(video.style, { width: "100%", height: "100%", pointerEvents: "none" });
+          Object.assign(video, {
+            muted: true, defaultMuted: true, loop: true, playsInline: true,
+            disablePictureInPicture: true, disableRemotePlayback: true, onerror: videoFailed,
+          });
+          video.src = imageUrl;
+          document.addEventListener("visibilitychange", syncPlayback);
+          syncPlayback();
+        }
       }
-      const imageBackground = `url(${JSON.stringify(imageUrl)})`;
-      if (image.style.backgroundImage !== imageBackground) image.style.backgroundImage = imageBackground;
-      image.style.backgroundSize = config.fit || "";
-      image.style.backgroundPosition = config.focusX != null && config.focusY != null
+      const position = config.focusX != null && config.focusY != null
         ? `${config.focusX * 100}% ${config.focusY * 100}%`
         : config.focusX != null ? `${config.focusX * 100}%`
         : config.focusY != null ? `center ${config.focusY * 100}%` : "";
+      if (video) {
+        video.style.objectFit = config.fit || "cover";
+        video.style.objectPosition = position || "center";
+      } else {
+        const imageBackground = `url(${JSON.stringify(imageUrl)})`;
+        if (image.style.backgroundImage !== imageBackground) image.style.backgroundImage = imageBackground;
+        image.style.backgroundSize = config.fit || "";
+        image.style.backgroundPosition = position;
+      }
       image.style.opacity = config.opacity ?? "";
     } else {
       image?.remove();
@@ -233,6 +282,7 @@ const createSkinBackground = (host) => {
   };
 
   const remove = () => {
+    stopVideo();
     background?.remove();
     background = null;
     if (!originalActive) return;

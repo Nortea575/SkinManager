@@ -28,6 +28,10 @@ internal static class FullscreenPreviewChecks
             editorClosePrompt: _ => MessageBoxResult.No)
         {
             ShowInTaskbar = false,
+            Topmost = true,
+            WindowStartupLocation = WindowStartupLocation.Manual,
+            Left = 32,
+            Top = 32,
             Width = 960,
             Height = 640
         };
@@ -173,40 +177,53 @@ internal static class FullscreenPreviewChecks
             window.Close();
         }
 
-        var gifStore = new SkinStore(Path.Combine(testRoot, "gif-skins"));
-        gifStore.Initialize();
         var animation = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "fixtures", "images", "transparent-animation.gif"));
-        gifStore.Save(GifBackgroundChecks.CreatePackage(animation, "#18202A"), replaceExisting: false);
-        var gifWindow = new MainWindow(gifStore, App.ReadEmbeddedBasePackage(),
-            previewProfileDirectory: Path.Combine(testRoot, "gif-browser"), readRuntimeStatusOnLoad: false)
+        await VerifyAnimatedOriginalAsync(testRoot, "GIF", GifBackgroundChecks.CreatePackage(animation, "#18202A"),
+            "document.getElementById('skin-manager-original-image')?.naturalWidth === 16");
+        var video = SkinCreation.Create("fullscreen-video", "Fullscreen video");
+        video.SetBackgroundImage(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "fixtures", "videos", "loop.mp4")), "loop.mp4");
+        await VerifyAnimatedOriginalAsync(testRoot, "MP4", video.BuildPackage(),
+            "document.getElementById('skin-manager-original-image')?.videoWidth === 160 && !document.querySelector('video').paused");
+        Console.WriteLine("通过：全屏预览窗口与键盘还原、静态原图、草稿、GIF 与 MP4 播放。");
+    }
+
+    private static async Task VerifyAnimatedOriginalAsync(string testRoot, string format, SkinPackage package, string ready)
+    {
+        var store = new SkinStore(Path.Combine(testRoot, $"{format}-skins"));
+        store.Initialize();
+        store.Save(package, replaceExisting: false);
+        var window = new MainWindow(store, App.ReadEmbeddedBasePackage(),
+            previewProfileDirectory: Path.Combine(testRoot, $"{format}-browser"), readRuntimeStatusOnLoad: false)
         {
-            ShowInTaskbar = false
+            ShowInTaskbar = false,
+            Topmost = true
         };
         try
         {
-            gifWindow.Show();
-            var browser = Find<WebView2>(gifWindow, "PreviewBrowser");
-            var original = Find<Button>(gifWindow, "OriginalButton");
-            await WaitAsync(() => browser.CoreWebView2 is not null && browser.IsVisible && original.IsEnabled, "加载 GIF 的内嵌聊天预览");
-            var renderer = ReadField<ThemePreviewRenderer>(gifWindow, "_previewRenderer");
+            window.Show();
+            var browser = Find<WebView2>(window, "PreviewBrowser");
+            var original = Find<Button>(window, "OriginalButton");
+            await WaitAsync(() => browser.CoreWebView2 is not null && browser.IsVisible && original.IsEnabled, $"加载 {format} 的内嵌聊天预览");
+            var renderer = ReadField<ThemePreviewRenderer>(window, "_previewRenderer");
             Click(original);
-            await WaitAsync(async () => renderer.IsShowingOriginalImage && await renderer.ExecuteScriptAsync(
-                "document.getElementById('skin-manager-original-image')?.naturalWidth === 16") == "true", "浏览器加载 GIF 原图");
-            var toggle = Find<Button>(gifWindow, "PreviewFullscreenButton");
+            await WaitAsync(async () => renderer.IsShowingOriginalImage && await renderer.ExecuteScriptAsync(ready) == "true",
+                $"浏览器加载 {format} 原始素材");
+            await renderer.ExecuteScriptAsync("window.originalMedia = document.getElementById('skin-manager-original-image')");
+            var toggle = Find<Button>(window, "PreviewFullscreenButton");
             Click(toggle);
             await PreviewViewportChecks.WaitForFitAsync(browser);
-            Require(gifWindow.IsPreviewFullscreen && renderer.IsShowingOriginalImage &&
-                (await GifBackgroundChecks.CaptureAnimationAsync(renderer)).FrameChanged, "GIF 原图在同一个全屏浏览器持续播放");
+            Require(window.IsPreviewFullscreen && renderer.IsShowingOriginalImage &&
+                (await GifBackgroundChecks.CaptureAnimationAsync(renderer)).FrameChanged, $"{format} 在全屏浏览器持续播放");
             Click(toggle);
-            Require(renderer.IsShowingOriginalImage && ReferenceEquals(browser, Find<WebView2>(gifWindow, "PreviewBrowser")) &&
-                original.Content?.ToString() == "返回聊天预览", "退出全屏保持 GIF 原图与当前渲染器");
+            Require(!window.IsPreviewFullscreen && renderer.IsShowingOriginalImage && ReferenceEquals(browser, Find<WebView2>(window, "PreviewBrowser")) &&
+                original.Content?.ToString() == "返回聊天预览" &&
+                await renderer.ExecuteScriptAsync("window.originalMedia === document.getElementById('skin-manager-original-image')") == "true" &&
+                await renderer.ExecuteScriptAsync(ready) == "true", $"退出全屏保留 {format} 原始素材与播放状态");
         }
         finally
         {
-            gifWindow.Close();
+            window.Close();
         }
-
-        Console.WriteLine("通过：全屏预览窗口与键盘还原、静态原图、草稿和 GIF 播放。");
     }
 
     private static T Find<T>(FrameworkElement root, string name) where T : class =>

@@ -356,12 +356,12 @@ public static partial class SkinPackageReader
                 continue;
             }
 
-            if (!IsSupportedImage(pair.Key))
+            if (!IsSupportedBackgroundPath(pair.Key))
             {
-                throw Invalid($"$.files.{pair.Key}", "仅支持 skin.json 与 PNG、JPG、JPEG、GIF 图片资源；不支持 CSS 或脚本文件。");
+                throw Invalid($"$.files.{pair.Key}", "皮肤包只能包含 skin.json 和 PNG、JPG、JPEG、GIF、MP4、WebM 素材。");
             }
 
-            ValidateImage(pair.Key, pair.Value, $"$.files.{pair.Key}");
+            ValidateBackground(pair.Key, pair.Value, $"$.files.{pair.Key}");
         }
 
         using var document = ParseManifest(jsonBytes);
@@ -561,9 +561,9 @@ public static partial class SkinPackageReader
                 if (pair.Key == "image")
                 {
                     text = NormalizeRelativePath(text, $"{path}.image");
-                    if (!IsSupportedImage(text))
+                    if (!IsSupportedBackgroundPath(text))
                     {
-                        throw Invalid($"{path}.image", "背景图片必须是 PNG、JPG、JPEG 或 GIF 文件。");
+                        throw Invalid($"{path}.image", "背景素材只支持 PNG、JPG、JPEG、GIF、MP4 或 WebM。");
                     }
                 }
                 else if (text is not ("cover" or "contain"))
@@ -870,14 +870,23 @@ public static partial class SkinPackageReader
     {
         if (background?.Properties.TryGetValue("image", out var image) == true && image.Text is not null && !files.ContainsKey(image.Text))
         {
-            throw InvalidFormat($"{path}.image", "皮肤包缺少背景图片“{0}”。", image.Text);
+            throw InvalidFormat($"{path}.image", "皮肤包缺少背景素材“{0}”。", image.Text);
         }
     }
 
-    private static bool IsSupportedImage(string path)
+    public static bool IsSupportedBackgroundPath(string? path) =>
+        IsSupportedImagePath(path) || IsSupportedVideoPath(path);
+
+    public static bool IsSupportedVideoPath(string? path) =>
+        Path.GetExtension(path)?.ToLowerInvariant() is ".mp4" or ".webm";
+
+    public static string GetBackgroundMediaType(string path) => Path.GetExtension(path).ToLowerInvariant() switch
     {
-        return IsSupportedImagePath(path);
-    }
+        ".mp4" => "video/mp4",
+        ".webm" => "video/webm",
+        _ when IsSupportedImagePath(path) => GetImageMediaType(path),
+        _ => throw new ArgumentException(AppLocalization.Get("背景素材只支持 PNG、JPG、JPEG、GIF、MP4 或 WebM。"), nameof(path))
+    };
 
     public static bool IsSupportedImagePath(string? path)
     {
@@ -1119,10 +1128,16 @@ public static partial class SkinPackageReader
         }
     }
 
-    internal static void ValidateImage(string path, byte[] bytes, string errorPath)
+    public static void ValidateBackground(string path, byte[] bytes, string errorPath)
     {
         try
         {
+            if (IsSupportedVideoPath(path))
+            {
+                _ = ReadVideoInfo(path, bytes);
+                return;
+            }
+
             var extension = Path.GetExtension(path);
             if (extension.Equals(".png", StringComparison.OrdinalIgnoreCase))
             {
@@ -1142,7 +1157,7 @@ public static partial class SkinPackageReader
                 return;
             }
 
-            throw Invalid(errorPath, "背景图片必须是 PNG、JPG、JPEG 或 GIF 文件。");
+            throw Invalid(errorPath, "背景素材只支持 PNG、JPG、JPEG、GIF、MP4 或 WebM。");
         }
         catch (InvalidDataException exception) when (!exception.Message.StartsWith(errorPath, StringComparison.Ordinal))
         {

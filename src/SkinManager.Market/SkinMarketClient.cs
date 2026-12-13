@@ -400,11 +400,19 @@ public sealed partial class SkinMarketClient : IDisposable
         return minimum;
     }
 
-    public static bool HasSubmissionBackground(SkinPackage package) =>
-        package.ImagePath is not null ||
-        package.Definition.FormatVersion == 2 &&
-        package.Definition.Variants.Values.Concat(package.Definition.Scenes.Values)
-            .Any(patch => patch.Background?.Properties.ContainsKey("image") == true);
+    public static bool HasSubmissionBackground(SkinPackage package) => SubmissionBackgroundIssue(package) is null;
+
+    public static string? SubmissionBackgroundIssue(SkinPackage package)
+    {
+        if (package.Files.Keys.Any(SkinPackageReader.IsSupportedVideoPath))
+            return "市场暂不接受含视频的皮肤包。";
+
+        var hasImage = package.ImagePath is not null ||
+            package.Definition.FormatVersion == 2 &&
+            package.Definition.Variants.Values.Concat(package.Definition.Scenes.Values)
+                .Any(patch => patch.Background?.Properties.ContainsKey("image") == true);
+        return hasImage ? null : "市场投稿需要背景图片。";
+    }
 
     public void Dispose()
     {

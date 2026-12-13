@@ -145,6 +145,22 @@ public partial class MainWindow
             return;
         }
 
+        EditFolderName(folder, name =>
+        {
+            if (folder is null)
+            {
+                UpdateLibraryFolderChoices(folders.Create(name).Id);
+            }
+            else
+            {
+                folders.Rename(folder.Id, name);
+                UpdateLibraryFolderChoices(folder.Id);
+            }
+        });
+    }
+
+    private void EditFolderName(SkinLibraryFolder? folder, Action<string> saveName)
+    {
         var title = AppLocalization.Get(folder is null ? "新建分类文件夹" : "重命名文件夹");
         var input = new TextBox { Text = folder?.Name ?? string.Empty, MaxLength = 80, Margin = new Thickness(0, 6, 0, 0) };
         var label = AppLocalization.Get("文件夹名称");
@@ -177,36 +193,23 @@ public partial class MainWindow
             input.SelectAll();
         };
 
-        Guid savedFolderId = Guid.Empty;
         save.Click += (_, _) =>
         {
             try
             {
-                if (folder is null)
-                {
-                    savedFolderId = folders.Create(input.Text).Id;
-                }
-                else
-                {
-                    folders.Rename(folder.Id, input.Text);
-                    savedFolderId = folder.Id;
-                }
-
+                saveName(input.Text);
                 dialog.DialogResult = true;
             }
             catch (Exception exception) when (exception is ArgumentException or IOException or UnauthorizedAccessException)
             {
                 message.Text = exception is ArgumentException
                     ? exception.Message
-                    : AppLocalization.Get("无法保存皮肤文件夹。");
+                    : AppLocalization.Get("无法保存分类文件夹。");
                 message.Visibility = Visibility.Visible;
                 input.Focus();
             }
         };
-        if (dialog.ShowDialog() == true)
-        {
-            UpdateLibraryFolderChoices(savedFolderId);
-        }
+        dialog.ShowDialog();
     }
 
     private void DeleteLibraryFolder_Click(object sender, RoutedEventArgs e)
@@ -238,7 +241,7 @@ public partial class MainWindow
     {
         OriginalWhenPreviewClosedMenuItem.Header = OriginalButton.Content;
         OriginalWhenPreviewClosedMenuItem.Visibility =
-            AppThemeService.MenuLayout == AppMenuLayout.Compact && _previewClosed && _selectedImageAvailable
+            AppThemeService.MenuLayout == AppMenuLayout.Compact && _previewClosed && _selectedBackground is not null
                 ? Visibility.Visible : Visibility.Collapsed;
         OriginalWhenPreviewClosedMenuItem.IsEnabled = OriginalButton.IsEnabled;
         MoveSkinMenuItem.Items.Clear();

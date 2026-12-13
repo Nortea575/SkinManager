@@ -205,13 +205,14 @@ internal static class NativeCaptionBackgroundTests
         let oldRuntimeWasRemoved = false;
         app.window.__SKIN_MANAGER_RUNTIME__ = {
           appearanceVersion: 4,
+          injectionVersion: 1,
           apply() { assert.fail("The previous injection implementation must be removed before applying the skin."); },
           remove() { oldRuntimeWasRemoved = true; },
         };
         vm.runInContext(runtimeSource, app.context);
         assert.equal(oldRuntimeWasRemoved, true, "The new runtime removes the previous injection implementation before starting.");
         assert.equal(app.window.__SKIN_MANAGER_RUNTIME__.appearanceVersion, 4);
-        assert.equal(app.window.__SKIN_MANAGER_RUNTIME__.injectionVersion, 1);
+        assert.equal(app.window.__SKIN_MANAGER_RUNTIME__.injectionVersion, 2);
         assert.equal(app.document.documentElement.getAttribute("data-theme"), "light", "A v2 light-only skin pins the host to its authored appearance.");
         const manager = app.window.__SKIN_MANAGER_RUNTIME__;
         const styleElement = manager.styleElement;

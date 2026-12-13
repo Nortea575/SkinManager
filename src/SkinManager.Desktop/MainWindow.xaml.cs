@@ -55,7 +55,7 @@ public partial class MainWindow : Window
     private bool _showingOriginal;
     private bool _isBusy;
     private bool _imageReadWarning;
-    private bool _selectedImageAvailable;
+    private ResolvedBackground? _selectedBackground;
     private bool _previewInitialized;
     private bool _previewInitializationFailed;
     private string? _previewErrorMessage;
@@ -69,7 +69,7 @@ public partial class MainWindow : Window
     private bool _editorPreviewPending;
     private bool _editorPreviewFlushRequested;
     private bool _editorPreviewUpdateInProgress;
-    private bool _showingOriginalGif;
+    private bool _showingOriginalInBrowser;
     private string? _previewStatusSource;
     private bool _previewStatusPersistent;
     private bool _runtimeActionCancellable;
@@ -138,6 +138,7 @@ public partial class MainWindow : Window
     {
         _store = store;
         _skinOrderStore = new SkinOrderStore(Path.Combine(store.DataDirectory, ".skin-order.json"));
+        _wallpaperCatalog = new WallpaperCatalogStore(Path.Combine(store.DataDirectory, ".wallpaper-catalog.json"));
         _basePackage = new Lazy<BasePackage>(() => basePackage ?? App.ReadEmbeddedBasePackage());
         _readRuntimeStatusOnLoad = readRuntimeStatusOnLoad;
         _updateCoordinator = updateCoordinator;
@@ -204,6 +205,7 @@ public partial class MainWindow : Window
         Closed += async (_, _) =>
         {
             _windowClosed = true;
+            _wallpaperScan?.Cancel();
             StopLibraryThumbnailLoading();
             CloseTrayResources();
             _startupLifetimeCancellation.Cancel();
@@ -236,6 +238,7 @@ public partial class MainWindow : Window
                 renderer.CurrentResolvedSkinChanged -= PreviewRenderer_CurrentResolvedSkinChanged;
                 renderer.ComponentSelected -= PreviewRenderer_ComponentSelected;
                 renderer.BackgroundFocusChanged -= PreviewRenderer_BackgroundFocusChanged;
+                renderer.VideoPlaybackFailed -= PreviewRenderer_VideoPlaybackFailed;
                 renderer.Dispose();
                 _previewRenderer = null;
             }
@@ -708,6 +711,8 @@ public partial class MainWindow : Window
             UpdateUpdateEntryLabel();
             UpdateLibraryWarning();
             UpdateLibraryFolderChoices(_activeLibraryFolderId);
+            if (_wallpaperLibraryTask?.IsCompletedSuccessfully == true)
+                UpdateWallpaperFolders();
             UpdateListEmptyState();
             UpdateSortStatus();
             SkinList.Items.Refresh();
@@ -755,9 +760,13 @@ public partial class MainWindow : Window
     {
         SavedSkinActions.Visibility = string.Equals(_recentlySavedSkinId, package.Id, StringComparison.OrdinalIgnoreCase)
             ? Visibility.Visible : Visibility.Collapsed;
-        var canSubmit = SkinMarketClient.HasSubmissionBackground(package);
-        SubmitSavedSkinButton.IsEnabled = canSubmit;
-        SavedSkinMarketHint.Visibility = canSubmit ? Visibility.Collapsed : Visibility.Visible;
+        var issue = SkinMarketClient.SubmissionBackgroundIssue(package);
+        SubmitSavedSkinButton.IsEnabled = issue is null;
+        SavedSkinMarketHint.Visibility = issue is null ? Visibility.Collapsed : Visibility.Visible;
+        if (issue is not null)
+            LocalizedUiText.SetText(SavedSkinMarketHint, issue);
+        else
+            LocalizedUiText.SetRawText(SavedSkinMarketHint, string.Empty);
     }
 
     private void SettingsEntryButton_Click(object sender, RoutedEventArgs e)
@@ -1000,6 +1009,7 @@ public partial class MainWindow : Window
 
         RuntimePortInput.IsEnabled = !_runtimeOperationInProgress;
         MarketEntryButton.IsEnabled = !_runtimeOperationInProgress && !_isBusy && !_isEditing;
+        WallpaperScanButton.IsEnabled = MarketEntryButton.IsEnabled && _wallpaperScan is null;
         LaunchDebugButton.IsEnabled = !_runtimeOperationInProgress && !_isEditing;
         ApplyRuntimeButton.IsEnabled = !_runtimeOperationInProgress && !_isBusy && !_isEditing && _selectedPackage is not null;
         RemoveRuntimeButton.IsEnabled = !_runtimeOperationInProgress && !_isEditing;
@@ -1109,11 +1119,11 @@ public partial class MainWindow : Window
         _originalTransitionSequence++;
         OriginalImageLayer.BeginAnimation(OpacityProperty, null);
         _showingOriginal = false;
-        _showingOriginalGif = false;
+        _showingOriginalInBrowser = false;
         OriginalImageLayer.Visibility = Visibility.Collapsed;
         OriginalImageLayer.Opacity = 1;
         OriginalImageSource.Source = null;
-        OriginalButton.Content = AppLocalization.Get("原图");
+        UpdateOriginalButton();
         if (PreviewOriginalBaseCheckBox.IsChecked == true)
         {
             PreviewOriginalBaseCheckBox.IsChecked = false;
@@ -1374,7 +1384,7 @@ public partial class MainWindow : Window
             }
 
             PreviewBrowser.Visibility = Visibility.Visible;
-            SetPreviewStatus("预览草稿 · 点击组件可切换编辑目标");
+            UpdateReadyPreviewStatus();
             await UpdateCanvasInspectorAsync(renderer);
             UpdateTransparencyControls();
         }
@@ -1749,16 +1759,17 @@ public partial class MainWindow : Window
         _previewInitialized = false;
         _previewInitializationFailed = false;
         _showingOriginal = false;
-        _showingOriginalGif = false;
+        _showingOriginalInBrowser = false;
         OriginalImageSource.Source = null;
         OriginalImageLayer.Visibility = Visibility.Collapsed;
-        OriginalButton.Content = AppLocalization.Get("查看原图");
+        UpdateOriginalButton();
         PreviewBrowser.IsVisibleChanged -= PreviewBrowser_IsVisibleChanged;
         if (_previewRenderer is { } renderer)
         {
             renderer.CurrentResolvedSkinChanged -= PreviewRenderer_CurrentResolvedSkinChanged;
             renderer.ComponentSelected -= PreviewRenderer_ComponentSelected;
             renderer.BackgroundFocusChanged -= PreviewRenderer_BackgroundFocusChanged;
+            renderer.VideoPlaybackFailed -= PreviewRenderer_VideoPlaybackFailed;
             renderer.Dispose();
             _previewRenderer = null;
         }
@@ -1930,7 +1941,7 @@ public partial class MainWindow : Window
 
     private async Task<bool> InstallPackageToLibraryAsync(SkinPackage package, Guid? destinationFolderId, Window? promptOwner = null)
     {
-        if (package.ImageBytes is { Length: > 0 } imageBytes)
+        if (package.ImageBytes is { Length: > 0 } imageBytes && !SkinPackageReader.IsSupportedVideoPath(package.ImagePath))
         {
             try
             {
@@ -1962,6 +1973,7 @@ public partial class MainWindow : Window
         }
 
         await Task.Run(() => _store.Save(package, replace));
+        SkinLibraryTab.IsChecked = true;
         UpdateSavedPackageFolder(package.Id, !replace, destinationFolderId);
         RefreshList(package.Id);
         return true;
@@ -2054,25 +2066,26 @@ public partial class MainWindow : Window
         }
     }
 
+    private void UpdateOriginalButton()
+    {
+        OriginalButton.IsEnabled = !_isBusy && _selectedBackground is not null;
+        OriginalButton.Content = AppLocalization.Get(_showingOriginal ? "返回聊天预览"
+            : SkinPackageReader.IsSupportedVideoPath(_selectedBackground?.ImagePath) ? "查看原视频" : "查看原图");
+    }
+
     private async void OriginalButton_Click(object sender, RoutedEventArgs e)
     {
         var transition = ++_originalTransitionSequence;
         if (!_showingOriginal)
         {
-            if (_selectedPackage is not { } package)
+            if (_selectedPackage is not { } package ||
+                _selectedBackground is not { ImagePath: { } originalPath, ImageBytes: { } bytes })
             {
                 return;
             }
 
-            var background = _previewRenderer?.CurrentResolvedSkin?.Background;
-            var originalPath = background?.ImagePath ?? package.ImagePath;
-            if ((background?.ImageBytes ?? package.ImageBytes) is not { Length: > 0 } bytes)
-            {
-                return;
-            }
-
-            var isGif = Path.GetExtension(originalPath)?.Equals(".gif", StringComparison.OrdinalIgnoreCase) == true;
-            if (isGif)
+            var isVideo = SkinPackageReader.IsSupportedVideoPath(originalPath);
+            if (isVideo || originalPath.EndsWith(".gif", StringComparison.OrdinalIgnoreCase))
             {
                 var previewReadyTask = _previewClosed ? OpenPreviewAsync() : _previewReadyTask;
                 if (previewReadyTask is { IsCompleted: false })
@@ -2085,32 +2098,36 @@ public partial class MainWindow : Window
                     return;
                 }
 
-                if (_previewInitialized && _previewRenderer is { } renderer && originalPath is { } gifPath)
+                if (_previewInitialized && _previewRenderer is { } renderer)
                 {
                     _showingOriginal = true;
-                    _showingOriginalGif = true;
-                    OriginalButton.Content = AppLocalization.Get("返回聊天预览");
+                    _showingOriginalInBrowser = true;
+                    UpdateOriginalButton();
                     await _previewDisplayGate.WaitAsync();
                     try
                     {
                         var packageReady = renderer.IsCurrentPackageReady(package) ||
                                            await renderer.DisplayPackageAsync(package, GetPreviewOptions(package));
-                        if (packageReady && await renderer.DisplayOriginalImageAsync(gifPath) &&
+                        if (packageReady && await renderer.DisplayOriginalImageAsync(originalPath) &&
                             transition == _originalTransitionSequence && ReferenceEquals(_selectedPackage, package))
                         {
                             OriginalImageSource.Source = null;
                             OriginalImageLayer.Visibility = Visibility.Collapsed;
                             PreviewBrowser.Visibility = Visibility.Visible;
-                            SetPreviewStatus(null);
+                            UpdateReadyPreviewStatus();
                             QueuePreviewActivityUpdate();
                             return;
                         }
+
+                        if (isVideo && transition == _originalTransitionSequence)
+                            SetPreviewStatus("原视频暂未加载，请稍后重试。", persistent: true);
                     }
                     catch (Exception exception) when (exception is IOException or InvalidDataException or InvalidOperationException or ArgumentException)
                     {
                         if (transition == _originalTransitionSequence)
                         {
-                            SetPreviewStatus(AppLocalization.Format("GIF 原图预览失败：{0}", AppLocalization.Get(exception.Message)), persistent: true);
+                            SetPreviewStatus(AppLocalization.Format(isVideo ? "无法预览视频（{0}）" : "GIF 原图预览失败：{0}",
+                                AppLocalization.Get(exception.Message)), persistent: true);
                         }
                     }
                     finally
@@ -2124,8 +2141,13 @@ public partial class MainWindow : Window
                     }
 
                     _showingOriginal = false;
-                    _showingOriginalGif = false;
-                    OriginalButton.Content = AppLocalization.Get("查看原图");
+                    _showingOriginalInBrowser = false;
+                    UpdateOriginalButton();
+                }
+
+                if (isVideo)
+                {
+                    return;
                 }
             }
 
@@ -2140,8 +2162,8 @@ public partial class MainWindow : Window
             }
 
             _showingOriginal = true;
-            _showingOriginalGif = false;
-            OriginalButton.Content = AppLocalization.Get("返回聊天预览");
+            _showingOriginalInBrowser = false;
+            UpdateOriginalButton();
             if (!_previewClosed)
             {
                 PreviewBrowser.Visibility = Visibility.Collapsed;
@@ -2156,10 +2178,10 @@ public partial class MainWindow : Window
         }
 
         _showingOriginal = false;
-        OriginalButton.Content = AppLocalization.Get("查看原图");
-        if (_showingOriginalGif)
+        UpdateOriginalButton();
+        if (_showingOriginalInBrowser)
         {
-            _showingOriginalGif = false;
+            _showingOriginalInBrowser = false;
             OriginalImageLayer.Visibility = Visibility.Collapsed;
             OriginalImageSource.Source = null;
             if (_previewClosed)
@@ -2183,7 +2205,7 @@ public partial class MainWindow : Window
 
                     if (displayed)
                     {
-                        SetPreviewStatus(null);
+                        UpdateReadyPreviewStatus();
                         QueuePreviewActivityUpdate();
                     }
                     else
@@ -2480,6 +2502,7 @@ public partial class MainWindow : Window
         renderer.CurrentResolvedSkinChanged += PreviewRenderer_CurrentResolvedSkinChanged;
         renderer.ComponentSelected += PreviewRenderer_ComponentSelected;
         renderer.BackgroundFocusChanged += PreviewRenderer_BackgroundFocusChanged;
+        renderer.VideoPlaybackFailed += PreviewRenderer_VideoPlaybackFailed;
         try
         {
             await renderer.InitializeAsync();
@@ -2761,7 +2784,7 @@ public partial class MainWindow : Window
             UpdateTransparencyControls();
             UpdateColorItemsFromResolvedSkin(package);
             PreviewBrowser.Visibility = Visibility.Visible;
-            SetPreviewStatus(null);
+            UpdateReadyPreviewStatus();
         }
         catch (Exception exception)
         {
@@ -2830,7 +2853,7 @@ public partial class MainWindow : Window
 
     private bool IsPreviewActive =>
         !_previewClosed && _previewRenderer is not null && _previewInitialized && IsVisible && WindowState != WindowState.Minimized &&
-        DetailsScroll.Visibility == Visibility.Visible && (!_showingOriginal || _showingOriginalGif) &&
+        MainContentGrid.Visibility == Visibility.Visible && DetailsScroll.IsVisible && (!_showingOriginal || _showingOriginalInBrowser) &&
         OriginalImageLayer.Visibility != Visibility.Visible && !_previewInitializationFailed &&
         IsPreviewWithinVisibleArea();
 
@@ -3153,8 +3176,9 @@ public partial class MainWindow : Window
         UpdateSavedSkinActions(package);
         _previewNeedsRefresh = true;
         _showingOriginal = false;
-        _showingOriginalGif = false;
-        OriginalButton.Content = AppLocalization.Get("查看原图");
+        _showingOriginalInBrowser = false;
+        _selectedBackground = null;
+        UpdateOriginalButton();
         if (!preserveOriginalUntilPreviewReady)
         {
             OriginalImageLayer.Visibility = Visibility.Collapsed;
@@ -3177,8 +3201,6 @@ public partial class MainWindow : Window
         SelectedImageDimensions.ToolTip = package.ImagePath;
         SelectedImageDimensions.Text = AppLocalization.Get("正在解析背景…");
         OriginalImageSource.Source = null;
-        _selectedImageAvailable = false;
-        OriginalButton.IsEnabled = false;
 
         ColorItems.ItemsSource = null;
         TransitionVisibility(ColorSection, Visibility.Collapsed, 130);
@@ -3202,7 +3224,7 @@ public partial class MainWindow : Window
         SelectedAppearance.Text = AppLocalization.Format("适用外观：{0} · 包格式：v{1}",
             PackageAppearanceLabel(package), package.Definition.FormatVersion);
         PreviewHeading.Text = AppLocalization.Get(_isEditing ? "草稿预览" : "预览");
-        OriginalButton.Content = AppLocalization.Get(_showingOriginal ? "返回聊天预览" : "查看原图");
+        UpdateOriginalButton();
         if (_previewNeedsRefresh)
             SelectedImageDimensions.Text = AppLocalization.Get("正在解析背景…");
         else if (_previewRenderer?.CurrentResolvedSkin is not null)
@@ -3235,28 +3257,32 @@ public partial class MainWindow : Window
         if (background?.ImageBytes is not { Length: > 0 } imageBytes)
         {
             OriginalImageSource.Source = null;
-            _selectedImageAvailable = false;
+            _selectedBackground = null;
             SelectedImageDimensions.Text = AppLocalization.Get("无背景图");
-            OriginalButton.IsEnabled = !_isBusy && _selectedImageAvailable;
+            UpdateOriginalButton();
             return;
         }
 
         try
         {
-            var dimensions = PreviewImageCropper.ReadDimensions(imageBytes);
-            _selectedImageAvailable = true;
-            SelectedImageDimensions.Text = AppLocalization.Format("背景尺寸：{0} × {1} px", dimensions.Width, dimensions.Height);
+            var isVideo = SkinPackageReader.IsSupportedVideoPath(background.ImagePath);
+            var dimensions = isVideo
+                ? SkinPackageReader.ReadVideoInfo(background.ImagePath!, imageBytes)
+                : PreviewImageCropper.ReadDimensions(imageBytes);
+            _selectedBackground = background;
+            SelectedImageDimensions.Text = AppLocalization.Format(
+                isVideo ? "视频 {0} × {1} px" : "背景尺寸：{0} × {1} px", dimensions.Width, dimensions.Height);
         }
         catch (Exception exception) when (exception is NotSupportedException or IOException or ArgumentException or FormatException or InvalidOperationException)
         {
             OriginalImageSource.Source = null;
-            _selectedImageAvailable = false;
+            _selectedBackground = null;
             SelectedImageDimensions.Text = AppLocalization.Get("背景图片无法读取");
             _imageReadWarning = true;
             UpdateLibraryWarning();
         }
 
-        OriginalButton.IsEnabled = !_isBusy && _selectedImageAvailable;
+        UpdateOriginalButton();
     }
 
     private void InitializeInteractionFeedback()
@@ -3460,6 +3486,16 @@ public partial class MainWindow : Window
     private void AnimateOpacity(UIElement element, double targetOpacity, int durationMilliseconds, Action? completed = null)
         => WindowMotion.AnimateOpacity(element, targetOpacity, durationMilliseconds, completed);
 
+    private void PreviewRenderer_VideoPlaybackFailed(object? sender, EventArgs e) => UpdateReadyPreviewStatus();
+
+    private void UpdateReadyPreviewStatus()
+    {
+        if (_previewRenderer?.HasVideoPlaybackError == true)
+            SetPreviewStatus("视频无法播放，请检查编码或更换文件。", persistent: true);
+        else
+            SetPreviewStatus(_isEditing ? "预览草稿 · 点击组件可切换编辑目标" : null);
+    }
+
     private void SetPreviewStatus(string? text, bool persistent = false)
     {
         _previewStatusSource = text;
@@ -3546,7 +3582,7 @@ public partial class MainWindow : Window
             if (ReferenceEquals(_selectedPackage, package) && !_previewNeedsRefresh && !_previewInitializationFailed)
             {
                 PreviewBrowser.Visibility = Visibility.Visible;
-                SetPreviewStatus(null);
+                UpdateReadyPreviewStatus();
             }
         }
         else if (package is null)
@@ -3658,9 +3694,9 @@ public partial class MainWindow : Window
         _previewNeedsRefresh = false;
         _showingOriginal = false;
         UpdateTransparencyControls();
-        _selectedImageAvailable = false;
-        OriginalButton.Content = AppLocalization.Get("查看原图");
-        OriginalButton.IsEnabled = false;
+        _showingOriginalInBrowser = false;
+        _selectedBackground = null;
+        UpdateOriginalButton();
         ColorItems.ItemsSource = null;
         TransitionVisibility(ColorSection, Visibility.Collapsed, 130);
         if (!_previewClosed)
@@ -3747,7 +3783,7 @@ public partial class MainWindow : Window
         SkinList.IsEnabled = !busy && !_isEditing;
         SkinEditor.IsEnabled = !busy;
         UpdateSortStatus();
-        OriginalButton.IsEnabled = !busy && _selectedImageAvailable;
+        UpdateOriginalButton();
         MoreActionsButton.IsEnabled = !busy && !_isEditing && _selectedPackage is not null;
         PreviewSceneBox.IsEnabled = !busy;
         PreviewAppearanceBox.IsEnabled = !busy;

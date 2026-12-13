@@ -28,7 +28,7 @@ public static class SkinRuntimeCompiler
 
         var panelOpacity = userTransparency.HasValue ? (100 - userTransparency.Value) / 100 : (double?)null;
         var runtime = CompilePackage(package, panelOpacity,
-            (_, imagePath, bytes) => $"data:{SkinPackageReader.GetImageMediaType(imagePath)};base64,{Convert.ToBase64String(bytes)}",
+            (_, imagePath, bytes) => $"data:{SkinPackageReader.GetBackgroundMediaType(imagePath)};base64,{Convert.ToBase64String(bytes)}",
             appearanceOverride);
         return BuildRuntimeSource(JsonSerializer.Serialize(runtime, RuntimeJsonOptions), keepEmptyPackage: false);
     }
@@ -132,7 +132,7 @@ public static class SkinRuntimeCompiler
             return;
           }
           if (existing) {
-            if (existing.appearanceVersion === 4 && existing.injectionVersion === 1 && typeof existing.apply === "function") {
+            if (existing.appearanceVersion === 4 && existing.injectionVersion === 2 && typeof existing.apply === "function") {
               existing.apply(runtimePackage);
               return;
             }
@@ -171,7 +171,7 @@ public static class SkinRuntimeCompiler
             partOriginals: new Map(),
             blobUrls: new Map(),
             appearanceVersion: 4,
-            injectionVersion: 1,
+            injectionVersion: 2,
           };
 
           const getStyle = (element) => getComputedStyle(element);

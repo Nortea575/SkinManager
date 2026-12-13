@@ -1,0 +1,21 @@
+{
+  "选择图片、视频或纯色背景。": "Choose an image, a video, or a solid color.",
+  "PNG、JPG、GIF、MP4 或 WebM，单个文件不超过 32 MB": "PNG, JPG, GIF, MP4, or WebM, up to 32 MB per file",
+  "视频支持 H.264 编码的 MP4 和 VP8 或 VP9 编码的 WebM，自动静音循环播放。": "Use MP4 (H.264) or WebM (VP8 or VP9). Videos loop automatically without sound.",
+  "拖放图片或视频到这里": "Drop an image or video here",
+  "选择图片或视频": "Choose image or video",
+  "未选择背景素材": "No background file selected",
+  "素材位置与透明度": "Position and transparency",
+  "已选择背景视频，将静音循环播放": "Video selected. It will loop without sound.",
+  "沿用基础背景视频": "Use the base background video",
+  "图片和视频|*.png;*.jpg;*.jpeg;*.gif;*.mp4;*.webm|视频文件|*.mp4;*.webm|图片文件|*.png;*.jpg;*.jpeg;*.gif|所有文件|*.*": "Images and videos|*.png;*.jpg;*.jpeg;*.gif;*.mp4;*.webm|Videos|*.mp4;*.webm|Images|*.png;*.jpg;*.jpeg;*.gif|All files|*.*",
+  "无法保存背景素材路径。": "Could not save the background file path.",
+  "视频超过 32 MB。请截短视频或降低码率后重试。": "The video exceeds 32 MB. Trim it or lower its bitrate and try again.",
+  "浏览市场皮肤或导入本地皮肤包，预览背景、配色和聊天布局。": "Browse the market or import a skin to preview its background, colors, and chat layout.",
+  "背景素材像素尺寸": "Background dimensions in pixels",
+  "查看原视频": "View video",
+  "原视频暂未加载，请稍后重试。": "The video is still loading. Try again shortly.",
+  "无法预览视频（{0}）": "Could not preview the video ({0})",
+  "视频 {0} × {1} px": "Video {0} × {1} px",
+  "视频无法播放，请检查编码或更换文件。": "Cannot play the video. Check its codec or choose another file."
+}

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using SkinManager.Core;
 
@@ -24,7 +25,8 @@ public sealed record NativeBackgroundStyle(
     double? FocusY,
     double? Opacity,
     string? OverlayColor,
-    double? OverlayOpacity);
+    double? OverlayOpacity,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool IsVideo = false);
 
 public sealed record NativeCaptionBackgroundPlan(
     string? ForLightSymbols,
@@ -223,7 +225,8 @@ public static class NativeSkinStyleBuilder
             background.FocusY,
             background.Opacity,
             overlayColor,
-            overlayColor is null ? null : background.OverlayOpacity);
+            overlayColor is null ? null : background.OverlayOpacity,
+            SkinPackageReader.IsSupportedVideoPath(background.ImagePath));
     }
 
     public static string BuildApplyScript(NativeSkinStylePayload payload)
@@ -261,6 +264,7 @@ public static class NativeSkinStyleBuilder
                   document, codex, getComputedStyle: getStyle,
                   id: "skin-manager-background",
                   resolveImageUrl: (url) => url,
+                  onVideoError: (url) => window.chrome?.webview?.postMessage("skin-manager-video-error|" + url),
                 });
                 const fills = createSkinFillBindings({
                   document, codex, getComputedStyle: getStyle, surfaceFor,

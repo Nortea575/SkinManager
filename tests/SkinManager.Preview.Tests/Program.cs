@@ -190,6 +190,8 @@ internal static class Program
         var beta114Only = args.Contains("--beta114-only", StringComparer.OrdinalIgnoreCase);
         var colorPickerOnly = args.Contains("--color-picker-only", StringComparer.OrdinalIgnoreCase);
         var gifBackgroundOnly = args.Contains("--gif-background-only", StringComparer.OrdinalIgnoreCase);
+        var videoBackgroundOnly = args.Contains("--video-background-only", StringComparer.OrdinalIgnoreCase);
+        var wallpaperOnly = args.Contains("--wallpaper-only", StringComparer.OrdinalIgnoreCase);
         var managerInstanceOnly = args.Contains("--manager-instance-only", StringComparer.OrdinalIgnoreCase);
         var managerInstancePostedOpen = args.Contains("--manager-instance-posted-open", StringComparer.OrdinalIgnoreCase);
         var instanceReviewUi = args.Contains("--instance-review-ui", StringComparer.OrdinalIgnoreCase);
@@ -214,7 +216,17 @@ internal static class Program
         {
             try
             {
-                if (beta114Only || colorPickerOnly || gifBackgroundOnly)
+                if (wallpaperOnly)
+                {
+                    _cleanupRoot = Path.Combine(Path.GetTempPath(), "SkinManagerWallpaper", Guid.NewGuid().ToString("N"));
+                    await WallpaperEngineChecks.RunAsync(_cleanupRoot);
+                }
+                else if (videoBackgroundOnly)
+                {
+                    _cleanupRoot = Path.Combine(Path.GetTempPath(), "SkinManagerVideo", Guid.NewGuid().ToString("N"));
+                    await VideoRuntimeChecks.RunAsync(_cleanupRoot);
+                }
+                else if (beta114Only || colorPickerOnly || gifBackgroundOnly)
                 {
                     if (beta114Only || colorPickerOnly)
                     {
@@ -970,6 +982,8 @@ internal static class Program
             await RuntimeApplyWorkflowTests.RunAsync();
             await CompatibilityWindowTests.RunAsync();
             await MarketPreviewChecks.RunAsync(testRoot);
+            await VideoRuntimeChecks.RunAsync(testRoot);
+            await WallpaperEngineChecks.RunAsync(testRoot);
         }
         var screenshotDirectory = FindTestOutputDirectory();
         Directory.CreateDirectory(screenshotDirectory);

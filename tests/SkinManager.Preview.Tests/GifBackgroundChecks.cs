@@ -226,7 +226,7 @@ internal static class GifBackgroundChecks
             originalButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             var currentRenderer = GetRenderer(mainWindow);
             await WaitForOriginalImageAsync(currentRenderer);
-            await WaitUntilAsync(() => ReadPrivate<bool>(mainWindow, "_showingOriginalGif"), "show the main window GIF original");
+            await WaitUntilAsync(() => ReadPrivate<bool>(mainWindow, "_showingOriginalInBrowser"), "show the main window GIF original");
             Require(originalButton.Content?.ToString() == "返回聊天预览" &&
                     Find<UIElement>(mainWindow, "OriginalImageLayer").Visibility == Visibility.Collapsed &&
                     currentRenderer.IsShowingOriginalImage,
@@ -264,8 +264,8 @@ internal static class GifBackgroundChecks
             }
 
             await WaitForOriginalImageAsync(newRenderer);
-            await WaitUntilAsync(() => ReadPrivate<bool>(mainWindow, "_showingOriginalGif"), "reopen the main window GIF original");
-            Require(ReadPrivate<bool>(mainWindow, "_showingOriginalGif") &&
+            await WaitUntilAsync(() => ReadPrivate<bool>(mainWindow, "_showingOriginalInBrowser"), "reopen the main window GIF original");
+            Require(ReadPrivate<bool>(mainWindow, "_showingOriginalInBrowser") &&
                     newRenderer.IsShowingOriginalImage,
                 "The main window can play the selected GIF again after closing and reopening preview.");
         }

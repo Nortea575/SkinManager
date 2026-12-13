@@ -16,12 +16,13 @@ public sealed class SkinDraft
 {
     private static readonly StringComparer PathComparer = StringComparer.OrdinalIgnoreCase;
     private readonly Dictionary<string, byte[]> _files;
-    private readonly HashSet<string> _generatedFilePaths = new(PathComparer);
+    private readonly HashSet<string> _prunableFilePaths;
 
     private SkinDraft(JsonObject manifest, Dictionary<string, byte[]> files)
     {
         Manifest = manifest;
         _files = files;
+        _prunableFilePaths = files.Keys.Where(SkinPackageReader.IsSupportedVideoPath).ToHashSet(PathComparer);
     }
 
     public JsonObject Manifest { get; private set; }
@@ -68,21 +69,18 @@ public sealed class SkinDraft
         ArgumentException.ThrowIfNullOrWhiteSpace(originalName);
         if (bytes.Length == 0 || bytes.Length > SkinPackageReader.MaxSingleFileBytes)
         {
-            throw new InvalidDataException(AppLocalization.Get("背景图片为空或超过单文件大小上限。"));
+            throw new InvalidDataException(AppLocalization.Get("背景素材为空或超过单文件大小上限（32 MB）。"));
         }
 
         var fileName = Path.GetFileName(originalName.Trim());
         if (fileName.Length == 0 || fileName.Any(char.IsControl) ||
             fileName.Contains('/') || fileName.Contains('\\') || fileName.Contains(':'))
         {
-            throw new InvalidDataException(AppLocalization.Get("背景图片名称必须是单个包内文件名。"));
+            throw new InvalidDataException(AppLocalization.Get("背景素材名称必须是单个包内文件名。"));
         }
 
+        SkinPackageReader.ValidateBackground(fileName, bytes, fileName);
         var extension = Path.GetExtension(fileName).ToLowerInvariant();
-        if (!SkinPackageReader.IsSupportedImagePath(fileName))
-        {
-            throw new InvalidDataException(AppLocalization.Get("背景图片只支持 PNG、JPG、JPEG 或 GIF。"));
-        }
 
         if (Manifest["background"] is JsonObject currentBackground &&
             currentBackground["image"] is JsonValue currentImage &&
@@ -111,7 +109,7 @@ public sealed class SkinDraft
         {
             resourcePath = $"assets/{safeStem}-{Guid.NewGuid():N}{extension}";
             _files[resourcePath] = bytes.ToArray();
-            _generatedFilePaths.Add(resourcePath);
+            _prunableFilePaths.Add(resourcePath);
         }
 
         var background = Manifest["background"] as JsonObject;
@@ -134,14 +132,14 @@ public sealed class SkinDraft
             referencedPaths.UnionWith(EnumerateReferencedImages(manifest));
         }
 
-        foreach (var path in _generatedFilePaths.ToArray())
+        foreach (var path in _prunableFilePaths.ToArray())
         {
             if (referencedPaths.Contains(path))
             {
                 continue;
             }
 
-            _generatedFilePaths.Remove(path);
+            _prunableFilePaths.Remove(path);
             _files.Remove(path);
         }
     }
@@ -150,7 +148,7 @@ public sealed class SkinDraft
     {
         var referencedPaths = EnumerateReferencedImages(Manifest);
         var files = _files
-            .Where(pair => !_generatedFilePaths.Contains(pair.Key) || referencedPaths.Contains(pair.Key))
+            .Where(pair => !_prunableFilePaths.Contains(pair.Key) || referencedPaths.Contains(pair.Key))
             .ToDictionary(pair => pair.Key, pair => pair.Value, PathComparer);
         files["skin.json"] = JsonSerializer.SerializeToUtf8Bytes(Manifest);
         return SkinPackageReader.ReadFiles(files);

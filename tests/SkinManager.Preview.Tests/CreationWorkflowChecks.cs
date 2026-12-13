@@ -25,8 +25,89 @@ internal static class CreationWorkflowChecks
         Directory.CreateDirectory(screenshotDirectory);
         AppLocalization.Initialize(Path.Combine(testRoot, "editor-language.json"));
         AppLocalization.SetLanguage(AppLanguage.SimplifiedChinese);
+        await VerifyVideoWorkflowAsync(testRoot, basePackage, screenshotDirectory);
         await VerifyCreationWorkflowAsync(testRoot, basePackage, ayanamiBytes, screenshotDirectory);
         await VerifyCopyWorkflowAsync(testRoot, basePackage, ayanamiBytes, sayaBytes, screenshotDirectory);
+    }
+
+    private static async Task VerifyVideoWorkflowAsync(string testRoot, BasePackage basePackage, string screenshotDirectory)
+    {
+        var videos = Path.Combine(AppContext.BaseDirectory, "fixtures", "videos");
+        var store = new SkinStore(Path.Combine(testRoot, "video-library"));
+        store.Initialize();
+        var window = CreateWindow(store, basePackage, Path.Combine(testRoot, "video-preview"));
+        window.Show();
+        try
+        {
+            var webm = SkinCreation.Create("webm-import", "WebM");
+            webm.SetBackgroundImage(File.ReadAllBytes(Path.Combine(videos, "loop.webm")), "loop.webm");
+            var import = typeof(MainWindow).GetMethod("SaveImportedPackageAsync", BindingFlags.NonPublic | BindingFlags.Instance)!;
+            Check(await (Task<bool>)import.Invoke(window, [webm.BuildPackage(), null])!, "桌面端直接导入 WebM 皮肤");
+            var renderer = await WaitForRendererAsync(window, "导入后加载 WebM 预览");
+            var original = Find<Button>(window, "OriginalButton");
+            await WaitUntilAsync(async () => original.IsEnabled && original.Content?.ToString() == "查看原视频" &&
+                await renderer.ExecuteScriptAsync("document.querySelector('#skin-manager-background video')?.videoWidth === 160") == "true",
+                "WebM 皮肤启用原视频入口");
+            Check(Find<TextBlock>(window, "SelectedImageDimensions").Text == "视频 160 × 90 px" &&
+                !Find<Border>(window, "LibraryWarning").IsVisible, "视频尺寸正确且皮肤库不报图片解码错误");
+            original.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await WaitUntilAsync(async () => renderer.IsShowingOriginalImage &&
+                await renderer.ExecuteScriptAsync("document.querySelector('video#skin-manager-original-image')?.videoWidth === 160") == "true",
+                "原视频使用已有浏览器播放");
+            original.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await WaitUntilAsync(async () => !renderer.IsShowingOriginalImage && renderer.CurrentResolvedSkin is not null &&
+                await renderer.ExecuteScriptAsync("document.querySelector('#skin-manager-background video')?.videoWidth === 160") == "true",
+                "从原视频返回聊天预览");
+
+            Find<MenuItem>(window, "NewSkinButton").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            var editor = Find<SkinEditorView>(window, "SkinEditor");
+            await WaitUntilAsync(() => Task.FromResult(editor.IsVisible && editor.IsNew), "创建视频皮肤草稿");
+            var invalidPath = Path.Combine(testRoot, "invalid.mp4");
+            File.WriteAllText(invalidPath, "not an MP4");
+            editor.SetBackgroundImageFromFile(invalidPath);
+            Check(Find<TextBlock>(editor, "ValidationErrorText").Visibility == Visibility.Visible &&
+                !Find<Button>(editor, "UndoButton").IsEnabled && editor.Draft.BuildPackage().ImageBytes is null,
+                "错误视频在写入草稿和撤销历史前被拒绝");
+            editor.SetBackgroundImageFromFile(Path.Combine(videos, "loop.mp4"));
+            var status = Find<TextBlock>(editor, "CreationBackgroundPathText");
+            await WaitUntilAsync(async () => renderer.CurrentResolvedSkin?.Background?.ImagePath?.EndsWith(".mp4") == true &&
+                await renderer.ExecuteScriptAsync("document.querySelector('#skin-manager-background video')?.videoWidth === 160") == "true",
+                "MP4 草稿播放");
+            Check(status.Text.Contains("静音循环") && Find<CheckBox>(editor, "BackgroundFocusModeCheckBox").IsEnabled,
+                "创作面板说明静音循环并提供焦点工具");
+            AppLocalization.SetLanguage(AppLanguage.English);
+            Check(status.Text.Contains("without sound") && Find<Button>(editor, "CreationChooseBackgroundButton").Content?.ToString() == "Choose image or video",
+                "视频创作入口与说明跟随语言切换");
+            AppLocalization.SetLanguage(AppLanguage.SimplifiedChinese);
+            Find<Button>(editor, "CreationUseColorButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(editor.Draft.BuildPackage().ImageBytes is null, "纯色背景移除视频");
+            Find<Button>(editor, "UndoButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var package = editor.Draft.BuildPackage();
+            Check(package.ImageBytes.AsSpan().SequenceEqual(File.ReadAllBytes(Path.Combine(videos, "loop.mp4"))), "撤销后恢复 MP4 原始字节");
+            Find<TextBox>(editor, "NameInput").Text = "MP4";
+            Find<Button>(editor, "SaveButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await WaitUntilAsync(() => Task.FromResult(!editor.IsVisible && original.IsEnabled && store.ContainsId(package.Id) &&
+                Find<TextBlock>(window, "PreviewStatus").Visibility == Visibility.Collapsed), "MP4 保存并恢复聊天预览");
+            var row = Find<ListBox>(window, "SkinList").SelectedItem!;
+            Check(row.GetType().GetProperty("ThumbnailPlaceholder")!.GetValue(row)?.ToString() == "MP4" &&
+                !Find<Border>(window, "LibraryWarning").IsVisible, "皮肤库显示视频格式徽标");
+            Check(Find<MenuItem>(window, "ExportMenuItem").IsEnabled && !Find<Button>(window, "SubmitSavedSkinButton").IsEnabled &&
+                Find<TextBlock>(window, "SavedSkinMarketHint").Text.Contains("视频"), "视频皮肤可以导出，市场入口说明暂不接受视频");
+            VerifySavedZip(store, package.Id, Path.Combine(testRoot, "video.zip"));
+            await CaptureAsync(window, Find<WebView2>(window, "PreviewBrowser"), Path.Combine(screenshotDirectory, "视频皮肤.png"));
+            await renderer.ExecuteScriptAsync("document.querySelector('#skin-manager-background video').dispatchEvent(new Event('error'))");
+            await WaitUntilAsync(() => Task.FromResult(Find<TextBlock>(window, "PreviewStatus").Text.Contains("视频无法播放")),
+                "浏览器播放失败时主窗提示检查编码");
+            SelectSkin(window, "webm-import");
+            await WaitUntilAsync(() => Task.FromResult(renderer.CurrentResolvedSkin?.Background?.ImagePath?.EndsWith(".webm") == true &&
+                !renderer.HasVideoPlaybackError && Find<TextBlock>(window, "PreviewStatus").Visibility == Visibility.Collapsed),
+                "切换视频后恢复预览并清除旧错误");
+        }
+        finally
+        {
+            AppLocalization.SetLanguage(AppLanguage.SimplifiedChinese);
+            CloseTestWindow(window);
+        }
     }
 
     private static async Task VerifyCreationWorkflowAsync(

@@ -208,7 +208,7 @@ public sealed class SkinStore
         }
 
         var bytes = File.ReadAllBytes(path);
-        SkinPackageReader.ValidateImage(relativePath, bytes, $"$.files.{relativePath}");
+        SkinPackageReader.ValidateBackground(relativePath, bytes, $"$.files.{relativePath}");
         return bytes;
     }
 
@@ -480,9 +480,9 @@ public sealed class SkinStore
     private static string ValidateCatalogImagePath(string path)
     {
         var normalized = SkinPackageReader.NormalizeRelativePath(path, "$.background.image");
-        if (!SkinPackageReader.IsSupportedImagePath(normalized))
+        if (!SkinPackageReader.IsSupportedBackgroundPath(normalized))
         {
-            throw new InvalidDataException(AppLocalization.Get("背景图片只支持 PNG、JPG、JPEG 或 GIF。 "));
+            throw new InvalidDataException(AppLocalization.Get("背景素材只支持 PNG、JPG、JPEG、GIF、MP4 或 WebM。"));
         }
 
         return normalized;

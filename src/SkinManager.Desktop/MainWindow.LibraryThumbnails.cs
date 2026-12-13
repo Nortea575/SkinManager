@@ -51,7 +51,7 @@ public partial class MainWindow
                            item.TransformToAncestor(viewport).TransformBounds(new Rect(item.RenderSize)).IntersectsWith(viewportBounds))
             .Select(item => item.DataContext)
             .OfType<SkinCard>()
-            .Where(card => !card.ThumbnailSettled && card.Entry.BackgroundImagePath is not null)
+            .Where(card => !card.ThumbnailSettled && !card.IsVideo && card.Entry.BackgroundImagePath is not null)
             .ToArray();
         if (_thumbnailTargets.Where(card => !card.ThumbnailSettled).SequenceEqual(visibleCards))
         {
@@ -125,9 +125,11 @@ public partial class MainWindow
     {
         public SkinCatalogEntry Entry { get; } = entry;
         public BitmapSource? Thumbnail { get; private set; }
+        public bool IsVideo { get; } = SkinPackageReader.IsSupportedVideoPath(entry.BackgroundImagePath);
         public bool ThumbnailSettled { get; private set; }
         public string ThumbnailPlaceholder => Entry.BackgroundImagePath is null
             ? AppLocalization.Get("无背景图")
+            : IsVideo ? (Entry.BackgroundImagePath.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase) ? "MP4" : "WebM")
             : ThumbnailSettled ? AppLocalization.Get("缩略图不可用") : string.Empty;
         public string AppearanceLabel => $"{TranslateAppearance(Entry.Appearance)} · v{Entry.Version}";
         public event PropertyChangedEventHandler? PropertyChanged;

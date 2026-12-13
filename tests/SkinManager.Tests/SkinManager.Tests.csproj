@@ -6,6 +6,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <Content Include="..\fixtures\videos\loop.mp4;..\fixtures\videos\loop.webm"
+             Link="fixtures\videos\%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\fixtures\images\transparent-animation.gif"
              Link="fixtures\images\transparent-animation.gif"
              CopyToOutputDirectory="PreserveNewest" />

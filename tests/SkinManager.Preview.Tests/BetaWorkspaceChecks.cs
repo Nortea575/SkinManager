@@ -197,8 +197,8 @@ internal static class BetaWorkspaceChecks
                 return window.ActualWidth >= 959 && window.ActualHeight >= 639 &&
                        Find<Grid>(window, "PreviewViewport").ActualHeight > 0;
             }, "主窗口最小 960×640 尺寸完成布局");
-            var entryNames = new[] { "TopSuggestionsButton", "MarketEntryButton", "PersonalCenterEntryButton",
-                "TopUpdatesButton", "TopSettingsButton" };
+            var entryNames = new[] { "TopSuggestionsButton", "MarketEntryButton", "WallpaperScanButton",
+                "PersonalCenterEntryButton", "TopUpdatesButton", "TopSettingsButton" };
             var entryBounds = entryNames.Select(name => GetBounds(window, Find<Button>(window, name))).ToArray();
             Require(entryNames.All(name => Find<Button>(window, name).IsVisible) &&
                     !Find<Button>(window, "AppMenuButton").IsVisible &&
@@ -417,7 +417,8 @@ internal static class BetaWorkspaceChecks
             Require(!moreAppActions.IsVisible && newSkin.IsVisible &&
                     AutomationProperties.GetName(importSkin) == "Import skin" &&
                     AutomationProperties.GetName(folders) == "Folders" &&
-                    AutomationProperties.GetName(Find<Button>(window, "MarketEntryButton")) == "Open skin market",
+                    AutomationProperties.GetName(Find<Button>(window, "MarketEntryButton")) == "Open Skin Market" &&
+                    AutomationProperties.GetName(Find<Button>(window, "WallpaperScanButton")) == "Wallpaper Engine",
                 "切换回多菜单后各独立入口和辅助名称使用英文");
 
             Find<TabControl>(settings, "SettingsTabs").SelectedItem = Find<TabItem>(settings, "CompatibilityTab");
