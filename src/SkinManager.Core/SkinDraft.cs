@@ -10,10 +10,14 @@ public sealed record SkinCatalogEntry(
     SkinAppearance Appearance,
     string? BackgroundImagePath,
     double? FocusX,
-    double? FocusY);
+    double? FocusY)
+{
+    public string? Author { get; init; }
+}
 
 public sealed class SkinDraft
 {
+    public const string VideoCoverSuffix = ".cover.jpg";
     private static readonly StringComparer PathComparer = StringComparer.OrdinalIgnoreCase;
     private readonly Dictionary<string, byte[]> _files;
     private readonly HashSet<string> _prunableFilePaths;
@@ -23,6 +27,9 @@ public sealed class SkinDraft
         Manifest = manifest;
         _files = files;
         _prunableFilePaths = files.Keys.Where(SkinPackageReader.IsSupportedVideoPath).ToHashSet(PathComparer);
+        _prunableFilePaths.UnionWith(files.Keys.Where(path =>
+            path.EndsWith(VideoCoverSuffix, StringComparison.OrdinalIgnoreCase) &&
+            _prunableFilePaths.Contains(path[..^VideoCoverSuffix.Length])));
     }
 
     public JsonObject Manifest { get; private set; }
@@ -122,6 +129,19 @@ public sealed class SkinDraft
         background["image"] = resourcePath;
     }
 
+    public void SetVideoCover(byte[] jpeg)
+    {
+        var path = Manifest["background"]?["image"]?.GetValue<string>();
+        if (!SkinPackageReader.IsSupportedVideoPath(path))
+            throw new InvalidOperationException("A cover requires a video background.");
+        var cover = path + VideoCoverSuffix;
+        SkinPackageReader.ValidateBackground(cover, jpeg, cover);
+        _files[cover] = jpeg.ToArray();
+        _prunableFilePaths.Add(cover);
+    }
+
+    internal void TrackReplacedImage(string path) => _prunableFilePaths.Add(path);
+
     public void PruneUnreferencedResources(IEnumerable<JsonObject> retainedManifests)
     {
         ArgumentNullException.ThrowIfNull(retainedManifests);
@@ -185,6 +205,8 @@ public sealed class SkinDraft
             !string.IsNullOrWhiteSpace(imagePath))
         {
             target.Add(imagePath);
+            if (SkinPackageReader.IsSupportedVideoPath(imagePath))
+                target.Add(imagePath + VideoCoverSuffix);
         }
     }
 }

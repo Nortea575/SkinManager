@@ -1,0 +1,11 @@
+{
+  "原生合成需要 Windows 10 2004 或更高版本及 SkinManager.Capture.exe。": "Native rendering requires Windows 10 version 2004 or newer and SkinManager.Capture.exe.",
+  "请检查原生合成的尺寸、时间范围和帧率。": "Check the dimensions, time range and frame rate for native rendering.",
+  "原生合成窗口、渲染子窗口或画面尺寸已改变。": "The native window, its renderer or the frame dimensions changed.",
+  "系统不支持不含鼠标的独立窗口采集。": "This system does not support capturing an individual window without the pointer.",
+  "等待 Wallpaper Engine 首帧超时。": "Timed out waiting for the first frame from Wallpaper Engine.",
+  "原生采集失败。退出码 {0}。{1}": "Native capture failed. Exit code {0}. {1}",
+  "原生采集超时，已停止本次输出。": "Native capture timed out and the current export stopped.",
+  "原生采集返回的画面数据不完整。": "Native capture returned an incomplete frame.",
+  "原生采集返回了无效的帧时间戳。": "Native capture returned an invalid frame timestamp."
+}

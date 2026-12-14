@@ -51,7 +51,7 @@ public partial class MainWindow
                            item.TransformToAncestor(viewport).TransformBounds(new Rect(item.RenderSize)).IntersectsWith(viewportBounds))
             .Select(item => item.DataContext)
             .OfType<SkinCard>()
-            .Where(card => !card.ThumbnailSettled && !card.IsVideo && card.Entry.BackgroundImagePath is not null)
+            .Where(card => !card.ThumbnailSettled && card.Entry.BackgroundImagePath is not null)
             .ToArray();
         if (_thumbnailTargets.Where(card => !card.ThumbnailSettled).SequenceEqual(visibleCards))
         {
@@ -82,8 +82,12 @@ public partial class MainWindow
                     {
                         var thumbnail = await Task.Run(() =>
                         {
-                            var image = _store.ReadCatalogImage(card.Entry) ??
-                                        throw new FileNotFoundException(AppLocalization.Get("背景图片不存在。"));
+                            var entry = card.Entry;
+                            if (card.IsVideo)
+                                entry = entry with { BackgroundImagePath = entry.BackgroundImagePath + SkinDraft.VideoCoverSuffix };
+                            var image = _store.ReadCatalogImage(entry);
+                            if (image is null && card.IsVideo) return null;
+                            if (image is null) throw new FileNotFoundException(AppLocalization.Get("背景图片不存在。"));
                             token.ThrowIfCancellationRequested();
                             return PreviewImageCropper.CreateThumbnail(image, SkinThumbnailWidth, SkinThumbnailHeight,
                                 dpi.DpiScaleX, dpi.DpiScaleY, card.Entry.FocusX ?? 0.5, card.Entry.FocusY ?? 0.5);
@@ -121,9 +125,21 @@ public partial class MainWindow
         }
     }
 
-    private sealed class SkinCard(SkinCatalogEntry entry) : INotifyPropertyChanged
+    private sealed class SkinCard(SkinCatalogEntry entry, SkinSource? source) : INotifyPropertyChanged
     {
         public SkinCatalogEntry Entry { get; } = entry;
+        public SkinSourceKind Kind { get; } = source?.Kind ?? SkinSourceKind.Local;
+        public string? WorkshopId { get; } = source?.Project?.WorkshopId;
+        public string MediaLabel
+        {
+            get
+            {
+                var format = Path.GetExtension(Entry.BackgroundImagePath)?.TrimStart('.').ToUpperInvariant();
+                var label = Entry.Author ?? Entry.Id;
+                return (Kind == SkinSourceKind.WallpaperEngine ? "WE · " : string.Empty) +
+                    (string.IsNullOrEmpty(format) ? label : $"{format} · {label}");
+            }
+        }
         public BitmapSource? Thumbnail { get; private set; }
         public bool IsVideo { get; } = SkinPackageReader.IsSupportedVideoPath(entry.BackgroundImagePath);
         public bool ThumbnailSettled { get; private set; }

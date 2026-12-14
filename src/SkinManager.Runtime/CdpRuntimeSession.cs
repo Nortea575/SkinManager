@@ -104,6 +104,35 @@ internal sealed class CdpRuntimeSession : IAsyncDisposable
         }
     }
 
+    public async Task SetVideoVolumeAsync(int volume, CancellationToken cancellationToken)
+    {
+        await _targetGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            EnsureConnected();
+            _activeRequest = _activeRequest! with { VideoVolume = volume };
+            foreach (var target in _targets.Values)
+            {
+                if (target.IsCodexAppUrl && target.IsApplied)
+                    await SetTargetVideoVolumeAsync(target, volume, cancellationToken).ConfigureAwait(false);
+            }
+        }
+        finally { _targetGate.Release(); }
+    }
+
+    private async Task SetTargetVideoVolumeAsync(CdpTarget target, int volume, CancellationToken cancellationToken)
+    {
+        // A late navigation must never change media in an unrelated document.
+        var key = JsonSerializer.Serialize("__skinManagerApplied_" + target.RuntimeToken);
+        var expression = "location.protocol==='app:'&&(location.hostname==='codex'||location.hostname==='-')" +
+            "&&window[" + key + "]===true&&window.__SKIN_MANAGER_RUNTIME__?.setVideoVolume?.(" +
+            volume.ToString(System.Globalization.CultureInfo.InvariantCulture) + ")";
+        var result = await _browser.SendAsync("Runtime.evaluate", new { expression, returnByValue = true },
+            target.SessionId, cancellationToken).ConfigureAwait(false);
+        if (result.TryGetProperty("exceptionDetails", out var details))
+            throw new InvalidOperationException(AppLocalization.Format("无法调整皮肤音量。{0}", ReadString(details, "text")));
+    }
+
     public async Task<RuntimeCompatibilityResult> RestoreLegacyLocaleSnapshotAsync(
         LocaleOverrideSnapshotStore snapshotStore,
         CancellationToken cancellationToken)
@@ -538,6 +567,9 @@ internal sealed class CdpRuntimeSession : IAsyncDisposable
             if (target is null || !target.IsCodexAppUrl || _activeRequest is null || ReadString(cdpEvent.Parameters, "payload") != target.RuntimeToken)
                 return;
             target.IsApplied = true;
+            // Each new document starts muted. Use the latest preference when it confirms application.
+            if (_activeRequest.VideoVolume > 0)
+                await SetTargetVideoVolumeAsync(target, _activeRequest.VideoVolume, cancellationToken).ConfigureAwait(false);
             RecountAppliedTargets();
         }
         finally

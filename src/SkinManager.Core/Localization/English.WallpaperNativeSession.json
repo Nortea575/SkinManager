@@ -1,0 +1,16 @@
+{
+  "无法核实 Wallpaper Engine 的桌面选择。": "Could not verify the desktop wallpaper selection in Wallpaper Engine.",
+  "请检查原生合成尺寸。": "Check the native rendering dimensions.",
+  "原生合成需要当前桌面有且仅有一个正在运行的 Wallpaper Engine 实例。": "Native rendering requires exactly one running instance of Wallpaper Engine in your session.",
+  "另一个原生合成任务仍在运行。": "Another native rendering task is still running.",
+  "原生合成需要有效的 Scene 或本地 Web 项目入口。": "Choose a valid Scene or local Web project for native rendering.",
+  "无法核实 Wallpaper Engine 进程。": "Could not verify the Wallpaper Engine process.",
+  "无法保护前台窗口，请回到 SkinManager 后重新开始原生合成。": "Could not protect the foreground window. Return to SkinManager and retry native rendering.",
+  "等待 Wallpaper Engine 离屏渲染窗口超时。": "Timed out waiting for the off-screen Wallpaper Engine renderer.",
+  "Wallpaper Engine 未能打开合成窗口。{0}": "Wallpaper Engine could not open the rendering window. {0}",
+  "原桌面壁纸或渲染窗口发生变化，已中止本次合成。": "Rendering stopped because the original desktop wallpaper or a rendering window changed.",
+  "Wallpaper Engine 未响应或仍有未关闭的合成窗口。已停止启动新任务。进程 {0}，窗口 {1}。": "Wallpaper Engine is unresponsive or a previous render window is still open. No new task was started. Process {0}, window {1}.",
+  "未能确认合成窗口和渲染线程已就绪，未发送关闭请求。进程 {0}，窗口 {1}，名称 {2}。": "The rendering window and its renderer could not be confirmed ready. No close request was sent. Process {0}, window {1}, name {2}.",
+  "已发送一次关闭请求，合成窗口仍未退出。进程 {0}，窗口 {1}，名称 {2}。": "The rendering window did not exit after a single close request. Process {0}, window {1}, name {2}.",
+  "合成窗口失去隔离、尺寸改变或 Wallpaper Engine 已退出。": "The render window lost isolation, changed size, or Wallpaper Engine exited."
+}

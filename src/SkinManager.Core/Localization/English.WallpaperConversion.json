@@ -1,0 +1,18 @@
+{
+  "无法定位原始壁纸项目，请重新扫描。": "Could not find the original wallpaper project. Scan again.",
+  "该文件不是可识别的壁纸项目。": "The file does not describe a supported wallpaper project.",
+  "壁纸项目清单格式有误。": "The wallpaper project manifest is invalid.",
+  "无法读取皮肤来源记录。": "Could not read the skin source index.",
+  "请选择支持的本地图片或视频。": "Choose a supported local image or video.",
+  "素材必须是壁纸项目目录内的本地文件，且不能是链接。": "Choose a local file inside the wallpaper project folder. Links are not supported.",
+  "没有找到视频轨道。": "No video track was found.",
+  "无法获取视频时长或尺寸。": "Could not read the video duration or dimensions.",
+  "需要 FFmpeg 和 FFprobe。请将它们放在程序目录或加入 PATH 后重启。": "Place FFmpeg and FFprobe in the application folder or on PATH, then restart.",
+  "无法启动 {0}。": "Could not start {0}.",
+  "视频处理失败。{0}": "Video processing failed. {0}",
+  "请检查截取区间、分辨率和帧率。": "Check the clip range, resolution and frame rate.",
+  "转码结果超过 32 MiB，请缩短视频或降低分辨率。": "The encoded clip exceeds 32 MiB. Shorten the clip or lower its resolution.",
+  "WebP 图片无效或尺寸过大。": "The WebP image is invalid or too large.",
+  "无法解码背景图片。": "Could not decode the background image.",
+  "该项目不支持转换。": "This project type cannot be converted."
+}

@@ -254,6 +254,7 @@ public partial class SettingsWindow : Window
         try
         {
             _startupPreferences = _startupPreferencesService.Read();
+            WallpaperWarnings.IsChecked = !_startupPreferencesService.ReadSkipWallpaperWarning();
             _startupPreferencesLoaded = true;
             RenderStartupPreferences();
         }
@@ -267,6 +268,7 @@ public partial class SettingsWindow : Window
 
     private void RenderStartupPreferences(string? error = null)
     {
+        WallpaperWarnings.IsEnabled = _startupPreferencesLoaded && !_isBusy;
         _updatingStartupControls = true;
         var state = _startupPreferences;
         StartManagerAtLoginCheckBox.IsChecked = state?.ManagerStartsAtWindowsSignIn == true;
@@ -300,6 +302,19 @@ public partial class SettingsWindow : Window
             : null;
         StartupPreferencesStatusText.Text = string.Join(" ", new[] { lastSkin, paused }.Where(text => !string.IsNullOrWhiteSpace(text)));
         StartupPreferencesStatusText.SetResourceReference(TextBlock.ForegroundProperty, "SecondaryText");
+    }
+
+    private void WallpaperWarnings_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            _startupPreferencesService!.SetSkipWallpaperWarning(WallpaperWarnings.IsChecked != true);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidDataException)
+        {
+            WallpaperWarnings.IsChecked = !WallpaperWarnings.IsChecked;
+            RenderStartupPreferences(error.Message);
+        }
     }
 
     private void StartupPreferenceCheckBox_Changed(object sender, RoutedEventArgs e)
@@ -460,6 +475,7 @@ public partial class SettingsWindow : Window
     private void SetBusy(bool busy, string? message = null)
     {
         _isBusy = busy;
+        WallpaperWarnings.IsEnabled = _startupPreferencesLoaded && !_isBusy;
         StartManagerAtLoginCheckBox.IsEnabled = !SkinManagerPaths.IsPortable && _startupPreferencesLoaded && !_isBusy;
         ApplyLastSelectedSkinCheckBox.IsEnabled = _startupPreferencesLoaded &&
             _startupPreferences?.ManagerStartsAtWindowsSignIn == true && !_isBusy;

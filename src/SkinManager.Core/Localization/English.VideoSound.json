@@ -1,0 +1,11 @@
+{
+  "皮肤视频音量": "Skin video volume",
+  "仅当前聚焦的 Codex 窗口播放皮肤声音，预览保持静音。": "Only the focused Codex window plays skin audio. Previews stay muted.",
+  "已静音": "Muted",
+  "取消皮肤视频静音": "Unmute skin video",
+  "静音皮肤视频": "Mute skin video",
+  "皮肤音量必须在 0 到 100 之间。": "Skin volume must be between 0 and 100.",
+  "无法读取皮肤音量。{0}": "Could not read skin volume. {0}",
+  "无法保存皮肤音量。{0}": "Could not save skin volume. {0}",
+  "无法调整皮肤音量。{0}": "Could not adjust skin volume. {0}"
+}

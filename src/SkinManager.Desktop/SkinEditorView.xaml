@@ -17,74 +17,6 @@
                 </DrawingGroup>
             </DrawingBrush.Drawing>
         </DrawingBrush>
-        <Style x:Key="ColorPickerAlphaSliderStyle" TargetType="Slider">
-            <Setter Property="Focusable" Value="True" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Slider">
-                        <Grid x:Name="SliderSurface" Height="24" Background="Transparent" SnapsToDevicePixels="True">
-                            <Border Height="6" VerticalAlignment="Center" CornerRadius="3"
-                                    Background="{DynamicResource SoftSurface}"
-                                    BorderBrush="{DynamicResource ControlLine}" BorderThickness="1" />
-                            <Track x:Name="PART_Track" Minimum="{TemplateBinding Minimum}"
-                                   Maximum="{TemplateBinding Maximum}"
-                                   Value="{Binding Value, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"
-                                   Orientation="{TemplateBinding Orientation}"
-                                   IsDirectionReversed="{TemplateBinding IsDirectionReversed}" Margin="6,0">
-                                <Track.DecreaseRepeatButton>
-                                    <RepeatButton Command="Slider.DecreaseLarge" Focusable="False" IsTabStop="False">
-                                        <RepeatButton.Template>
-                                            <ControlTemplate TargetType="RepeatButton">
-                                                <Border Height="6" VerticalAlignment="Center" CornerRadius="3"
-                                                        Background="{DynamicResource Accent}" />
-                                            </ControlTemplate>
-                                        </RepeatButton.Template>
-                                    </RepeatButton>
-                                </Track.DecreaseRepeatButton>
-                                <Track.Thumb>
-                                    <Thumb x:Name="PART_Thumb" Width="16" Height="16" Focusable="False"
-                                           AutomationProperties.Name="{local:Loc '透明度滑块'}">
-                                        <Thumb.Template>
-                                            <ControlTemplate TargetType="Thumb">
-                                                <Ellipse x:Name="ThumbOutline" Fill="{DynamicResource PanelSurface}"
-                                                         Stroke="{DynamicResource FocusAccent}" StrokeThickness="2" />
-                                                <ControlTemplate.Triggers>
-                                                    <Trigger Property="IsMouseOver" Value="True">
-                                                        <Setter TargetName="ThumbOutline" Property="Stroke" Value="{DynamicResource AccentHover}" />
-                                                    </Trigger>
-                                                    <Trigger Property="IsDragging" Value="True">
-                                                        <Setter TargetName="ThumbOutline" Property="Fill" Value="{DynamicResource Accent}" />
-                                                        <Setter TargetName="ThumbOutline" Property="Stroke" Value="{DynamicResource PrimaryText}" />
-                                                    </Trigger>
-                                                </ControlTemplate.Triggers>
-                                            </ControlTemplate>
-                                        </Thumb.Template>
-                                    </Thumb>
-                                </Track.Thumb>
-                                <Track.IncreaseRepeatButton>
-                                    <RepeatButton Command="Slider.IncreaseLarge" Focusable="False" IsTabStop="False">
-                                        <RepeatButton.Template>
-                                            <ControlTemplate TargetType="RepeatButton">
-                                                <Border Height="6" VerticalAlignment="Center" CornerRadius="3"
-                                                        Background="Transparent" />
-                                            </ControlTemplate>
-                                        </RepeatButton.Template>
-                                    </RepeatButton>
-                                </Track.IncreaseRepeatButton>
-                            </Track>
-                        </Grid>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="SliderSurface" Property="Opacity" Value="0.55" />
-                            </Trigger>
-                            <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="SliderSurface" Property="Background" Value="{DynamicResource HoverSurface}" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
     </UserControl.Resources>
     <Grid Margin="14">
         <Grid.RowDefinitions>
@@ -153,13 +85,31 @@
             <TabItem x:Name="OverallEditorTab" Header="{local:Loc '整体'}">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <StackPanel Margin="1,10,5,8">
+                        <Border x:Name="WallpaperSourcePanel" Visibility="Collapsed" Margin="0,0,0,12" Padding="10,9"
+                                Background="{DynamicResource PanelSurface}" BorderBrush="{DynamicResource ControlLine}"
+                                BorderThickness="1" CornerRadius="8">
+                            <StackPanel>
+                                <TextBlock Text="Wallpaper Engine" FontSize="14" FontWeight="SemiBold" />
+                                <TextBlock x:Name="WallpaperSourceInfo" Margin="0,4,0,0" TextWrapping="Wrap"
+                                           Foreground="{DynamicResource SecondaryText}" FontSize="12" />
+                                <TextBlock x:Name="WallpaperSourceTitle" Margin="0,3,0,7" TextTrimming="CharacterEllipsis"
+                                           Foreground="{DynamicResource SecondaryText}" FontSize="11" />
+                                <WrapPanel>
+                                    <Button x:Name="OpenWallpaperSourceButton" Content="{local:Loc '查看来源'}" Padding="8,4"
+                                            ToolTip="{local:Loc '打开原始壁纸文件夹'}" Click="OpenWallpaperSourceButton_Click" />
+                                    <Button x:Name="ReconvertWallpaperButton" Margin="6,0,0,0" Padding="8,4"
+                                            Content="{local:Loc '重新转换…'}" ToolTip="{local:Loc '只替换背景，保留已编辑的样式'}"
+                                            Click="ReconvertWallpaperButton_Click" />
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
                         <TextBlock Text="{local:Loc '从素材开始'}" FontSize="16" FontWeight="SemiBold" />
                         <TextBlock Text="{local:Loc '选择图片、视频或纯色背景。'}"
                                    FontSize="11" Foreground="{DynamicResource SecondaryText}"
                                    TextWrapping="Wrap" Margin="0,3,0,8" />
                         <TextBlock x:Name="CreationBackgroundPathText" Text="{local:Loc 'PNG、JPG、GIF、MP4 或 WebM，单个文件不超过 32 MB'}"
                                    FontSize="11" Foreground="{DynamicResource SecondaryText}"
-                                   TextWrapping="Wrap" ToolTip="{local:Loc '视频支持 H.264 编码的 MP4 和 VP8 或 VP9 编码的 WebM，自动静音循环播放。'}"
+                                   TextWrapping="Wrap" ToolTip="{local:Loc '视频支持 H.264 编码的 MP4 和 VP8 或 VP9 编码的 WebM。应用后可在托盘调节音量。'}"
                                    Margin="0,0,0,6" />
                         <Border x:Name="BackgroundDropZone" Padding="8" Margin="0,0,0,7"
                                 Background="{DynamicResource PanelSurface}" BorderBrush="{DynamicResource ControlLine}"
@@ -417,7 +367,7 @@
                                    TextTrimming="CharacterEllipsis" Margin="0,4,0,8" />
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,13">
                             <Button Content="{local:Loc '选择图片或视频'}" Padding="10,6" Click="ChooseBackgroundButton_Click"
-                                    ToolTip="{local:Loc '视频支持 H.264 编码的 MP4 和 VP8 或 VP9 编码的 WebM，自动静音循环播放。'}" />
+                                    ToolTip="{local:Loc '视频支持 H.264 编码的 MP4 和 VP8 或 VP9 编码的 WebM。应用后可在托盘调节音量。'}" />
                             <Button x:Name="RemoveBackgroundButton" Content="{local:Loc '移除'}" Padding="10,6"
                                     Margin="6,0,0,0" Click="RemoveBackgroundButton_Click" />
                         </StackPanel>
@@ -709,7 +659,7 @@
                                     VerticalAlignment="Center" ValueChanged="PaletteAlphaSlider_ValueChanged"
                                     PreviewMouseLeftButtonUp="PaletteAlphaSlider_MouseLeftButtonUp"
                                     PreviewKeyUp="PaletteAlphaSlider_KeyUp"
-                                    Style="{StaticResource ColorPickerAlphaSliderStyle}"
+                                    Style="{StaticResource SkinSliderStyle}"
                                     AutomationProperties.Name="{local:Loc '颜色透明度'}" />
                             <TextBlock x:Name="PaletteAlphaValue" Grid.Column="2" Text="100%" FontSize="12"
                                        Foreground="{DynamicResource PrimaryText}" VerticalAlignment="Center"

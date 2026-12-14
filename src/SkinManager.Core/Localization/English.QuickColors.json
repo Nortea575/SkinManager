@@ -1,0 +1,12 @@
+{
+  "点击调整此颜色": "Click to edit this color",
+  "此皮肤的通用配色": "Shared colors for this skin",
+  "适用于{0}场景的所有外观": "All appearances in the {0} scene",
+  "适用于{0}外观": "{0} appearance",
+  "请输入有效的十六进制颜色。": "Enter a valid hex color.",
+  "与主要文字的对比度 {0:0.00}∶1": "Contrast with primary text {0:0.00}∶1",
+  "与窗口底色的对比度 {0:0.00}∶1": "Contrast with the window {0:0.00}∶1",
+  "此皮肤为只读，请先创建副本。": "This skin is read-only. Create a copy to edit it.",
+  "保存后可重新应用到客户端。": "Reapply the skin after saving.",
+  "无法保存配色": "Couldn't save the colors"
+}

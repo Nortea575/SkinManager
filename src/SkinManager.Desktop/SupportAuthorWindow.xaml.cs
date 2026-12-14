@@ -11,6 +11,8 @@ public partial class SupportAuthorWindow : Window
     private static readonly Uri GitHubRepositoryUri = new("https://github.com/Nortea575/SkinManager");
 
     internal Action<Uri> ExternalUriLauncher { get; set; } = OpenExternalUri;
+    internal static Uri SupportUri => MarketLanguageUri.ForMarketPage(SponsorPageUri);
+    internal Action<Uri>? ShowSupportPage { get; set; }
     internal event EventHandler? FeedbackRequested;
 
     public SupportAuthorWindow()
@@ -20,11 +22,8 @@ public partial class SupportAuthorWindow : Window
         WindowMotion.Attach(this, animateWindow: true, animateClose: true, animateButtonPress: true);
     }
 
-    private void SupportAuthorLinkButton_Click(object sender, RoutedEventArgs e)
-    {
-        TryOpenUri(MarketLanguageUri.ForMarketPage(SponsorPageUri),
-            AppLocalization.Get("无法打开赞助页，请检查系统浏览器设置。"), AppLocalization.Get("支持作者"));
-    }
+    private void SupportAuthorLinkButton_Click(object sender, RoutedEventArgs e) =>
+        ShowSupportPage?.Invoke(SupportUri);
 
     private void GitHubLinkButton_Click(object sender, RoutedEventArgs e)
     {

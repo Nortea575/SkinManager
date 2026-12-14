@@ -35,6 +35,7 @@ internal static class Program
             await TestIgnoredLargeEventsAndPayloadAllocationsAsync();
             await TestCorrelatedCommandsAndEventsAsync();
             await TestTargetLifecycleAndApplyRemoveAsync();
+            await TestVideoVolumeAsync();
             await TestUnsupportedTargetsAndProtocolErrorsAsync();
             await TestRemovalFailuresAndTargetRacesAsync();
             await TestCachedStatusAndAgentDisconnectAsync();
@@ -1163,6 +1164,59 @@ internal static class Program
                 "a destroyed target's protocol error is ignored while the browser WebSocket and other targets remain active");
             await session.RemoveAndStopAsync(CancellationToken.None);
         }
+    }
+
+    private static async Task TestVideoVolumeAsync()
+    {
+        await using var fake = new FakeCdpServer
+        {
+            InitialTargets =
+            [
+                new { targetId = "audio-one", type = "page", url = "app://codex/home" },
+                new { targetId = "audio-two", type = "page", url = "app://-/index.html" },
+                new { targetId = "unrelated", type = "page", url = "https://example.org" }
+            ]
+        };
+        await using var coordinator = new RuntimeCoordinator(new FakeIdentityVerifier());
+        var applied = await coordinator.HandleAsync(new AgentCommand
+        {
+            Operation = AgentOperation.Apply,
+            ApplyRequest = Request("audio", "apply();", "remove();", fake.Endpoint.ToString()) with { VideoVolume = 24 }
+        }, CancellationToken.None);
+        Assert(applied.AppliedTargetCount == 2, "audio test attaches to both application windows");
+
+        var binding = fake.Commands.First(c => c.Method == "Runtime.addBinding").Parameters.GetProperty("name").GetString();
+        var token = GetAppliedToken(fake.Commands.First(c => c.SessionId == "session-audio-one" &&
+            c.Method == "Page.addScriptToEvaluateOnNewDocument"));
+        async Task CheckReloadAsync(int volume)
+        {
+            var before = fake.LastSequence;
+            await fake.SendEventAsync("Runtime.bindingCalled", new { name = binding, payload = token, executionContextId = 7 }, "session-audio-one");
+            await fake.WaitForCommandAsync(c => c.Sequence > before && c.Method == "Runtime.evaluate" &&
+                c.SessionId == "session-audio-one" && HasExpression(c, $"setVideoVolume?.({volume})"));
+        }
+
+        await CheckReloadAsync(24);
+        Task<RuntimeStatus> Change(int value) => coordinator.HandleAsync(new AgentCommand
+        {
+            Operation = AgentOperation.SetVideoVolume, VideoVolume = value
+        }, CancellationToken.None);
+        foreach (var volume in new[] { 0, 63 })
+        {
+            var sequence = fake.LastSequence;
+            var status = await Change(volume);
+            var updates = fake.Commands.Where(c => c.Sequence > sequence).ToList();
+            Assert(status.State == RuntimeStatusState.Connected && status.SkinId == "audio" &&
+                updates.Count == 2 && updates.Select(c => c.SessionId).ToHashSet().SetEquals(["session-audio-one", "session-audio-two"]) &&
+                updates.All(c => c.Method == "Runtime.evaluate" && HasExpression(c, $"setVideoVolume?.({volume})") &&
+                    HasExpression(c, "__skinManagerApplied_") && !HasExpression(c, "apply();")),
+                "live volume updates target only active skin windows without replacing the skin or reloading the video");
+        }
+        await CheckReloadAsync(63);
+        var beforeInvalid = fake.LastSequence;
+        Assert((await Change(110)).State == RuntimeStatusState.Error && fake.LastSequence == beforeInvalid,
+            "out-of-range volume cannot reach a skin window");
+        await coordinator.HandleAsync(new AgentCommand { Operation = AgentOperation.Stop }, CancellationToken.None);
     }
 
     private static async Task TestCachedStatusAndAgentDisconnectAsync()

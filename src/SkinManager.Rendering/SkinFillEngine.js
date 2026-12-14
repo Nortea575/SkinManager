@@ -166,10 +166,33 @@ const createSkinBackground = (host) => {
   let originalActive = null;
   let background = host.id ? document.getElementById(host.id) : null;
   let video = null;
+  let volume = 0;
+
+  const syncSound = () => {
+    const current = video;
+    if (!current) return;
+    const active = volume > 0 && !document.hidden && document.hasFocus();
+    const needsGesture = active && window.navigator.userActivation?.hasBeenActive === false;
+    if (needsGesture) {
+      document.addEventListener("click", syncSound, { once: true, capture: true });
+      document.addEventListener("keydown", syncSound, { once: true, capture: true });
+    }
+    current.volume = volume / 100;
+    current.muted = !active || needsGesture;
+  };
+
+  const setVideoVolume = (value) => {
+    volume = value;
+    syncSound();
+  };
 
   const stopVideo = () => {
     if (!video) return;
     document.removeEventListener("visibilitychange", syncPlayback);
+    window.removeEventListener("focus", syncSound);
+    window.removeEventListener("blur", syncSound);
+    document.removeEventListener("click", syncSound, true);
+    document.removeEventListener("keydown", syncSound, true);
     video.onerror = null;
     video.pause();
     video.removeAttribute("src");
@@ -185,6 +208,7 @@ const createSkinBackground = (host) => {
 
   const syncPlayback = () => {
     const current = video;
+    syncSound();
     current.autoplay = !document.hidden;
     if (document.hidden) current.pause();
     else current.play().catch((error) => {
@@ -250,6 +274,8 @@ const createSkinBackground = (host) => {
           });
           video.src = imageUrl;
           document.addEventListener("visibilitychange", syncPlayback);
+          window.addEventListener("focus", syncSound);
+          window.addEventListener("blur", syncSound);
           syncPlayback();
         }
       }
@@ -297,5 +323,5 @@ const createSkinBackground = (host) => {
     originalActive = null;
   };
 
-  return { sync, remove, isActive: () => document.documentElement?.getAttribute(activeAttribute) === "true" };
+  return { sync, remove, setVideoVolume, isActive: () => document.documentElement?.getAttribute(activeAttribute) === "true" };
 };

@@ -12,7 +12,8 @@ internal enum AgentOperation
     Remove,
     Stop,
     GetStatus,
-    ConfigureCompatibility
+    ConfigureCompatibility,
+    SetVideoVolume
 }
 
 internal sealed class AgentCommand
@@ -21,6 +22,7 @@ internal sealed class AgentCommand
     public AgentOperation Operation { get; init; }
     public RuntimeApplyRequest? ApplyRequest { get; init; }
     public RuntimeCompatibilityRequest? CompatibilityRequest { get; init; }
+    public int? VideoVolume { get; init; }
 }
 
 internal sealed class AgentResponse

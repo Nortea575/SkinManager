@@ -197,7 +197,7 @@ internal static class BetaWorkspaceChecks
                 return window.ActualWidth >= 959 && window.ActualHeight >= 639 &&
                        Find<Grid>(window, "PreviewViewport").ActualHeight > 0;
             }, "主窗口最小 960×640 尺寸完成布局");
-            var entryNames = new[] { "TopSuggestionsButton", "MarketEntryButton", "WallpaperScanButton",
+            var entryNames = new[] { "TopSupportButton", "TopSuggestionsButton", "MarketEntryButton", "WallpaperEntryButton",
                 "PersonalCenterEntryButton", "TopUpdatesButton", "TopSettingsButton" };
             var entryBounds = entryNames.Select(name => GetBounds(window, Find<Button>(window, name))).ToArray();
             Require(entryNames.All(name => Find<Button>(window, name).IsVisible) &&
@@ -222,6 +222,32 @@ internal static class BetaWorkspaceChecks
             window.UpdateLayout();
             await WaitForMainPreviewAsync(window, "恢复常规尺寸后预览稳定");
             await VerifyPreviewCloseAndDraftReopenAsync(window, ayanami.Id);
+
+            var market = SkinCreation.Create("market-sample", "Market sample").BuildPackage();
+            await InvokeTaskAsync(window, "SaveMarketPackageAsync", market);
+            var sources = new SkinSourceStore(store.DataDirectory);
+            Require(sources.Find(saya.Id) is null && sources.Find(ayanami.Id)?.Kind == SkinSourceKind.Imported &&
+                    sources.Find(market.Id)?.Kind == SkinSourceKind.Market,
+                "历史皮肤保留默认来源，主窗口分别记录本地和市场导入");
+            foreach (var (kind, id) in new[] { (SkinSourceKind.Local, saya.Id),
+                         (SkinSourceKind.Imported, ayanami.Id), (SkinSourceKind.Market, market.Id) })
+            {
+                window.LibrarySourceBox.SelectedIndex = 1 + (int)kind;
+                Require(ReadVisibleSkinIds(list).SequenceEqual([id]), $"按来源筛选 {kind}");
+            }
+
+            var sourcePath = Path.Combine(store.DataDirectory, ".skin-sources.json");
+            var validSources = File.ReadAllBytes(sourcePath);
+            File.WriteAllText(sourcePath, "{");
+            InvokePrivate(window, "RefreshSkinLibrary_Click", window, new RoutedEventArgs());
+            await WaitUntilAsync(() => list.IsEnabled && window.LibraryWarning.IsVisible, "报告损坏的来源索引");
+            Require(File.ReadAllText(sourcePath) == "{" && !window.ImportWallpaperMenuItem.IsEnabled &&
+                    !window.LibrarySourceBox.IsEnabled && ReadVisibleSkinIds(list).SequenceEqual([saya.Id, ayanami.Id, market.Id]),
+                "来源索引损坏时不覆写文件，仍可按原顺序使用全部皮肤");
+            File.WriteAllBytes(sourcePath, validSources);
+            InvokePrivate(window, "RefreshSkinLibrary_Click", window, new RoutedEventArgs());
+            await WaitUntilAsync(() => list.IsEnabled && window.LibrarySourceBox.IsEnabled &&
+                window.ImportWallpaperMenuItem.IsEnabled && !window.LibraryWarning.IsVisible, "刷新后恢复来源与导入入口");
         }
         finally
         {
@@ -379,10 +405,10 @@ internal static class BetaWorkspaceChecks
                     !moreAppActions.IsVisible && !moreLibraryActions.IsVisible && !compactOriginal.IsVisible,
                 "外观设置显示已启用的多菜单，主窗口显示独立新建、导入、分类及原图入口");
             Require(importSkin.ContextMenu.Items.OfType<MenuItem>().Select(item => item.Header?.ToString())
-                        .SequenceEqual(["从 ZIP 包导入", "从文件夹导入"]) &&
+                        .SequenceEqual(["从 ZIP 包导入", "从文件夹导入", "从 Wallpaper Engine 导入…"]) &&
                     folders.ContextMenu.Items.OfType<MenuItem>().Select(item => item.Header?.ToString())
                         .SequenceEqual(["新建分类文件夹…", "重命名当前文件夹…", "删除当前文件夹…", "刷新皮肤库"]),
-                "多菜单保留两种导入、分类管理和刷新");
+                "多菜单提供 ZIP、文件夹和 WE 导入，并保留分类管理和刷新");
             Require(original.IsEnabled, "所选皮肤有背景时可以查看原图");
             original.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await WaitUntilAsync(() => original.Content?.ToString() == "返回聊天预览", "独立原图入口已打开原图");
@@ -418,7 +444,8 @@ internal static class BetaWorkspaceChecks
                     AutomationProperties.GetName(importSkin) == "Import skin" &&
                     AutomationProperties.GetName(folders) == "Folders" &&
                     AutomationProperties.GetName(Find<Button>(window, "MarketEntryButton")) == "Open Skin Market" &&
-                    AutomationProperties.GetName(Find<Button>(window, "WallpaperScanButton")) == "Wallpaper Engine",
+                    window.ImportWallpaperMenuItem.Header?.ToString() == "Import from Wallpaper Engine…" &&
+                    window.CompactImportWallpaperMenuItem.Header?.ToString() == "Import from Wallpaper Engine…",
                 "切换回多菜单后各独立入口和辅助名称使用英文");
 
             Find<TabControl>(settings, "SettingsTabs").SelectedItem = Find<TabItem>(settings, "CompatibilityTab");

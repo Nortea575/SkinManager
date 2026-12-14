@@ -5,6 +5,12 @@ using SkinManager.Core;
 
 namespace SkinManager.Desktop;
 
+public sealed record VideoSound(int Volume = 50, bool Muted = true)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int EffectiveVolume => Muted ? 0 : Volume;
+}
+
 public sealed record StartupPreferencesState(
     bool ManagerStartsAtWindowsSignIn,
     bool ApplyLastSelectedSkin,
@@ -27,6 +33,14 @@ public interface IStartupPreferencesService
     SkinAppearance ReadSkinAppearance(string skinId);
 
     void SetSkinAppearance(string skinId, SkinAppearance appearance);
+
+    VideoSound ReadVideoSound();
+
+    void SetVideoSound(VideoSound sound);
+
+    bool ReadSkipWallpaperWarning();
+
+    void SetSkipWallpaperWarning(bool skip);
 }
 
 public interface IStartupRunRegistration
@@ -127,6 +141,20 @@ public sealed class StartupPreferencesService : IStartupPreferencesService
         SavePreferences(current with { SkinAppearances = choices.Count == 0 ? null : choices });
     }
 
+    public VideoSound ReadVideoSound()
+    {
+        var sound = LoadPreferences().VideoSound ?? new VideoSound();
+        if (sound.Volume is < 0 or > 100)
+            throw new InvalidDataException(AppLocalization.Get("皮肤音量必须在 0 到 100 之间。"));
+        return sound;
+    }
+
+    public void SetVideoSound(VideoSound sound) => SavePreferences(LoadPreferences() with { VideoSound = sound });
+
+    public bool ReadSkipWallpaperWarning() => LoadPreferences().SkipWallpaperWarning;
+
+    public void SetSkipWallpaperWarning(bool skip) => SavePreferences(LoadPreferences() with { SkipWallpaperWarning = skip });
+
     private StoredStartupPreferences LoadPreferences()
     {
         if (!File.Exists(_preferencesPath))
@@ -166,7 +194,9 @@ public sealed class StartupPreferencesService : IStartupPreferencesService
     private sealed record StoredStartupPreferences(
         bool ApplyLastSelectedSkin = false,
         string? LastSelectedSkinId = null,
-        Dictionary<string, string>? SkinAppearances = null);
+        Dictionary<string, string>? SkinAppearances = null,
+        VideoSound? VideoSound = null,
+        bool SkipWallpaperWarning = false);
 
     private sealed class DisabledStartupRunRegistration : IStartupRunRegistration
     {

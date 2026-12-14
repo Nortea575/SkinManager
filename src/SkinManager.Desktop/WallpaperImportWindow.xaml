@@ -1,0 +1,367 @@
+<Window x:Class="SkinManager.Desktop.WallpaperImportWindow" x:ClassModifier="internal"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
+        xmlns:local="clr-namespace:SkinManager.Desktop"
+        Title="{local:Loc '从 Wallpaper Engine 导入'}" Width="1100" Height="860" MinWidth="900" MinHeight="600"
+        FontFamily="{StaticResource KlayBodyFont}" Foreground="{DynamicResource PrimaryText}"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" Background="{DynamicResource WindowSurface}">
+    <Window.Resources>
+        <Style x:Key="Caption" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource SecondaryText}" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+        </Style>
+        <Style x:Key="ProjectItem" TargetType="ListBoxItem">
+            <Setter Property="Margin" Value="0,1" />
+            <Setter Property="Foreground" Value="{DynamicResource PrimaryText}" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="Surface" Padding="8,7" CornerRadius="8" Background="Transparent"
+                                BorderThickness="1" BorderBrush="Transparent">
+                            <ContentPresenter />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Surface" Property="Background" Value="{DynamicResource HoverSurface}" />
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Surface" Property="Background" Value="{DynamicResource SelectedSurface}" />
+                                <Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource FocusAccent}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+    <Grid Margin="18,14,18,16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <DockPanel Margin="0,0,0,14">
+            <StackPanel x:Name="ScanActions" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button x:Name="SteamScan" Content="{local:Loc '自动扫描 Steam 库'}" Click="SteamScan_Click" />
+                <Button Margin="6,0,0,0" Content="{local:Loc '选择壁纸文件夹…'}" Click="ChooseFolders_Click" />
+                <Button x:Name="Rescan" Margin="6,0,0,0" Content="{local:Loc '重新扫描'}" Click="Rescan_Click" />
+            </StackPanel>
+            <TextBlock x:Name="ImportTitle" Text="{local:Loc '从 Wallpaper Engine 导入'}" FontSize="22"
+                       Style="{StaticResource PageTitle}" VerticalAlignment="Center" />
+        </DockPanel>
+
+        <Grid x:Name="Workspace" Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="LibraryColumn" Width="35*" MinWidth="322" MaxWidth="480" />
+                <ColumnDefinition Width="65*" />
+            </Grid.ColumnDefinitions>
+            <Border x:Name="LibraryPanel" Background="{DynamicResource PanelSurface}" CornerRadius="14" Padding="12"
+                    BorderThickness="1" BorderBrush="{DynamicResource Line}" Margin="0,0,16,0">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <Grid>
+                        <TextBox x:Name="SearchBox" AutomationProperties.Name="{local:Loc '搜索壁纸'}" VerticalContentAlignment="Center"
+                                 TextChanged="SearchBox_TextChanged" />
+                        <TextBlock x:Name="SearchHint" Text="{local:Loc '搜索名称或创意工坊 ID'}" IsHitTestVisible="False"
+                                   VerticalAlignment="Center" Margin="10,0" Style="{StaticResource Caption}" />
+                    </Grid>
+                    <Grid Grid.Row="1" Margin="0,7,0,9">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="43*" />
+                            <ColumnDefinition Width="57*" />
+                        </Grid.ColumnDefinitions>
+                        <ComboBox x:Name="TypeFilter" Margin="0,0,6,0" SelectedValuePath="Tag" SelectionChanged="Filter_Changed"
+                                  AutomationProperties.Name="{local:Loc '壁纸类型'}">
+                            <ComboBoxItem Tag="" Content="{local:Loc '全部类型'}" />
+                            <ComboBoxItem Tag="video" Content="{local:Loc '视频'}" />
+                            <ComboBoxItem Tag="scene" Content="{local:Loc '场景'}" />
+                            <ComboBoxItem Tag="web" Content="{local:Loc '网页'}" />
+                            <ComboBoxItem Tag="application" Content="{local:Loc '应用程序'}" />
+                            <ComboBoxItem Tag="unknown" Content="{local:Loc '未知类型'}" />
+                        </ComboBox>
+                        <ComboBox x:Name="StatusFilter" Grid.Column="1" SelectionChanged="Filter_Changed"
+                                  AutomationProperties.Name="{local:Loc '转换状态'}" />
+                    </Grid>
+                    <ListBox x:Name="ProjectList" Grid.Row="2" BorderThickness="0" Background="Transparent"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto"
+                             VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel"
+                             ItemContainerStyle="{StaticResource ProjectItem}" SelectionChanged="ProjectList_SelectionChanged"
+                             AutomationProperties.Name="{local:Loc '壁纸列表'}">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <DockPanel ToolTip="{Binding Hint}">
+                                    <CheckBox DockPanel.Dock="Left" Click="Mark_Click" IsChecked="{Binding Marked, Mode=TwoWay}"
+                                              IsEnabled="{Binding CanImport}" AutomationProperties.Name="{Binding Project.Title}"
+                                              VerticalAlignment="Center" Margin="0,0,2,0" />
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Project.Title}" FontSize="14" FontWeight="SemiBold"
+                                                   TextTrimming="CharacterEllipsis" />
+                                        <DockPanel Margin="0,3,0,0">
+                                            <TextBlock DockPanel.Dock="Right" Text="{Binding StatusLabel}" Margin="6,0,0,0">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock" BasedOn="{StaticResource Caption}">
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding Imported}" Value="True">
+                                                                <Setter Property="Foreground" Value="{DynamicResource SuccessText}" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding Failed}" Value="True">
+                                                                <Setter Property="Foreground" Value="{DynamicResource ErrorText}" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                            <TextBlock Text="{Binding Metadata}" Style="{StaticResource Caption}" />
+                                        </DockPanel>
+                                    </StackPanel>
+                                </DockPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                    <TextBlock x:Name="ListEmpty" Grid.Row="2" Text="{local:Loc '暂无壁纸'}" VerticalAlignment="Center"
+                               HorizontalAlignment="Center" Style="{StaticResource Caption}" />
+                    <DockPanel Grid.Row="3" Margin="1,9,1,0">
+                        <Button x:Name="ClearMarks" DockPanel.Dock="Right" Content="{local:Loc '清空勾选'}" Padding="7,3"
+                                Click="ClearMarks_Click" MinHeight="28" />
+                        <CheckBox x:Name="MarkVisible" Content="{local:Loc '全选可导入项'}" Click="MarkVisible_Click"
+                                  VerticalAlignment="Center" ToolTip="{local:Loc '仅选择已预览合成结果或已确定素材的新项目'}" />
+                    </DockPanel>
+                </Grid>
+            </Border>
+
+            <StackPanel Grid.Column="1" x:Name="EmptyPanel" VerticalAlignment="Center" HorizontalAlignment="Center"
+                        MaxWidth="376" Margin="22">
+                <Path Stroke="{DynamicResource SecondaryText}" StrokeThickness="1.6" Stretch="Uniform" Width="46" Height="46"
+                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                      Data="M4,3H28Q31,3 31,6V20Q31,23 28,23H4Q1,23 1,20V6Q1,3 4,3M1,18L10,10 17,17 22,13 31,20M16,23V28M9,28H23M24,8A1,1 0 1,0 22,8A1,1 0 1,0 24,8" />
+                <TextBlock x:Name="EmptyHeading" Text="{local:Loc '扫描本地壁纸'}" FontSize="20"
+                           Style="{StaticResource SectionTitle}" HorizontalAlignment="Center" Margin="0,14,0,6" />
+                <TextBlock x:Name="EmptyDescription" TextWrapping="Wrap" TextAlignment="Center" Foreground="{DynamicResource SecondaryText}"
+                           Text="{local:Loc '自动查找 Steam 库，或选择包含 project.json 的项目文件夹或上级目录。扫描不会修改原文件。'}" />
+            </StackPanel>
+
+            <Grid Grid.Column="1" x:Name="Details" Visibility="Collapsed">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" MinHeight="115" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <StackPanel Margin="0,0,0,9">
+                    <TextBlock x:Name="ProjectTitle" Style="{StaticResource SectionTitle}" FontSize="20" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="SourceLine" Style="{StaticResource Caption}" Margin="0,3,0,0" />
+                </StackPanel>
+                <Border Grid.Row="1" Background="{DynamicResource NoImageSurface}" CornerRadius="10"
+                        BorderThickness="1" BorderBrush="{DynamicResource Line}">
+                    <Grid>
+                        <TextBlock x:Name="PreviewHint" Style="{StaticResource Caption}" HorizontalAlignment="Center"
+                                   VerticalAlignment="Center" Margin="18" TextTrimming="None" TextWrapping="Wrap" TextAlignment="Center" />
+                        <Image x:Name="Still" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" />
+                        <wv2:WebView2 x:Name="Video" Visibility="Collapsed" AllowExternalDrop="False" />
+                    </Grid>
+                </Border>
+                <DockPanel Grid.Row="2" Margin="0,6,0,7">
+                    <CheckBox x:Name="ComparePrevious" DockPanel.Dock="Right" Visibility="Collapsed" Margin="7,0,0,0"
+                              Content="{local:Loc '查看原背景'}" Click="ComparePrevious_Click" />
+                    <TextBlock x:Name="MediaLine" Style="{StaticResource Caption}" VerticalAlignment="Center"
+                               ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+                </DockPanel>
+                <ScrollViewer x:Name="OptionsScroll" Grid.Row="3" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Margin="0,0,3,0">
+                        <TextBlock x:Name="Notice" TextWrapping="Wrap" Foreground="{DynamicResource SecondaryText}" FontSize="12"
+                                   Margin="0,0,0,6" />
+                        <Grid x:Name="ProjectOptions" Visibility="Collapsed" Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="30*" />
+                                <ColumnDefinition Width="37*" />
+                                <ColumnDefinition Width="33*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Margin="0,0,7,0">
+                                <TextBlock Text="{local:Loc '导入方式'}" Style="{StaticResource Caption}" />
+                                <ComboBox x:Name="ModePicker" Margin="0,3,0,0" SelectionChanged="ModePicker_Changed"
+                                          AutomationProperties.Name="{local:Loc '导入方式'}">
+                                    <ComboBoxItem Content="{local:Loc '项目合成'}" />
+                                    <ComboBoxItem Content="{local:Loc '仅提取素材'}" />
+                                </ComboBox>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Margin="0,0,7,0" x:Name="EnginePanel">
+                                <TextBlock Text="{local:Loc '合成引擎'}" Style="{StaticResource Caption}" />
+                                <ComboBox x:Name="EnginePicker" Margin="0,3,0,0" SelectionChanged="ComposeOption_Changed"
+                                          AutomationProperties.Name="{local:Loc '合成引擎'}">
+                                    <ComboBoxItem Content="{local:Loc '自动 · WE 优先'}" />
+                                    <ComboBoxItem Content="{local:Loc 'WE 原生'}" />
+                                    <ComboBoxItem Content="{local:Loc 'WebWallGL 独立'}" />
+                                </ComboBox>
+                            </StackPanel>
+                            <StackPanel Grid.Column="2" x:Name="OutputPanel">
+                                <TextBlock Text="{local:Loc '输出格式'}" Style="{StaticResource Caption}" />
+                                <ComboBox x:Name="OutputPicker" Margin="0,3,0,0" SelectionChanged="ComposeOption_Changed"
+                                          AutomationProperties.Name="{local:Loc '输出格式'}">
+                                    <ComboBoxItem Content="{local:Loc '静帧 PNG'}" />
+                                    <ComboBoxItem Content="{local:Loc '视频 MP4'}" />
+                                </ComboBox>
+                            </StackPanel>
+                        </Grid>
+                        <StackPanel x:Name="ComposeControls" Visibility="Collapsed">
+                            <UniformGrid x:Name="RenderTiming" Columns="3">
+                                <StackPanel Margin="0,0,7,0">
+                                    <TextBlock Text="{local:Loc '输出分辨率'}" Style="{StaticResource Caption}" />
+                                    <ComboBox x:Name="CanvasPicker" Margin="0,3,0,0" SelectionChanged="ComposeOption_Changed"
+                                              AutomationProperties.Name="{local:Loc '输出分辨率'}" />
+                                </StackPanel>
+                                <StackPanel Margin="0,0,7,0">
+                                    <TextBlock Text="{local:Loc '预热（秒）'}" Style="{StaticResource Caption}" />
+                                    <TextBox x:Name="WarmupInput" Margin="0,3,0,0" TextChanged="ComposeTime_Changed"
+                                             AutomationProperties.Name="{local:Loc '预热（秒）'}" />
+                                </StackPanel>
+                                <StackPanel x:Name="SceneSourcePanel" Margin="0,0,7,0">
+                                    <TextBlock Text="{local:Loc '场景来源'}" Style="{StaticResource Caption}" />
+                                    <ComboBox x:Name="SourcePicker" Margin="0,3,0,0" SelectionChanged="ComposeOption_Changed"
+                                              AutomationProperties.Name="{local:Loc '场景来源'}">
+                                        <ComboBoxItem Content="{local:Loc '自动核对'}" />
+                                        <ComboBoxItem Content="{local:Loc '散装目录'}" />
+                                        <ComboBoxItem Content="{local:Loc 'PKG 文件'}" />
+                                    </ComboBox>
+                                </StackPanel>
+                                <StackPanel x:Name="OffsetPanel" Margin="0,7,7,0">
+                                    <TextBlock Text="{local:Loc '开始（秒）'}" Style="{StaticResource Caption}" />
+                                    <TextBox x:Name="OffsetInput" Margin="0,3,0,0" TextChanged="ComposeTime_Changed"
+                                             AutomationProperties.Name="{local:Loc '开始（秒）'}" />
+                                </StackPanel>
+                                <StackPanel x:Name="LengthPanel" Margin="0,7,7,0">
+                                    <TextBlock Text="{local:Loc '片段时长（秒）'}" Style="{StaticResource Caption}" />
+                                    <TextBox x:Name="SecondsInput" Margin="0,3,0,0" TextChanged="ComposeTime_Changed"
+                                             AutomationProperties.Name="{local:Loc '片段时长（秒）'}" />
+                                </StackPanel>
+                                <StackPanel x:Name="RatePanel" Margin="0,7,0,0">
+                                    <TextBlock Text="{local:Loc '帧率'}" Style="{StaticResource Caption}" />
+                                    <ComboBox x:Name="ComposeRate" Margin="0,3,0,0" SelectionChanged="ComposeOption_Changed"
+                                              AutomationProperties.Name="{local:Loc '帧率'}" />
+                                </StackPanel>
+                            </UniformGrid>
+                        </StackPanel>
+                        <DockPanel x:Name="AssetPanel">
+                            <TextBlock DockPanel.Dock="Left" Text="{local:Loc '背景素材'}" VerticalAlignment="Center"
+                                       MinWidth="74" Margin="0,0,8,0" />
+                            <Button x:Name="BrowseButton" DockPanel.Dock="Right" Content="{local:Loc '指定文件…'}"
+                                    Margin="6,0,0,0" Click="BrowseButton_Click" />
+                            <Grid>
+                                <ComboBox x:Name="AssetPicker" SelectionChanged="AssetPicker_SelectionChanged"
+                                          AutomationProperties.Name="{local:Loc '背景素材'}">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Label}" />
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+                                <TextBlock x:Name="AssetHint" Text="{local:Loc '请选择素材'}" IsHitTestVisible="False"
+                                           VerticalAlignment="Center" Margin="10,0,26,0" Style="{StaticResource Caption}" />
+                            </Grid>
+                        </DockPanel>
+                        <StackPanel x:Name="VideoControls" Visibility="Collapsed" Margin="0,9,0,0">
+                            <DockPanel>
+                                <CheckBox x:Name="Transcode" DockPanel.Dock="Left" Content="{local:Loc '裁剪并压缩'}"
+                                          VerticalAlignment="Center" Click="Transcode_Click" />
+                                <TextBlock x:Name="Estimate" Style="{StaticResource Caption}" TextAlignment="Right"
+                                           TextTrimming="None" TextWrapping="Wrap" Margin="10,0,0,0" />
+                            </DockPanel>
+                            <UniformGrid x:Name="ClipSettings" Margin="0,6,0,0" Columns="4" Visibility="Collapsed">
+                                <StackPanel Margin="0,0,6,0">
+                                    <TextBlock Style="{StaticResource Caption}" Text="{local:Loc '开始（秒）'}" />
+                                    <TextBox x:Name="StartInput" TextChanged="ClipTime_Changed" Margin="0,3,0,0"
+                                             AutomationProperties.Name="{local:Loc '开始（秒）'}" />
+                                </StackPanel>
+                                <StackPanel Margin="0,0,6,0">
+                                    <TextBlock Style="{StaticResource Caption}" Text="{local:Loc '结束（秒）'}" />
+                                    <TextBox x:Name="EndInput" TextChanged="ClipTime_Changed" Margin="0,3,0,0"
+                                             AutomationProperties.Name="{local:Loc '结束（秒）'}" />
+                                </StackPanel>
+                                <StackPanel Margin="0,0,6,0">
+                                    <TextBlock Style="{StaticResource Caption}" Text="{local:Loc '分辨率上限'}" />
+                                    <ComboBox x:Name="Resolution" Margin="0,3,0,0" SelectionChanged="VideoSetting_Changed"
+                                              AutomationProperties.Name="{local:Loc '分辨率上限'}" />
+                                </StackPanel>
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource Caption}" Text="{local:Loc '帧率'}" />
+                                    <ComboBox x:Name="FrameRate" SelectionChanged="VideoSetting_Changed"
+                                              Margin="0,3,0,0" AutomationProperties.Name="{local:Loc '帧率'}" />
+                                </StackPanel>
+                            </UniformGrid>
+                        </StackPanel>
+                        <StackPanel x:Name="AudioOptions" Visibility="Collapsed" Margin="0,8,0,0">
+                            <DockPanel>
+                                <CheckBox x:Name="IncludeSound" DockPanel.Dock="Left" VerticalAlignment="Center"
+                                          Content="{local:Loc '合入音频'}" Click="IncludeSound_Click" />
+                                <Button x:Name="ChooseMusic" DockPanel.Dock="Right" Padding="8,4" Click="ChooseMusic_Click"
+                                        Content="{local:Loc '选择配乐…'}" Margin="6,0,0,0"/>
+                                <Button x:Name="ClearMusic" DockPanel.Dock="Right" Padding="8,4" Click="ClearMusic_Click"
+                                        Content="{local:Loc '用原声'}" />
+                                <TextBlock x:Name="Soundtrack" Style="{StaticResource Caption}" Margin="10,0,6,0"
+                                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                            </DockPanel>
+                            <TextBlock x:Name="SoundNote" Style="{StaticResource Caption}" Margin="0,4,0,0"
+                                       TextTrimming="None" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <StackPanel Visibility="{Binding Visibility, ElementName=ComposeControls}">
+                            <TextBlock x:Name="RenderNotice" Margin="0,8,0,0" Style="{StaticResource Caption}" TextWrapping="Wrap" TextTrimming="None" />
+                            <DockPanel Margin="0,6,0,0" LastChildFill="True">
+                                <Button x:Name="ComposeButton" DockPanel.Dock="Right" Click="Compose_Click"
+                                        Content="{local:Loc '合成并预览'}" Margin="9,0,0,0" />
+                                <CheckBox x:Name="TrustProject" VerticalAlignment="Center" Click="TrustProject_Click"
+                                          Content="{local:Loc '信任此项目并允许运行脚本'}" />
+                            </DockPanel>
+                            <CheckBox x:Name="AcceptRender" Click="AcceptRender_Click" Margin="0,6,0,0"
+                                      Content="{local:Loc '已检查差异，使用此预览结果'}" Visibility="Collapsed" />
+                        </StackPanel>
+                        <Grid x:Name="Destination" Margin="0,10,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="42*" />
+                                <ColumnDefinition Width="58*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Margin="0,0,8,0">
+                                <TextBlock Text="{local:Loc '默认外观 · 同时生成深浅两套'}" Style="{StaticResource Caption}" />
+                                <ComboBox x:Name="Appearance" SelectedIndex="0" Margin="0,3,0,0" AutomationProperties.Name="{local:Loc '外观'}">
+                                    <ComboBoxItem Content="{local:Loc '自动推荐'}" />
+                                    <ComboBoxItem Content="{local:Loc '浅色'}" />
+                                    <ComboBoxItem Content="{local:Loc '深色'}" />
+                                </ComboBox>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1">
+                                <TextBlock x:Name="FolderLabel" Text="{local:Loc '目标分类'}" Style="{StaticResource Caption}" />
+                                <ComboBox x:Name="Folder" DisplayMemberPath="Label" Margin="0,3,0,0" AutomationProperties.Name="{local:Loc '目标分类'}" />
+                            </StackPanel>
+                        </Grid>
+                    </StackPanel>
+                </ScrollViewer>
+            </Grid>
+        </Grid>
+        <Grid Grid.Row="2" Margin="0,12,0,0">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <ProgressBar x:Name="Progress" Height="4" Maximum="1" Visibility="Collapsed" Margin="0,0,0,9" />
+            <DockPanel Grid.Row="1" LastChildFill="True">
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="10,0,0,0">
+                    <Button x:Name="CancelButton" Content="{local:Loc '关闭'}" Click="CancelButton_Click" />
+                    <Button x:Name="EditButton" Content="{local:Loc '转换并编辑'}" Margin="7,0,0,0" Click="EditButton_Click" />
+                    <Button x:Name="ImportButton" Content="{local:Loc '转换并导入'}" Margin="7,0,0,0"
+                            Style="{StaticResource PrimaryButton}" Click="ImportButton_Click" />
+                </StackPanel>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock x:Name="SelectionCount" FontSize="13" FontWeight="SemiBold" />
+                    <TextBlock x:Name="StatusMessage" Style="{StaticResource Caption}" Margin="0,2,0,0"
+                               ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+                </StackPanel>
+            </DockPanel>
+        </Grid>
+    </Grid>
+</Window>

@@ -27,6 +27,10 @@ internal static class StartupPreferencesChecks
         }
 
         Require(rejected && !File.Exists(path), "管理器自启关闭时拒绝启用上次皮肤自动应用");
+        Require(service.ReadVideoSound() is { Muted: true, EffectiveVolume: 0 } && !service.ReadSkipWallpaperWarning(),
+            "皮肤视频首次使用默认静音，高负载合成默认提醒");
+        service.SetVideoSound(new VideoSound(37, false));
+        service.SetSkipWallpaperWarning(true);
         service.SetManagerStartsAtWindowsSignIn(true);
         service.SetApplyLastSelectedSkin(true);
         service.RecordLastSelectedSkin("Saya");
@@ -41,6 +45,14 @@ internal static class StartupPreferencesChecks
             "关闭管理器自启后保留第二项偏好，但自动应用立即失效");
         Require(runRegistration.WriteCalls == 2 && runRegistration.IsEnabled() == false,
             "测试只写入假 Run 注册，不访问当前用户注册表");
+        var reopened = new StartupPreferencesService(path, runRegistration);
+        Require(reopened.ReadVideoSound().EffectiveVolume == 37 && reopened.ReadSkipWallpaperWarning(),
+            "重新打开后仍保留视频音量和高负载合成提醒偏好");
+        reopened.SetVideoSound(reopened.ReadVideoSound() with { Muted = true });
+        reopened.SetSkipWallpaperWarning(false);
+        Require(service.ReadVideoSound() is { Volume: 37, EffectiveVolume: 0 } && !service.ReadSkipWallpaperWarning()
+                && service.Read().LastSelectedSkinId == "Saya",
+            "静音保留用户音量，恢复提醒不影响已选皮肤");
 
         var commandLine = WindowsCurrentUserRunRegistration.BuildCommandLine(
             @"C:\Program Files\SkinManager\SkinManager.exe");

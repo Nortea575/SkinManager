@@ -101,7 +101,7 @@ internal static class GeneralLocalizationUiChecks
             Uri? sponsorUri = null;
             Uri? githubUri = null;
             var sponsorLaunchCount = 0;
-            supportWindow.ExternalUriLauncher = uri =>
+            supportWindow.ShowSupportPage = uri =>
             {
                 sponsorUri = uri;
                 sponsorLaunchCount++;
@@ -158,7 +158,7 @@ internal static class GeneralLocalizationUiChecks
                 "Open support author panel refreshes to Chinese immediately");
 
             sponsorUri = null;
-            supportWindow.ExternalUriLauncher = uri =>
+            supportWindow.ShowSupportPage = uri =>
             {
                 sponsorUri = uri;
                 sponsorLaunchCount++;

@@ -1,0 +1,27 @@
+<Project>
+  <PropertyGroup>
+    <WebWallGLSource>$(MSBuildThisFileDirectory)</WebWallGLSource>
+  </PropertyGroup>
+  <Target Name="InstallWebWallGL"
+          Inputs="$(WebWallGLSource)package.json;$(WebWallGLSource)package-lock.json;$(WebWallGLSource)prepare.mjs"
+          Outputs="$(IntermediateOutputPath)WebWallGL\installed">
+    <Copy SourceFiles="$(WebWallGLSource)package.json;$(WebWallGLSource)package-lock.json"
+          DestinationFolder="$(IntermediateOutputPath)WebWallGL" />
+    <Exec WorkingDirectory="$(IntermediateOutputPath)WebWallGL"
+          Command="npm.cmd ci --prefer-offline --ignore-scripts --no-audit --no-fund --no-bin-links" />
+    <Exec WorkingDirectory="$(IntermediateOutputPath)WebWallGL"
+          Command="node.exe &quot;$(WebWallGLSource)prepare.mjs&quot;" />
+    <Touch Files="$(IntermediateOutputPath)WebWallGL\installed" AlwaysCreate="true" />
+  </Target>
+  <Target Name="IncludeWebWallGL" BeforeTargets="AssignTargetPaths"
+          DependsOnTargets="InstallWebWallGL" Condition="'$(DesignTimeBuild)' != 'true'">
+    <ItemGroup>
+      <_WebFiles Include="$(WebWallGLSource)render.mjs;$(WebWallGLSource)sandbox.mjs;$(IntermediateOutputPath)WebWallGL\runtime\**\*" />
+      <_WebFiles>
+        <Link>WebWallGL\%(_WebFiles.RecursiveDir)%(_WebFiles.Filename)%(_WebFiles.Extension)</Link>
+      </_WebFiles>
+      <Content Include="@(_WebFiles)" CopyToOutputDirectory="PreserveNewest"
+               CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    </ItemGroup>
+  </Target>
+</Project>

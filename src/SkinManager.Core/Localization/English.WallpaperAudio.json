@@ -1,0 +1,13 @@
+{
+  "场景音频“{0}”缺失或为空，请选择本地配乐。": "The scene audio file “{0}” is missing or empty. Choose a local soundtrack.",
+  "无法读取音频时长，请选择其他本地配乐。": "Cannot read the audio duration. Choose a different local soundtrack.",
+  "网页项目中包含多条音轨，请手动选择配乐。": "The Web project contains several audio tracks. Select the soundtrack to use.",
+  "网页项目没有本地音轨，请选择配乐或关闭声音。": "The Web project has no local soundtrack. Choose a music file or disable audio.",
+  "所选配乐不可用，请重新选择本地文件。": "The selected soundtrack is unavailable. Choose a local file again.",
+  "原视频没有音轨，请选择配乐或关闭声音。": "The source video has no audio track. Choose a soundtrack or disable audio.",
+  "场景没有启用的循环音轨，请选择配乐或关闭声音。": "This scene has no enabled looping audio tracks. Choose a soundtrack or disable audio.",
+  "场景音频超出 16 条或 512 MiB 的混音上限，请手动选择配乐。": "The scene exceeds the mixing limit of 16 tracks or 512 MiB. Select a soundtrack manually.",
+  "所选文件没有音轨，请更换配乐。": "The selected file has no audio track. Choose another soundtrack.",
+  "音频已超过视频体积预算，请缩短视频或关闭声音。": "The audio alone exceeds the video size limit. Shorten the clip or disable audio.",
+  "已合成循环音轨，未加入 {0} 个随机或触发式音效。": "Looping audio was mixed. {0} random or event-triggered sounds were omitted."
+}

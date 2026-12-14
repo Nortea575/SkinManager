@@ -1,7 +1,10 @@
 using System.Drawing;
+using System.IO;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Interop;
+using SkinManager.Runtime;
 
 namespace SkinManager.Desktop;
 
@@ -43,10 +46,39 @@ public partial class MainWindow
         }
 
         _trayPopup?.Dismiss();
-        var popup = new TrayPopupWindow(GetTraySkinAppearance, SetTraySkinAppearanceAsync, RestoreFromTray);
+        var popup = new TrayPopupWindow(GetTraySkinAppearance, SetTraySkinAppearanceAsync, RestoreFromTray,
+            ReadVideoSound(), SetVideoSoundAsync);
         _trayPopup = popup;
         popup.Closed += (_, _) => _trayPopup = null;
         popup.ShowAt(workArea);
+    }
+
+    private VideoSound ReadVideoSound()
+    {
+        try { return _startupPreferencesService.ReadVideoSound(); }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
+        {
+            SetStartupStatus(AppLocalization.Format("无法读取皮肤音量。{0}", ex.Message));
+            return new VideoSound();
+        }
+    }
+
+    private async Task<string?> SetVideoSoundAsync(VideoSound sound)
+    {
+        string? error = null;
+        try { _startupPreferencesService.SetVideoSound(sound); }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
+        {
+            error = AppLocalization.Format("无法保存皮肤音量。{0}", ex.Message);
+        }
+        if (_lastRuntimeStatus?.State is RuntimeStatusState.Connected or RuntimeStatusState.Applying)
+        {
+            var result = await _runtimeController.SetVideoVolumeAsync(sound.EffectiveVolume);
+            if (result.State == RuntimeStatusState.Error)
+                error = AppLocalization.Format("无法调整皮肤音量。{0}", result.Message);
+        }
+        if (error is not null) SetStartupStatus(error);
+        return error;
     }
 
     private void RestoreFromTray()

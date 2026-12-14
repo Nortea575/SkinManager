@@ -1,0 +1,20 @@
+<Window x:Class="SkinManager.Desktop.WallpaperPerformanceWindow" x:ClassModifier="internal"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:SkinManager.Desktop"
+        Title="{local:Loc '性能提醒'}" Width="480" SizeToContent="Height"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" ResizeMode="NoResize"
+        Background="{DynamicResource WindowSurface}" FontFamily="{StaticResource KlayBodyFont}"
+        Foreground="{DynamicResource PrimaryText}">
+    <StackPanel Margin="24,22">
+        <TextBlock Text="{local:Loc '高分辨率或高帧率输出'}" FontSize="19" Style="{StaticResource PageTitle}" />
+        <TextBlock Text="{local:Loc '合成和播放可能占用较多显卡、处理器和内存资源，影响桌面流畅度。实际采集帧率取决于壁纸和设备，导出时可能重复帧。'}"
+                   TextWrapping="Wrap" Margin="0,12,0,16" LineHeight="21" Foreground="{DynamicResource SecondaryText}"/>
+        <CheckBox x:Name="SkipNext" Content="{local:Loc '下次不再提醒'}" />
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,18,0,0">
+            <Button Content="{local:Loc '取消'}" MinWidth="82" Margin="0,0,8,0" IsCancel="True" />
+            <Button x:Name="ProceedButton" Content="{local:Loc '继续输出'}" MinWidth="105" Click="Proceed_Click"
+                    Style="{StaticResource PrimaryButton}" />
+        </StackPanel>
+    </StackPanel>
+</Window>

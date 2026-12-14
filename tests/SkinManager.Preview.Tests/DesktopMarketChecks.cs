@@ -82,6 +82,7 @@ internal static class DesktopMarketChecks
                     "/market?desktop=1" => $"<main id='market'>Fixture Market</main><iframe src='/market/{package.Id}'></iframe>",
                     "/market/submit" => "<form action='/market/submit' method='post'><input id='submission-zip' type='file' name='package'></form>",
                     "/market/feedback" => "<main>Fixture Feedback</main>",
+                    "/support" => "<main>Fixture Support</main>",
                     _ => "<main>Skin detail</main>"
                 };
                 e.Response = core.Environment.CreateWebResourceResponse(new MemoryStream(Encoding.UTF8.GetBytes(page)),
@@ -220,6 +221,13 @@ internal static class DesktopMarketChecks
             await window.OpenFeedbackAsync();
             await WaitUntilAsync(() => core.Source == "https://ancimen.top/market/feedback");
             Check(core.Source == "https://ancimen.top/market/feedback", "Feedback stays in the shared market WebView");
+            window.OpenSitePage(SupportAuthorWindow.SupportUri);
+            await WaitUntilAsync(() => core.Source == SupportAuthorWindow.SupportUri.AbsoluteUri);
+            window.OpenSitePage(new Uri(SkinMarketClient.SiteOrigin, "/support"));
+            await WaitUntilAsync(() => core.Source == "https://ancimen.top/support");
+            Check(core.Source == "https://ancimen.top/support", "The support page uses the existing account WebView");
+            window.ReturnFromSupport();
+            await WaitUntilAsync(() => core.Source == "https://ancimen.top/market?desktop=1");
 
             store.Save(package, replaceExisting: false);
             var detailUri = $"https://ancimen.top/market/{package.Id}";

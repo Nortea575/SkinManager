@@ -15,6 +15,7 @@ internal static class VideoRuntimeChecks
         var window = new Window
         {
             Width = 720, Height = 480, Content = browser,
+            WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = 0,
             ShowActivated = false, ShowInTaskbar = false, Title = "Video background check"
         };
         window.Show();
@@ -23,6 +24,7 @@ internal static class VideoRuntimeChecks
         {
             await renderer.InitializeAsync();
             var core = browser.CoreWebView2;
+            core.IsMuted = true; // Even a successful unmute test must not play on system speakers.
             var mp4 = CreatePackage("mp4");
             var webm = CreatePackage("webm");
             var gif = GifBackgroundChecks.CreatePackage(
@@ -47,6 +49,18 @@ internal static class VideoRuntimeChecks
                         (!previous || !previous.isConnected && previous.paused && !previous.hasAttribute("src"));
                     })()
                     """) == "true", "Runtime releases the previous stream and keeps one Blob URL.");
+                Require(await core.ExecuteScriptAsync("""
+                    (() => {
+                      const runtime = window.__SKIN_MANAGER_RUNTIME__;
+                      const video = window.lastVideo;
+                      runtime.setVideoVolume(37);
+                      const audible = document.hasFocus() && navigator.userActivation.hasBeenActive;
+                      const level = video.volume === .37 && video.muted === !audible;
+                      runtime.setVideoVolume(0);
+                      return level && video.muted && !video.paused && video.volume === 0 &&
+                        video === document.querySelector('video.skin-manager-image') && video.src === window.lastUrl;
+                    })()
+                    """) == "true", "Skin volume changes retain the decoder and respect focus, activation and mute.");
                 await core.ExecuteScriptAsync(SkinRuntimeCompiler.BuildRuntimeScript(package, userTransparency: 30));
                 Require(await core.ExecuteScriptAsync("""
                     window.lastVideo === document.querySelector("video.skin-manager-image") && window.lastUrl === window.lastVideo.src

@@ -160,6 +160,7 @@ internal static class DesktopShellChecks
         var preferencesPath = Path.Combine(root, "preferences");
         var preferences = StartupPreferencesService.CreatePreview(preferencesPath);
         preferences.RecordLastSelectedSkin(ayanami.Id);
+        preferences.SetVideoSound(new VideoSound(31, false));
         var basePackage = App.ReadEmbeddedBasePackage();
         var previewDirectory = Path.Combine(root, "preview");
 
@@ -224,9 +225,9 @@ internal static class DesktopShellChecks
             apply.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             await WaitUntilAsync(() => requests.Count == 1 && appearance.IsEnabled);
             Check(requests[0].SkinId == ayanami.Id && requests[0].Endpoint == connectedEndpoint &&
-                  requests[0].ExpectedInstance == identity && requests[0].UserTransparency == 37 &&
+                  requests[0].ExpectedInstance == identity && requests[0].UserTransparency == 37 && requests[0].VideoVolume == 31 &&
                   requests[0].RuntimeScript == SkinRuntimeCompiler.BuildRuntimeScript(ayanami, 37, SkinAppearance.Light),
-                "First Apply uses the chosen light variant, manual transparency, and verified debug instance");
+                "First Apply uses the chosen light variant, manual transparency, video volume and verified instance");
 
             var snapshotsAfterFirstApply = fixture.Snapshots;
             port.Text = "invalid";
@@ -268,9 +269,9 @@ internal static class DesktopShellChecks
             appearance.SelectedIndex = 1;
             await WaitUntilAsync(() => requests.Count == 3 && appearance.IsEnabled);
             Check(requests[2].Endpoint == connectedEndpoint && requests[2].ExpectedInstance == identity &&
-                  requests[2].UserTransparency == 37 &&
+                  requests[2].UserTransparency == 37 && requests[2].VideoVolume == 31 &&
                   requests[2].RuntimeScript == SkinRuntimeCompiler.BuildRuntimeScript(ayanami, 37, SkinAppearance.Light),
-                "A fresh manager retains transparency reported by the active Agent status");
+                "A fresh manager retains video volume and transparency reported by the active Agent");
 
             var previewAppearance = (ComboBox)restarted.FindName("PreviewAppearanceBox");
             previewAppearance.SelectedIndex = 2;
@@ -338,6 +339,7 @@ internal static class DesktopShellChecks
     {
         var appearance = SkinAppearance.System;
         var canSwitch = true;
+        VideoSound? committed = null;
         var popup = new TrayPopupWindow(
             () => (appearance, canSwitch),
             selected =>
@@ -345,7 +347,8 @@ internal static class DesktopShellChecks
                 appearance = selected;
                 return Task.CompletedTask;
             },
-            () => throw new InvalidOperationException("Appearance switch restored the manager."));
+            () => throw new InvalidOperationException("Appearance switch restored the manager."),
+            new VideoSound(), sound => { committed = sound; return Task.FromResult<string?>(null); });
         popup.ShowAt(workArea);
         try
         {
@@ -360,11 +363,23 @@ internal static class DesktopShellChecks
             button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             Check(appearance == SkinAppearance.Dark && label.Text == AppLocalization.Get("深色") && !button.IsEnabled,
                 "Tray toggle selects dark appearance and reflects when further switches are unavailable");
+            var mute = (Button)popup.FindName("MuteButton");
+            var volume = (Slider)popup.FindName("VolumeSlider");
+            var percent = (TextBlock)popup.FindName("VolumeText");
+            Check(percent.Text == AppLocalization.Get("已静音") && committed is null, "Tray audio starts muted");
+            mute.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Check(committed?.EffectiveVolume == 50, "Tray unmutes at the saved level");
+            volume.Value = 32;
+            mute.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Check(committed is { Muted: true, Volume: 32 }, "Tray mute retains volume");
+            volume.Value = 23;
+            Check(percent.Text == "23%", "Adjusting volume unmutes the skin");
         }
         finally
         {
             popup.Dismiss();
         }
+        Check(committed?.EffectiveVolume == 23, "Closing the tray popup commits the final volume");
     }
 
     private static MainWindow CreateMainWindow(string root, Func<string, MessageBoxResult>? closePrompt = null)

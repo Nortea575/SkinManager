@@ -1,0 +1,17 @@
+{
+  "WebWallGL 需要 Node.js 26 或更高版本，请安装后重启 SkinManager。": "WebWallGL requires Node.js 26 or later. Install it and restart SkinManager.",
+  "WebWallGL 需要本机已安装的 Google Chrome。": "WebWallGL requires Google Chrome installed on this computer.",
+  "缺少 WebWallGL 运行文件，请重新安装 SkinManager。": "WebWallGL runtime files are missing. Reinstall SkinManager.",
+  "WebWallGL 仅接受本地项目副本的 project.json。": "WebWallGL requires the project.json file of a local project copy.",
+  "WebWallGL 不支持链接目录。": "Linked folders are not supported by WebWallGL.",
+  "WebWallGL 合成失败。{0}": "WebWallGL rendering failed. {0}",
+  "WebWallGL 未返回有效的画面或时间戳。": "WebWallGL returned invalid frames or timestamps.",
+  "WebWallGL 渲染超时。": "WebWallGL rendering timed out.",
+  "效果链缺失（图层序号从 0 开始） {0}": "Unresolved effects (zero-based layer numbers) {0}",
+  "脚本异常 {0} 项，跳过 {1} 项。": "Script errors {0}, skipped scripts {1}.",
+  "已阻止 {0} 个项目外请求。": "Blocked {0} external requests.",
+  "网页缺少资源 {0}": "Missing web assets {0}",
+  "网页运行错误 {0}": "Web runtime errors {0}",
+  "WebWallGL 提示 {0}": "WebWallGL reported {0}",
+  "独立合成项目超过 512 MiB 内存快照限制。": "The project exceeds the 512 MiB snapshot limit for independent rendering."
+}

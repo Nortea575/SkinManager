@@ -4,7 +4,8 @@ param(
     [string]$AgentPublishDirectory,
     [string]$CompilerPath,
     [string]$StageDirectory,
-    [string]$OutputDirectory
+    [string]$OutputDirectory,
+    [string]$MediaToolsDirectory
 )
 
 $ErrorActionPreference = 'Stop'
@@ -55,7 +56,46 @@ foreach ($name in $files[0..1]) {
     if ($actual -ne $version) { throw "$name has product version $actual, expected $version" }
 }
 
-& $CompilerPath "/DProductVersion=$version" "/DPublishRoot=$stageDirectory" "/O$outputDirectory" $setupScript
+$defines = @("/DProductVersion=$version", "/DPublishRoot=$stageDirectory", "/O$outputDirectory")
+if (Test-Path -LiteralPath (Join-Path $DesktopPublishDirectory 'SkinManager.Capture.exe')) {
+    Copy-Item -LiteralPath (Join-Path $DesktopPublishDirectory 'SkinManager.Capture.exe') -Destination $stageDirectory -Force
+    $files += 'SkinManager.Capture.exe'
+    $defines += '/DIncludeWallpaperCapture'
+}
+$webRuntime = Join-Path $DesktopPublishDirectory 'WebWallGL'
+$webFiles = @()
+if (Test-Path -LiteralPath $webRuntime -PathType Container) {
+    $webRuntime = (Resolve-Path -LiteralPath $webRuntime).ProviderPath
+    foreach ($required in 'render.mjs', 'sandbox.mjs', 'node_modules\webwallgl\webwallgl.mjs',
+            'node_modules\@webwallgl\editor\webwallgl-editor.mjs', 'node_modules\mediabunny\dist\bundles\mediabunny.min.mjs',
+            'node_modules\playwright-core\lib\coreBundle.js', 'node_modules\pngjs\lib\png.js') {
+        if (-not (Test-Path -LiteralPath (Join-Path $webRuntime $required) -PathType Leaf)) {
+            throw "Missing WebWallGL runtime file: $required"
+        }
+    }
+    $webFiles = Get-ChildItem -LiteralPath $webRuntime -Recurse -File
+    $defines += "/DWebWallGLRoot=$webRuntime"
+}
+if ($MediaToolsDirectory) {
+    $mediaFiles = @('ffmpeg.exe', 'ffprobe.exe')
+    foreach ($name in $mediaFiles) {
+        Copy-Item -LiteralPath (Join-Path $MediaToolsDirectory $name) -Destination (Join-Path $stageDirectory $name) -Force
+    }
+    $license = Get-Content -LiteralPath (Join-Path $MediaToolsDirectory 'LICENSE') -Raw -Encoding utf8
+    $notice = @"
+
+FFmpeg and FFprobe
+Copyright (c) the FFmpeg developers
+Windows essentials builds: https://www.gyan.dev/ffmpeg/builds/
+Source code: https://ffmpeg.org/download.html
+Build configuration: ffmpeg.exe -buildconf
+$license
+"@
+    Add-Content -LiteralPath (Join-Path $stageDirectory 'ThirdPartyNotices.txt') -Value $notice -Encoding utf8
+    $files += $mediaFiles
+    $defines += '/DIncludeVideoTools'
+}
+& $CompilerPath @defines $setupScript
 if ($LASTEXITCODE -ne 0) {
     throw "Inno Setup compilation failed with exit code $LASTEXITCODE."
 }
@@ -69,6 +109,10 @@ try {
     try {
         foreach ($name in $files) {
             [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, (Join-Path $stageDirectory $name), $name) | Out-Null
+        }
+        foreach ($file in $webFiles) {
+            $entry = 'WebWallGL/' + $file.FullName.Substring($webRuntime.Length + 1).Replace('\', '/')
+            [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $file.FullName, $entry) | Out-Null
         }
         $zip.CreateEntry('SkinManager.portable') | Out-Null
     } finally { $zip.Dispose() }

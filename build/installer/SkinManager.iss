@@ -1,5 +1,5 @@
 #ifndef ProductVersion
-  #define ProductVersion "2.5.0"
+  #define ProductVersion "3.0.0"
 #endif
 #ifndef PublishRoot
   #define PublishRoot "..\..\artifacts\publish\installer-stage"
@@ -72,6 +72,16 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopShortcut}"; GroupDescription
 Source: "{#PublishRoot}\SkinManager.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PublishRoot}\SkinManager.Agent.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PublishRoot}\ThirdPartyNotices.txt"; DestDir: "{app}"; Flags: ignoreversion
+#ifdef IncludeWallpaperCapture
+Source: "{#PublishRoot}\SkinManager.Capture.exe"; DestDir: "{app}"; Flags: ignoreversion
+#endif
+#ifdef WebWallGLRoot
+Source: "{#WebWallGLRoot}\*"; DestDir: "{app}\WebWallGL"; Flags: ignoreversion recursesubdirs
+#endif
+#ifdef IncludeVideoTools
+Source: "{#PublishRoot}\ffmpeg.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#PublishRoot}\ffprobe.exe"; DestDir: "{app}"; Flags: ignoreversion
+#endif
 
 [Run]
 Filename: "{app}\SkinManager.exe"; Flags: nowait; Check: IsSkinManagerUpdate

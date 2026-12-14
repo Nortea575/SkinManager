@@ -11,54 +11,6 @@
         FontFamily="{StaticResource KlayBodyFont}"
         Foreground="{DynamicResource PrimaryText}">
     <Window.Resources>
-        <Style x:Key="LibraryTabStyle" TargetType="RadioButton">
-            <Setter Property="Foreground" Value="{DynamicResource SecondaryText}" />
-            <Setter Property="FontSize" Value="13" />
-            <Setter Property="FontWeight" Value="Medium" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="RadioButton">
-                        <Border x:Name="TabSurface" Background="Transparent" BorderThickness="1"
-                                BorderBrush="Transparent" CornerRadius="6" Padding="4,5" MinHeight="30">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
-                                              TextElement.Foreground="{TemplateBinding Foreground}" />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="TabSurface" Property="Background" Value="{DynamicResource HoverSurface}" />
-                            </Trigger>
-                            <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="TabSurface" Property="Background" Value="{DynamicResource SelectedSurface}" />
-                                <Setter Property="Foreground" Value="{DynamicResource PrimaryText}" />
-                                <Setter Property="FontWeight" Value="SemiBold" />
-                            </Trigger>
-                            <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="TabSurface" Property="BorderBrush" Value="{DynamicResource FocusAccent}" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-        <Style x:Key="WallpaperTypeLabel" TargetType="TextBlock">
-            <Setter Property="Text" Value="{local:Loc '未知'}" />
-            <Style.Triggers>
-                <DataTrigger Binding="{Binding Type}" Value="scene">
-                    <Setter Property="Text" Value="{local:Loc '场景'}" />
-                </DataTrigger>
-                <DataTrigger Binding="{Binding Type}" Value="video">
-                    <Setter Property="Text" Value="{local:Loc '视频'}" />
-                </DataTrigger>
-                <DataTrigger Binding="{Binding Type}" Value="web">
-                    <Setter Property="Text" Value="{local:Loc '网页'}" />
-                </DataTrigger>
-                <DataTrigger Binding="{Binding Type}" Value="application">
-                    <Setter Property="Text" Value="{local:Loc '应用程序'}" />
-                </DataTrigger>
-            </Style.Triggers>
-        </Style>
         <Style x:Key="LibraryListItemStyle" TargetType="ListBoxItem">
             <Setter Property="Foreground" Value="{DynamicResource PrimaryText}" />
             <Setter Property="Padding" Value="0" />
@@ -149,8 +101,8 @@
         <Border Grid.Row="0" Background="Transparent" BorderThickness="0" Padding="4,2">
         <Grid>
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
             <DockPanel Grid.Column="0" VerticalAlignment="Center">
                 <Image Source="{Binding RelativeSource={RelativeSource AncestorType={x:Type Window}}, Path=Icon}"
@@ -160,13 +112,23 @@
                            VerticalAlignment="Center" />
                 <TextBlock x:Name="AppVersionLabel" Text="" FontSize="12" Foreground="{DynamicResource SecondaryText}"
                            VerticalAlignment="Center" Margin="8,2,0,0" />
+                <Button x:Name="TopSupportButton" Margin="12,0,10,0" Padding="8,5"
+                        VerticalAlignment="Center" Click="TopSupportButton_Click"
+                        AutomationProperties.Name="{local:Loc '支持作者'}">
+                    <StackPanel Orientation="Horizontal">
+                        <Path Width="14" Height="13" Margin="0,0,6,0" Stretch="Uniform"
+                              Data="M10,17.5 L2.5,10 C-2,4.6 4.8,-1.5 10,4 C15.2,-1.5 22,4.6 17.5,10 Z"
+                              StrokeThickness="1.5" StrokeLineJoin="Round" Stroke="{DynamicResource PrimaryText}" />
+                        <TextBlock Text="{local:Loc '支持作者'}" />
+                    </StackPanel>
+                </Button>
                 <TextBlock x:Name="BusyText" Text="{local:Loc '正在导入皮肤…'}" FontSize="12"
                        Foreground="{DynamicResource SecondaryText}" HorizontalAlignment="Right"
                        VerticalAlignment="Center" Margin="14,0,0,0" MaxWidth="190"
                        TextTrimming="CharacterEllipsis" Visibility="Collapsed" />
             </DockPanel>
-            <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right"
-                        VerticalAlignment="Center">
+            <Viewbox Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" StretchDirection="DownOnly">
+            <StackPanel Orientation="Horizontal">
                 <StackPanel x:Name="MultiMenuCommunityActions" Orientation="Horizontal">
                     <Button x:Name="TopSuggestionsButton" Margin="0,0,5,0" Padding="6,5"
                             Content="{local:Loc '提出建议'}" AutomationProperties.Name="{local:Loc '提出建议'}"
@@ -183,21 +145,15 @@
                         <TextBlock Text="{local:Loc '皮肤市场'}" VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>
-                <Button x:Name="WallpaperScanButton" Margin="0,0,5,0" Padding="6,5"
-                        Click="OpenActionMenu_Click" ToolTip="{local:Loc '扫描本地 Wallpaper Engine 项目并按分类整理'}"
-                        AutomationProperties.Name="{local:Loc '壁纸引擎'}">
+                <Button x:Name="WallpaperEntryButton" Margin="0,0,5,0" Padding="6,5"
+                        Click="ImportWallpaper_Click" ToolTip="{local:Loc '从 Wallpaper Engine 导入…'}"
+                        AutomationProperties.Name="{local:Loc '从 Wallpaper Engine 导入'}">
                     <StackPanel Orientation="Horizontal">
-                        <Path Data="M1,6 V3 Q1,1 3,1 H7 M13,1 H17 Q19,1 19,3 V6 M19,10 V13 Q19,15 17,15 H3 Q1,15 1,13 V10 M0,8 H20 M10,15 V19 M6,19 H14"
-                              Stroke="{DynamicResource SecondaryText}" StrokeThickness="1.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                              Width="17" Height="17" Stretch="Uniform" Margin="0,0,5,0" VerticalAlignment="Center" />
+                        <Path Width="17" Height="16" Margin="0,0,6,0" Stretch="Uniform"
+                              Data="M2,3 H20 V16 H2 Z M2,14 L8,8 L12,12 L15,9 L20,14 M8,19 H14 M11,16 V19"
+                              StrokeThickness="1.45" StrokeLineJoin="Round" Stroke="{DynamicResource SecondaryText}" />
                         <TextBlock Text="{local:Loc '壁纸引擎'}" VerticalAlignment="Center" />
                     </StackPanel>
-                    <Button.ContextMenu>
-                        <ContextMenu Opened="MoreActionsContextMenu_Opened">
-                            <MenuItem x:Name="ScanSteamWallpapersMenuItem" Header="{local:Loc '自动扫描 Steam 库'}" Click="ScanSteamWallpapers_Click" />
-                            <MenuItem x:Name="ChooseWallpaperFolderMenuItem" Header="{local:Loc '选择壁纸文件夹…'}" Click="ChooseWallpaperFolder_Click" />
-                        </ContextMenu>
-                    </Button.ContextMenu>
                 </Button>
                 <Button x:Name="PersonalCenterEntryButton" Margin="0,0,5,0" Padding="6,5"
                         Content="{local:Loc '个人中心'}" AutomationProperties.Name="{local:Loc '个人中心'}"
@@ -235,6 +191,7 @@
                     </Button.ContextMenu>
                 </Button>
             </StackPanel>
+            </Viewbox>
         </Grid>
         </Border>
 
@@ -262,19 +219,11 @@
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
-                    <Border Background="{DynamicResource FieldSurface}" BorderBrush="{DynamicResource Line}"
-                            BorderThickness="1" CornerRadius="8" Padding="2" Margin="0,0,0,9">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="0.82*" />
-                                <ColumnDefinition Width="1.18*" />
-                            </Grid.ColumnDefinitions>
-                            <RadioButton x:Name="SkinLibraryTab" IsChecked="True" Style="{StaticResource LibraryTabStyle}"
-                                         Content="{local:Loc '皮肤库'}" />
-                            <RadioButton x:Name="WallpaperLibraryTab" Grid.Column="1" Style="{StaticResource LibraryTabStyle}"
-                                         Content="{local:Loc 'WE壁纸引擎'}" Checked="WallpaperLibraryTab_Changed" Unchecked="WallpaperLibraryTab_Changed" />
-                        </Grid>
-                    </Border>
+                    <DockPanel Margin="2,1,2,10">
+                        <TextBlock x:Name="SkinCountText" FontSize="12" DockPanel.Dock="Right" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource SecondaryText}" />
+                        <TextBlock Text="{local:Loc '皮肤库'}" FontSize="17" Style="{StaticResource SectionTitle}" />
+                    </DockPanel>
                     <Grid x:Name="LibraryPanel" Grid.Row="1">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="36" />
@@ -287,7 +236,7 @@
                         <TextBox x:Name="SearchBox" VerticalContentAlignment="Center" Padding="6,2"
                                  TextChanged="SearchBox_TextChanged"
                                  AutomationProperties.Name="{local:Loc '搜索皮肤'}" />
-                        <TextBlock x:Name="SearchHint" Text="{local:Loc '搜索名称或 ID'}" FontSize="12"
+                        <TextBlock x:Name="SearchHint" Text="{local:Loc '搜索名称、作者、ID 或工坊 ID'}" FontSize="12"
                                    Foreground="{DynamicResource SecondaryText}" Margin="13,0,0,0"
                                    VerticalAlignment="Center" IsHitTestVisible="False" />
                     </Grid>
@@ -296,12 +245,11 @@
                                    SelectionChanged="LibraryFolderBox_SelectionChanged"
                                    ToolTip="{Binding SelectedItem.Label, RelativeSource={RelativeSource Self}}"
                                    AutomationProperties.Name="{local:Loc '皮肤分类文件夹'}" />
-                         <DockPanel Margin="2,3,0,5">
-                             <TextBlock x:Name="SkinCountText" Text="{local:Loc '本地皮肤'}" FontSize="11" DockPanel.Dock="Right"
-                                        Foreground="{DynamicResource SecondaryText}" Margin="8,0,0,0" />
-                             <TextBlock x:Name="SortStatusText" Text="{local:Loc '拖动皮肤卡片调整顺序（单击选择）'}" FontSize="11"
-                                        Foreground="{DynamicResource SecondaryText}" TextTrimming="CharacterEllipsis" />
-                         </DockPanel>
+                         <ComboBox x:Name="LibrarySourceBox" Margin="0,4,0,3" DisplayMemberPath="Label"
+                                   SelectionChanged="LibrarySourceBox_SelectionChanged"
+                                   AutomationProperties.Name="{local:Loc '按来源筛选皮肤'}" />
+                         <TextBlock x:Name="SortStatusText" Text="{local:Loc '拖动皮肤卡片调整顺序（单击选择）'}" FontSize="11"
+                                    Margin="2,4,0,6" Foreground="{DynamicResource SecondaryText}" TextTrimming="CharacterEllipsis" />
                      </StackPanel>
                     <Grid Grid.Row="2">
                         <ListBox x:Name="SkinList" BorderThickness="0" Background="Transparent"
@@ -345,7 +293,7 @@
                                                        Foreground="{DynamicResource PrimaryText}"
                                                        FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
                                                        ToolTip="{Binding Entry.Name}" />
-                                            <TextBlock Text="{Binding Entry.Id}" FontSize="11"
+                                            <TextBlock Text="{Binding MediaLabel}" FontSize="11"
                                                        Foreground="{DynamicResource SecondaryText}"
                                                        Margin="0,3,0,0" TextTrimming="CharacterEllipsis"
                                                        ToolTip="{Binding Entry.Id}" />
@@ -390,6 +338,8 @@
                                  <ContextMenu Opened="MoreActionsContextMenu_Opened">
                                      <MenuItem Header="{local:Loc '从 ZIP 包导入'}" Click="ImportZipMenuItem_Click" />
                                      <MenuItem Header="{local:Loc '从文件夹导入'}" Click="ImportFolderMenuItem_Click" />
+                                     <MenuItem x:Name="ImportWallpaperMenuItem" Header="{local:Loc '从 Wallpaper Engine 导入…'}"
+                                               Click="ImportWallpaper_Click" />
                                  </ContextMenu>
                              </Button.ContextMenu>
                          </Button>
@@ -413,6 +363,8 @@
                                  <MenuItem x:Name="NewSkinButton" Header="{local:Loc '新建皮肤'}" Click="NewSkinButton_Click" />
                                  <MenuItem Header="{local:Loc '从 ZIP 包导入'}" Click="ImportZipMenuItem_Click" />
                                  <MenuItem Header="{local:Loc '从文件夹导入'}" Click="ImportFolderMenuItem_Click" />
+                                 <MenuItem x:Name="CompactImportWallpaperMenuItem" Header="{local:Loc '从 Wallpaper Engine 导入…'}"
+                                           Click="ImportWallpaper_Click" />
                                  <Separator />
                                  <MenuItem x:Name="CreateLibraryFolderMenuItem" Header="{local:Loc '新建分类文件夹…'}" Click="CreateLibraryFolder_Click" />
                                  <MenuItem x:Name="RenameLibraryFolderMenuItem" Header="{local:Loc '重命名当前文件夹…'}" Click="RenameLibraryFolder_Click" />
@@ -423,69 +375,6 @@
                          </Button.ContextMenu>
                      </Button>
                 </Grid>
-                <Grid x:Name="WallpaperLibraryPanel" Grid.Row="1" Visibility="Collapsed">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="36" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                        <RowDefinition Height="Auto" />
-                    </Grid.RowDefinitions>
-                    <Grid>
-                        <TextBox x:Name="WallpaperSearchBox" VerticalContentAlignment="Center" Padding="6,2"
-                                 TextChanged="WallpaperSearchBox_TextChanged" AutomationProperties.Name="{local:Loc '搜索壁纸'}" />
-                        <TextBlock x:Name="WallpaperSearchHint" Text="{local:Loc '搜索名称或创意工坊 ID'}"
-                                   FontSize="12" Foreground="{DynamicResource SecondaryText}" Margin="13,0,0,0"
-                                   VerticalAlignment="Center" IsHitTestVisible="False" />
-                    </Grid>
-                    <ComboBox x:Name="WallpaperFolderBox" Grid.Row="1" Margin="0,7,0,3" DisplayMemberPath="Label"
-                              SelectedValuePath="Id" SelectionChanged="WallpaperFolderBox_SelectionChanged"
-                              ToolTip="{Binding SelectedItem.Label, RelativeSource={RelativeSource Self}}"
-                              AutomationProperties.Name="{local:Loc '按分类筛选壁纸'}" />
-                    <StackPanel Grid.Row="2" Margin="2,3,0,5">
-                        <TextBlock x:Name="WallpaperCountText" FontSize="11" Foreground="{DynamicResource SecondaryText}" />
-                        <TextBlock x:Name="WallpaperFolderWarning" Text="{local:Loc '无法读取壁纸分类。'}" FontSize="12"
-                                   TextWrapping="Wrap" Foreground="{DynamicResource DangerText}" Visibility="Collapsed" />
-                    </StackPanel>
-                    <Grid Grid.Row="3">
-                        <ListBox x:Name="WallpaperList" BorderThickness="0" Background="Transparent" Padding="0"
-                                 ItemContainerStyle="{StaticResource LibraryListItemStyle}" SelectionChanged="WallpaperList_SelectionChanged"
-                                 VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
-                                 VirtualizingPanel.ScrollUnit="Pixel" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                 ScrollViewer.VerticalScrollBarVisibility="Auto" AutomationProperties.Name="{local:Loc '壁纸列表'}">
-                            <ListBox.ItemTemplate>
-                                <DataTemplate>
-                                    <StackPanel Margin="2,1" ToolTip="{Binding Title}">
-                                        <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold"
-                                                   Foreground="{DynamicResource PrimaryText}" TextTrimming="CharacterEllipsis" />
-                                        <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
-                                            <TextBlock Style="{StaticResource WallpaperTypeLabel}" FontSize="11"
-                                                       Foreground="{DynamicResource SecondaryText}" />
-                                            <TextBlock Text="{Binding WorkshopId}" FontSize="11" Margin="8,0,0,0"
-                                                       Foreground="{DynamicResource SecondaryText}" />
-                                        </StackPanel>
-                                    </StackPanel>
-                                </DataTemplate>
-                            </ListBox.ItemTemplate>
-                        </ListBox>
-                        <TextBlock x:Name="WallpaperListEmptyText" Text="{local:Loc '暂无壁纸'}" FontSize="12"
-                                   Foreground="{DynamicResource SecondaryText}" HorizontalAlignment="Center"
-                                   VerticalAlignment="Center" IsHitTestVisible="False" />
-                    </Grid>
-                    <Grid Grid.Row="4" Margin="0,8,0,0">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="1.2*" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="0.9*" />
-                        </Grid.ColumnDefinitions>
-                        <Button x:Name="CreateWallpaperFolderButton" Content="{local:Loc '新建分类'}" Padding="5,5"
-                                Click="CreateWallpaperFolder_Click" Margin="0,0,4,0" />
-                        <Button x:Name="RenameWallpaperFolderButton" Grid.Column="1" Content="{local:Loc '重命名'}" Padding="5,5"
-                                Click="RenameWallpaperFolder_Click" Margin="0,0,4,0" ToolTipService.ShowOnDisabled="True" IsEnabled="False" />
-                        <Button x:Name="DeleteWallpaperFolderButton" Grid.Column="2" Content="{local:Loc '删除'}" Padding="5,5"
-                                Click="DeleteWallpaperFolder_Click" ToolTipService.ShowOnDisabled="True" IsEnabled="False" />
-                    </Grid>
-                </Grid>
                 </Grid>
             </Border>
 
@@ -494,107 +383,6 @@
                     Visibility="Collapsed">
                 <desktop:SkinEditorView x:Name="SkinEditor" Visibility="Collapsed" />
             </Border>
-            </Grid>
-
-            <Grid x:Name="WallpaperContentGrid" Grid.Column="2" Visibility="Collapsed">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="*" />
-                    <RowDefinition Height="Auto" />
-                </Grid.RowDefinitions>
-                <Border Padding="12,9" Background="{DynamicResource SoftSurface}" BorderBrush="{DynamicResource Line}"
-                        BorderThickness="1" CornerRadius="9">
-                    <DockPanel>
-                        <Path Data="M8,1 A7,7 0 1,1 8,15 A7,7 0 1,1 8,1 M8,7 V11 M8,4.6 V4.8"
-                              Stroke="{DynamicResource FocusAccent}" StrokeThickness="1.4" StrokeStartLineCap="Round"
-                              StrokeEndLineCap="Round" Width="16" Height="16" Stretch="Uniform" Margin="0,0,9,0"
-                              VerticalAlignment="Center" />
-                        <TextBlock x:Name="WallpaperReadOnlyNotice" Text="{local:Loc '仅支持识别和分类，暂不支持应用。'}"
-                                   FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" />
-                    </DockPanel>
-                </Border>
-                <Grid Grid.Row="1" x:Name="WallpaperEmptyState" HorizontalAlignment="Center" VerticalAlignment="Center"
-                      MaxWidth="440" Margin="20">
-                    <StackPanel>
-                        <Path Data="M4,2 H44 Q47,2 47,5 V30 Q47,33 44,33 H4 Q1,33 1,30 V5 Q1,2 4,2 M24,33 V41 M15,41 H33 M7,27 18,16 26,24 31,19 41,27 M34,9 A2.5,2.5 0 1,1 34,14 A2.5,2.5 0 1,1 34,9"
-                              Stroke="{DynamicResource FocusAccent}" StrokeThickness="2.5" StrokeLineJoin="Round"
-                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="48" Height="42" Stretch="Uniform"
-                              HorizontalAlignment="Center" Margin="0,0,0,16" />
-                        <TextBlock x:Name="WallpaperEmptyTitle" Text="{local:Loc '扫描本地壁纸'}" FontSize="24"
-                                   Style="{StaticResource PageTitle}" TextAlignment="Center" />
-                        <TextBlock x:Name="WallpaperEmptyMessage" Text="{local:Loc '自动查找 Steam 库，或选择包含 project.json 的项目文件夹或上级目录。扫描不会修改原文件。'}"
-                                   FontSize="13" Foreground="{DynamicResource SecondaryText}" TextAlignment="Center"
-                                   TextWrapping="Wrap" Margin="0,8,0,17" />
-                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center"
-                                    IsEnabled="{Binding IsEnabled, ElementName=WallpaperScanButton}">
-                            <Button x:Name="WallpaperEmptyScanButton" Content="{local:Loc '自动扫描 Steam 库'}"
-                                    Style="{StaticResource PrimaryButton}" Click="ScanSteamWallpapers_Click" />
-                            <Button x:Name="WallpaperEmptyFolderButton" Content="{local:Loc '选择壁纸文件夹…'}"
-                                    Margin="7,0,0,0" Click="ChooseWallpaperFolder_Click" />
-                        </StackPanel>
-                    </StackPanel>
-                </Grid>
-                <Grid x:Name="WallpaperDetails" Grid.Row="1" Visibility="Collapsed" DataContext="{Binding SelectedItem, ElementName=WallpaperList}">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                        <RowDefinition Height="Auto" />
-                    </Grid.RowDefinitions>
-                    <Grid Margin="0,15,0,13">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <StackPanel VerticalAlignment="Center" Margin="0,0,14,0">
-                            <TextBlock x:Name="WallpaperTitle" Text="{Binding Title}" ToolTip="{Binding Title}" FontSize="24"
-                                       Style="{StaticResource PageTitle}" TextTrimming="CharacterEllipsis" />
-                            <TextBlock x:Name="WallpaperTypeText" Style="{StaticResource WallpaperTypeLabel}"
-                                       Foreground="{DynamicResource SecondaryText}" FontSize="13" Margin="0,3,0,0" />
-                        </StackPanel>
-                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                            <TextBlock Text="{local:Loc '壁纸分类'}" Foreground="{DynamicResource SecondaryText}" FontSize="12" Margin="0,0,0,4" />
-                            <ComboBox x:Name="WallpaperCategoryBox" Width="200" DisplayMemberPath="Label" SelectedValuePath="Id"
-                                      SelectionChanged="WallpaperCategoryBox_SelectionChanged"
-                                      ToolTip="{Binding SelectedItem.Label, RelativeSource={RelativeSource Self}}"
-                                      AutomationProperties.Name="{local:Loc '壁纸分类'}" />
-                        </StackPanel>
-                    </Grid>
-                    <Border Grid.Row="1" Background="{DynamicResource NoImageSurface}" Padding="8"
-                            BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="12">
-                        <Grid>
-                            <Image x:Name="WallpaperPreviewImage" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"
-                                   AutomationProperties.Name="{local:Loc '壁纸静态封面'}" />
-                            <TextBlock x:Name="WallpaperPreviewPlaceholder" Foreground="{DynamicResource SecondaryText}"
-                                       FontSize="13" TextWrapping="Wrap" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        </Grid>
-                    </Border>
-                    <Grid Grid.Row="2" Margin="0,14,0,8">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="1.15*" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="0.8*" />
-                        </Grid.ColumnDefinitions>
-                        <StackPanel Margin="1,0,16,0">
-                            <TextBlock Text="{local:Loc '项目目录'}" Foreground="{DynamicResource SecondaryText}" FontSize="12" />
-                            <TextBlock x:Name="WallpaperPathText" FontSize="13" TextTrimming="CharacterEllipsis" Margin="0,4,0,0" />
-                        </StackPanel>
-                        <StackPanel Grid.Column="1" Margin="0,0,16,0">
-                            <TextBlock Text="{local:Loc '入口文件'}" Foreground="{DynamicResource SecondaryText}" FontSize="12" />
-                            <TextBlock x:Name="WallpaperEntryText" FontSize="13" TextTrimming="CharacterEllipsis" Margin="0,4,0,0" />
-                        </StackPanel>
-                        <StackPanel Grid.Column="2">
-                            <TextBlock Text="{local:Loc '创意工坊 ID'}" Foreground="{DynamicResource SecondaryText}" FontSize="12" />
-                            <TextBlock x:Name="WallpaperWorkshopText" Text="{Binding WorkshopId, TargetNullValue=—}"
-                                       FontSize="13" TextTrimming="CharacterEllipsis" Margin="0,4,0,0" />
-                        </StackPanel>
-                    </Grid>
-                </Grid>
-                <DockPanel Grid.Row="2" Margin="0,8,0,0">
-                    <Button x:Name="WallpaperShowAllButton" DockPanel.Dock="Right" Margin="8,0,0,0" Padding="8,4"
-                            Content="{local:Loc '显示全部壁纸'}" Click="WallpaperShowAll_Click" Visibility="Collapsed" />
-                    <TextBlock x:Name="WallpaperStatusText" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap"
-                               Foreground="{DynamicResource SecondaryText}" AutomationProperties.LiveSetting="Polite" />
-                </DockPanel>
             </Grid>
 
             <Grid x:Name="MainContentGrid">
@@ -629,7 +417,7 @@
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
-                    <RowDefinition x:Name="PreviewRow" Height="*" MinHeight="130" />
+                    <RowDefinition x:Name="PreviewRow" Height="*" MinHeight="108" />
                     <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
@@ -647,7 +435,7 @@
                     <TextBlock x:Name="SelectedName" FontSize="30" Style="{StaticResource PageTitle}"
                                        TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
                             <TextBlock x:Name="SelectedId" FontSize="11" Foreground="{DynamicResource SecondaryText}"
-                                       Margin="0,2,0,0" />
+                                       Margin="0,2,0,0" TextTrimming="CharacterEllipsis" />
                         </StackPanel>
                         <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                             <Button x:Name="DetailsOriginalButton" Margin="0,0,5,0" Padding="9,5"
@@ -803,18 +591,19 @@
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <TextBlock x:Name="PreviewHeading" Text="{local:Loc '预览'}" FontSize="16" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" />
-                        <TextBlock x:Name="PreviewStatus" Grid.Column="1" FontSize="11"
-                                   Foreground="{DynamicResource SecondaryText}" TextTrimming="CharacterEllipsis"
-                                   VerticalAlignment="Center" Margin="10,0,8,0" Visibility="Visible"
-                                   AutomationProperties.Name="{local:Loc '预览状态'}" />
-                        <TextBlock x:Name="PreviewBaseVersion" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center"
-                                   FontSize="10" Foreground="{DynamicResource SecondaryText}"
-                                   TextTrimming="CharacterEllipsis" MaxWidth="185" Margin="6,0,8,0"
-                                   ToolTip="{local:Loc '依据本地原生静态样板构建的结构预览，不是当前运行的真实客户端截图。'}" />
-                        <Button x:Name="PreviewFullscreenButton" Grid.Column="3" Padding="8,4" MinHeight="30"
+                        <DockPanel Grid.Column="1">
+                            <TextBlock x:Name="PreviewStatus" FontSize="11"
+                                       Foreground="{DynamicResource SecondaryText}" TextTrimming="CharacterEllipsis"
+                                       VerticalAlignment="Center" Margin="10,0,8,0" Visibility="Visible"
+                                       AutomationProperties.Name="{local:Loc '预览状态'}" />
+                            <TextBlock x:Name="PreviewBaseVersion" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                       FontSize="10" Foreground="{DynamicResource SecondaryText}"
+                                       TextTrimming="CharacterEllipsis" MaxWidth="185" Margin="6,0,8,0"
+                                       ToolTip="{local:Loc '依据本地原生静态样板构建的结构预览，不是当前运行的真实客户端截图。'}" />
+                        </DockPanel>
+                        <Button x:Name="PreviewFullscreenButton" Grid.Column="2" Padding="8,4" MinHeight="30"
                                 Click="PreviewFullscreenButton_Click">
                             <Button.Style>
                                 <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
@@ -828,7 +617,7 @@
                                 </Style>
                             </Button.Style>
                         </Button>
-                        <Grid Grid.Column="4" Margin="6,0,0,0" Style="{StaticResource PreviewFullscreenChrome}">
+                        <Grid Grid.Column="3" Margin="6,0,0,0" Style="{StaticResource PreviewFullscreenChrome}">
                         <Button x:Name="PreviewPowerButton" Content="{local:Loc '关闭预览'}"
                                 HorizontalAlignment="Right" Padding="8,4" MinHeight="30"
                                 Click="PreviewPowerButton_Click" ToolTip="{local:Loc '释放本地预览浏览器内存'}" />
@@ -849,7 +638,7 @@
                     <Border x:Name="PreviewContainer" Grid.Row="3"
                             BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="14"
                             Background="{DynamicResource PanelSurface}" ClipToBounds="True">
-                        <Grid x:Name="PreviewViewport" MinHeight="130" ClipToBounds="True"
+                        <Grid x:Name="PreviewViewport" MinHeight="108" ClipToBounds="True"
                               Background="{DynamicResource PanelSurface}" SizeChanged="PreviewViewport_SizeChanged"
                               AutomationProperties.Name="{local:Loc '皮肤实时预览视口'}">
                             <Grid x:Name="PreviewBrowserHost">
@@ -890,7 +679,7 @@
                                        Margin="0,0,8,0" />
                             <ScrollViewer x:Name="ColorItemsScrollViewer" Grid.Column="1"
                                           VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                                          VerticalAlignment="Top" MaxHeight="64" MinWidth="0"
+                                          VerticalAlignment="Top" MaxHeight="78" MinWidth="0"
                                           AutomationProperties.Name="{local:Loc '皮肤配色'}">
                                 <ItemsControl x:Name="ColorItems">
                                     <ItemsControl.ItemsPanel>
@@ -898,19 +687,21 @@
                                     </ItemsControl.ItemsPanel>
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
-                                            <Border Width="112" Height="34" Margin="0,0,6,5" Padding="5,3"
-                                                    CornerRadius="8" BorderBrush="{DynamicResource Line}" BorderThickness="1"
-                                                    Background="{DynamicResource PanelSurface}" ToolTip="{Binding RawName}">
-                                                <Grid>
+                                            <Button Width="112" Height="34" Margin="0,0,6,5" Padding="5,2"
+                                                    Click="ColorSwatch_Click" BorderBrush="{DynamicResource Line}"
+                                                    ToolTip="{local:Loc '点击调整此颜色'}" AutomationProperties.Name="{Binding DisplayName}"
+                                                    AutomationProperties.HelpText="{Binding RawName}">
+                                                <Grid Width="99">
                                                     <Grid.ColumnDefinitions><ColumnDefinition Width="24" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                                                     <Border Width="18" Height="18" CornerRadius="4" Background="{Binding Brush}"
                                                             BorderBrush="{DynamicResource ControlLine}" BorderThickness="1" VerticalAlignment="Center" />
                                                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="6,0,0,0">
                                                         <TextBlock Text="{Binding DisplayName}" FontSize="11" TextTrimming="CharacterEllipsis" />
-                                                        <TextBlock Text="{Binding Value}" FontSize="11" Foreground="{DynamicResource SecondaryText}" />
+                                                        <TextBlock Text="{Binding Value}" FontSize="11" Foreground="{DynamicResource SecondaryText}"
+                                                                   TextTrimming="CharacterEllipsis" />
                                                     </StackPanel>
                                                 </Grid>
-                                            </Border>
+                                            </Button>
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>

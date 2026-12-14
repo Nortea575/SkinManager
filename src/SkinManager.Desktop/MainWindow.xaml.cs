@@ -138,7 +138,6 @@ public partial class MainWindow : Window
     {
         _store = store;
         _skinOrderStore = new SkinOrderStore(Path.Combine(store.DataDirectory, ".skin-order.json"));
-        _wallpaperCatalog = new WallpaperCatalogStore(Path.Combine(store.DataDirectory, ".wallpaper-catalog.json"));
         _basePackage = new Lazy<BasePackage>(() => basePackage ?? App.ReadEmbeddedBasePackage());
         _readRuntimeStatusOnLoad = readRuntimeStatusOnLoad;
         _updateCoordinator = updateCoordinator;
@@ -200,12 +199,12 @@ public partial class MainWindow : Window
         SkinEditor.SaveAsRequested += SkinEditor_SaveAsRequested;
         SkinEditor.BackgroundFocusModeChanged += SkinEditor_BackgroundFocusModeChanged;
         SkinEditor.EditorModeChanged += SkinEditor_EditorModeChanged;
+        SkinEditor.ReconvertRequested += SkinEditor_ReconvertRequested;
         Closing += MainWindow_Closing;
         AppLocalization.LanguageChanged += MainWindow_AppLocalization_LanguageChanged;
         Closed += async (_, _) =>
         {
             _windowClosed = true;
-            _wallpaperScan?.Cancel();
             StopLibraryThumbnailLoading();
             CloseTrayResources();
             _startupLifetimeCancellation.Cancel();
@@ -388,6 +387,7 @@ public partial class MainWindow : Window
             SkinId = package.Id,
             RuntimeScript = SkinRuntimeCompiler.BuildRuntimeScript(package, transparency, PreferredSkinAppearance(package)),
             UserTransparency = transparency,
+            VideoVolume = ReadVideoSound().EffectiveVolume,
             RemoveScript = SkinRuntimeCompiler.BuildRemoveScript(),
             Endpoint = endpoint ?? $"http://127.0.0.1:{port.ToString(CultureInfo.InvariantCulture)}",
             ExpectedInstance = selected?.Identity,
@@ -643,7 +643,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        var window = new SupportAuthorWindow { Owner = this };
+        var window = new SupportAuthorWindow { Owner = this, ShowSupportPage = ShowSupportPage };
         window.FeedbackRequested += async (_, _) =>
         {
             if (OpenMarketWindow() is { } market)
@@ -711,8 +711,7 @@ public partial class MainWindow : Window
             UpdateUpdateEntryLabel();
             UpdateLibraryWarning();
             UpdateLibraryFolderChoices(_activeLibraryFolderId);
-            if (_wallpaperLibraryTask?.IsCompletedSuccessfully == true)
-                UpdateWallpaperFolders();
+            UpdateSourceChoices();
             UpdateListEmptyState();
             UpdateSortStatus();
             SkinList.Items.Refresh();
@@ -737,6 +736,9 @@ public partial class MainWindow : Window
             {
                 SetStartupStatus(_startupStatusMessage);
             }
+
+            // Commit translated button sizes before a same-dispatcher resize can reuse their previous widths.
+            UpdateLayout();
         }
 
         if (Dispatcher.CheckAccess())
@@ -745,7 +747,12 @@ public partial class MainWindow : Window
             _ = Dispatcher.BeginInvoke(new Action(RefreshLocalizedUi));
     }
 
-    private void MarketEntryButton_Click(object sender, RoutedEventArgs e) => OpenMarketWindow();
+    private void ShowSupportPage(Uri uri) => OpenMarketWindow()?.OpenSitePage(uri);
+
+    private void TopSupportButton_Click(object sender, RoutedEventArgs e) =>
+        ShowSupportPage(SupportAuthorWindow.SupportUri);
+
+    private void MarketEntryButton_Click(object sender, RoutedEventArgs e) => OpenMarketWindow()?.ReturnFromSupport();
 
     private async void SubmitSavedSkinButton_Click(object sender, RoutedEventArgs e)
     {
@@ -905,7 +912,7 @@ public partial class MainWindow : Window
         SetBusy(true);
         try
         {
-            return await SaveImportedPackageAsync(package, _skinMarketWindow);
+            return await InstallPackageToLibraryAsync(package, destinationFolderId: null, _skinMarketWindow, SkinSourceKind.Market);
         }
         finally
         {
@@ -1008,8 +1015,9 @@ public partial class MainWindow : Window
         }
 
         RuntimePortInput.IsEnabled = !_runtimeOperationInProgress;
-        MarketEntryButton.IsEnabled = !_runtimeOperationInProgress && !_isBusy && !_isEditing;
-        WallpaperScanButton.IsEnabled = MarketEntryButton.IsEnabled && _wallpaperScan is null;
+        TopSupportButton.IsEnabled = MarketEntryButton.IsEnabled = !_runtimeOperationInProgress && !_isBusy && !_isEditing;
+        WallpaperEntryButton.IsEnabled = ImportWallpaperMenuItem.IsEnabled = CompactImportWallpaperMenuItem.IsEnabled =
+            !_runtimeOperationInProgress && !_isBusy && !_isEditing && _sources is not null;
         LaunchDebugButton.IsEnabled = !_runtimeOperationInProgress && !_isEditing;
         ApplyRuntimeButton.IsEnabled = !_runtimeOperationInProgress && !_isBusy && !_isEditing && _selectedPackage is not null;
         RemoveRuntimeButton.IsEnabled = !_runtimeOperationInProgress && !_isEditing;
@@ -1035,6 +1043,7 @@ public partial class MainWindow : Window
             _selectedPackage is not null));
         AutomationProperties.SetName(ApplyRuntimeButton, RuntimePrimaryActionText.Text);
         EditSkinButton.IsEnabled = !_isBusy && !_isEditing && _selectedPackage is not null;
+        ColorItems.IsEnabled = EditSkinButton.IsEnabled && !_runtimeOperationInProgress;
         UpdateSkinAppearanceControls();
     }
 
@@ -1105,16 +1114,18 @@ public partial class MainWindow : Window
             return;
         }
 
-        EnterEditor(SkinDraft.FromPackage(package), isNew: false);
+        var source = _sources?.Find(package.Id);
+        EnterEditor(SkinDraft.FromPackage(package), isNew: false,
+            source?.Kind == SkinSourceKind.WallpaperEngine ? source : null);
     }
 
-    private void EnterEditor(SkinDraft draft, bool isNew)
+    private void EnterEditor(SkinDraft draft, bool isNew, SkinSource? wallpaperSource = null)
     {
         _editOriginalPackage = _selectedPackage;
         _editOriginalId = _selectedPackage?.Id;
         _isEditing = true;
         _editorResourcesChanged = false;
-        SkinEditor.SetDraft(draft, isNew);
+        SkinEditor.SetDraft(draft, isNew, wallpaperSource);
         SkinEditor_EditorModeChanged(SkinEditor, EventArgs.Empty);
         _originalTransitionSequence++;
         OriginalImageLayer.BeginAnimation(OpacityProperty, null);
@@ -1193,6 +1204,8 @@ public partial class MainWindow : Window
         SearchBox.IsEnabled = !_isBusy;
         _editOriginalPackage = null;
         _editOriginalId = null;
+        _editorDestination = null;
+        _editorLegacyFolder = null;
         UpdateTransparencyControls();
         UpdateRuntimeControls();
         if (restoreSavedPreview && _selectedPackage is { } package && !_previewClosed)
@@ -1483,12 +1496,16 @@ public partial class MainWindow : Window
             }
 
             SetBusy(true);
-            await Task.Run(() => _store.Save(package, replace));
+            var newWallpaper = SkinEditor.IsNew && SkinEditor.WallpaperSource is not null;
+            var source = newWallpaper ? SkinEditor.WallpaperSource :
+                asCopy || SkinEditor.IsNew || !isOriginalId ? new SkinSource(package.Id, SkinSourceKind.Created) :
+                SkinEditor.WallpaperSource;
+            await SavePackageAsync(package, replace, source,
+                newWallpaper ? _editorDestination : CurrentCustomFolderId, _editorLegacyFolder);
             SkinEditor.MarkSaved();
             _recentlySavedSkinId = package.Id;
             _selectedPackage = package;
             ExitEditor(restoreSavedPreview: false);
-            UpdateSavedPackageFolder(package.Id, !exists, CurrentCustomFolderId);
             RefreshList(package.Id);
             if (!_previewClosed && _previewInitialized && _selectedPackage is { } savedPreview)
             {
@@ -1803,7 +1820,7 @@ public partial class MainWindow : Window
         PreviewClosedHeader.Visibility = Visibility.Collapsed;
         PreviewActiveHeader.Visibility = Visibility.Visible;
         PreviewContainer.Visibility = Visibility.Visible;
-        PreviewRow.MinHeight = 130;
+        PreviewRow.MinHeight = PreviewViewport.MinHeight;
         PreviewRow.Height = new GridLength(1, GridUnitType.Star);
         PreviewPowerButton.Content = AppLocalization.Get("关闭预览");
         PreviewPowerButton.ToolTip = AppLocalization.Get("释放本地预览浏览器内存");
@@ -1923,7 +1940,7 @@ public partial class MainWindow : Window
         try
         {
             var package = await readPackage();
-            await InstallPackageToLibraryAsync(package, CurrentCustomFolderId);
+            await SaveImportedPackageAsync(package);
         }
         catch (Exception exception)
         {
@@ -1937,9 +1954,9 @@ public partial class MainWindow : Window
     }
 
     private Task<bool> SaveImportedPackageAsync(SkinPackage package, Window? promptOwner = null) =>
-        InstallPackageToLibraryAsync(package, destinationFolderId: null, promptOwner);
+        InstallPackageToLibraryAsync(package, CurrentCustomFolderId, promptOwner, SkinSourceKind.Imported);
 
-    private async Task<bool> InstallPackageToLibraryAsync(SkinPackage package, Guid? destinationFolderId, Window? promptOwner = null)
+    private static void ValidateImportedImage(SkinPackage package)
     {
         if (package.ImageBytes is { Length: > 0 } imageBytes && !SkinPackageReader.IsSupportedVideoPath(package.ImagePath))
         {
@@ -1953,6 +1970,12 @@ public partial class MainWindow : Window
             }
         }
 
+    }
+
+    private async Task<bool> InstallPackageToLibraryAsync(SkinPackage package, Guid? destinationFolderId,
+        Window? promptOwner, SkinSourceKind kind)
+    {
+        ValidateImportedImage(package);
         var replace = false;
         if (_store.ContainsId(package.Id))
         {
@@ -1972,9 +1995,7 @@ public partial class MainWindow : Window
             replace = true;
         }
 
-        await Task.Run(() => _store.Save(package, replace));
-        SkinLibraryTab.IsChecked = true;
-        UpdateSavedPackageFolder(package.Id, !replace, destinationFolderId);
+        await SavePackageAsync(package, replace, new SkinSource(package.Id, kind), destinationFolderId);
         RefreshList(package.Id);
         return true;
     }
@@ -2057,6 +2078,14 @@ public partial class MainWindow : Window
         try
         {
             _store.Delete(package.Id);
+            try
+            {
+                _sources?.Remove(package.Id);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                _sourceWarning = "皮肤已删除，但无法清除来源记录。";
+            }
             UpdatePackageFolder(package.Id, null);
             RefreshList();
         }
@@ -3082,7 +3111,7 @@ public partial class MainWindow : Window
             _skins.Clear();
             foreach (var entry in catalog.OrderBy(entry => order.TryGetValue(entry.Id, out var index) ? index : int.MaxValue))
             {
-                _skins.Add(new SkinCard(entry));
+                _skins.Add(new SkinCard(entry, _sources?.Find(entry.Id)));
             }
         }
         finally
@@ -3146,11 +3175,18 @@ public partial class MainWindow : Window
             return false;
         }
 
-        var search = SearchBox?.Text?.Trim();
-        return MatchesLibraryFolder(card.Entry.Id) &&
-               (string.IsNullOrEmpty(search) ||
-                card.Entry.Name.Contains(search, StringComparison.CurrentCultureIgnoreCase) ||
-                card.Entry.Id.Contains(search, StringComparison.OrdinalIgnoreCase));
+        return MatchesLibraryFolder(card.Entry.Id) && (_activeSource is null || _activeSource == card.Kind) &&
+               MatchesQuery(card.Entry.Id, card.Entry.Name, card.Entry.Author, card.WorkshopId);
+    }
+
+    private bool MatchesQuery(string id, string name, string? author, string? workshopId)
+    {
+        var search = SearchBox.Text.Trim();
+        return search.Length == 0 ||
+               name.Contains(search, StringComparison.CurrentCultureIgnoreCase) ||
+               author?.Contains(search, StringComparison.CurrentCultureIgnoreCase) == true ||
+               workshopId?.Contains(search, StringComparison.OrdinalIgnoreCase) == true ||
+               id.Contains(search, StringComparison.OrdinalIgnoreCase);
     }
 
     private void UpdateListEmptyState()
@@ -3164,7 +3200,7 @@ public partial class MainWindow : Window
         TransitionVisibility(SkinList, visibleCount == 0 ? Visibility.Collapsed : Visibility.Visible, 140);
         TransitionVisibility(ListEmptyState, visibleCount == 0 ? Visibility.Visible : Visibility.Collapsed, 150);
         ListEmptyTitle.Text = AppLocalization.Get(_skins.Count == 0 ? "暂无本地皮肤" :
-            string.IsNullOrWhiteSpace(SearchBox.Text) ? "这个文件夹没有皮肤" : "没有搜索结果");
+            string.IsNullOrWhiteSpace(SearchBox.Text) && _activeSource is null ? "这个文件夹没有皮肤" : "没有搜索结果");
         SkinCountText.Text = AppLocalization.Format("{0} 款皮肤", visibleCount);
     }
 
@@ -3195,7 +3231,7 @@ public partial class MainWindow : Window
 
         SelectedName.Text = package.Name;
         SelectedName.ToolTip = package.Name;
-        SelectedId.Text = AppLocalization.Format("ID  {0} · 皮肤版本 {1}", package.Id, package.Version);
+        ShowSkinDetails(package);
         SelectedAppearance.Text = AppLocalization.Format("适用外观：{0} · 包格式：v{1}",
             PackageAppearanceLabel(package), package.Definition.FormatVersion);
         SelectedImageDimensions.ToolTip = package.ImagePath;
@@ -3220,7 +3256,7 @@ public partial class MainWindow : Window
 
     private void RefreshSelectedPackageLabels(SkinPackage package)
     {
-        SelectedId.Text = AppLocalization.Format("ID  {0} · 皮肤版本 {1}", package.Id, package.Version);
+        ShowSkinDetails(package);
         SelectedAppearance.Text = AppLocalization.Format("适用外观：{0} · 包格式：v{1}",
             PackageAppearanceLabel(package), package.Definition.FormatVersion);
         PreviewHeading.Text = AppLocalization.Get(_isEditing ? "草稿预览" : "预览");
@@ -3233,7 +3269,8 @@ public partial class MainWindow : Window
 
     private void UpdateColorItemsFromResolvedSkin(SkinPackage package)
     {
-        if (!ReferenceEquals(_selectedPackage, package) || _previewRenderer?.CurrentResolvedSkin is not { } resolved)
+        if (_editingColor || !ReferenceEquals(_selectedPackage, package) ||
+            _previewRenderer?.CurrentResolvedSkin is not { } resolved || !_previewRenderer.IsCurrentPackageReady(package))
         {
             return;
         }
@@ -3775,10 +3812,12 @@ public partial class MainWindow : Window
         _isBusy = busy;
         BusyText.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         ImportButton.IsEnabled = !busy && !_isEditing;
-        MarketEntryButton.IsEnabled = !busy && !_isEditing && !_runtimeOperationInProgress;
+        TopSupportButton.IsEnabled = MarketEntryButton.IsEnabled = !busy && !_isEditing && !_runtimeOperationInProgress;
+        WallpaperEntryButton.IsEnabled = MarketEntryButton.IsEnabled && _sources is not null;
         NewSkinButton.IsEnabled = !busy && !_isEditing;
         EditSkinButton.IsEnabled = !busy && !_isEditing && _selectedPackage is not null;
         LibraryFolderBox.IsEnabled = !busy && !_isEditing;
+        LibrarySourceBox.IsEnabled = !busy && !_isEditing && _sources is not null;
         SearchBox.IsEnabled = !busy && !_isEditing;
         SkinList.IsEnabled = !busy && !_isEditing;
         SkinEditor.IsEnabled = !busy;
@@ -3824,6 +3863,9 @@ public partial class MainWindow : Window
         {
             warnings.Add(AppLocalization.Get(folderWarning));
         }
+
+        if (_sourceWarning is not null)
+            warnings.Add(AppLocalization.Get(_sourceWarning));
 
         LibraryWarningText.Text = string.Join(" ", warnings);
         LibraryWarning.Visibility = warnings.Count > 0 ? Visibility.Visible : Visibility.Collapsed;

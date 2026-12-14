@@ -551,15 +551,16 @@ internal static class Beta2UiChecks
                 "支持方式、GitHub 与反馈入口并列显示，GitHub 保留五角星矢量图标和原生标题栏关闭按钮");
             var requestedExternalUris = new List<Uri>();
             support.ExternalUriLauncher = requestedExternalUris.Add;
+            Uri? requestedSponsorUri = null;
+            support.ShowSupportPage = page => requestedSponsorUri = page;
             supportActions[0].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            var requestedSponsorUri = requestedExternalUris.SingleOrDefault();
-            Require(requestedExternalUris.Count == 1 &&
+            Require(requestedExternalUris.Count == 0 &&
                     requestedSponsorUri is { Scheme: "https", Host: "ancimen.top", AbsolutePath: "/language/zh", IsDefaultPort: true } &&
                     GetQueryValue(requestedSponsorUri, "returnUrl") == "/support",
-                "点击支持作者只向系统启动器请求打开指定赞助页");
+                "点击支持作者仅请求在内置页面打开本站支持页");
             supportActions[1].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Require(requestedExternalUris.Count == 2 &&
-                    requestedExternalUris[1].AbsoluteUri == "https://github.com/Nortea575/SkinManager",
+            Require(requestedExternalUris.Count == 1 &&
+                    requestedExternalUris[0].AbsoluteUri == "https://github.com/Nortea575/SkinManager",
                 "点击 GitHub 按钮只向可替换的外部启动器请求仓库地址");
             await SaveWindowScreenshotAsync(support,
                 Path.Combine(screenshotDirectory, "提出建议-夜间.png"));

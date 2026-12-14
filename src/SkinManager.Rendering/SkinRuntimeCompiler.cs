@@ -132,7 +132,8 @@ public static class SkinRuntimeCompiler
             return;
           }
           if (existing) {
-            if (existing.appearanceVersion === 4 && existing.injectionVersion === 3 && typeof existing.apply === "function") {
+            if (existing.appearanceVersion === 4 && existing.injectionVersion === 3 && typeof existing.apply === "function"
+              && typeof existing.setVideoVolume === "function") {
               existing.apply(runtimePackage);
               return;
             }
@@ -179,6 +180,7 @@ public static class SkinRuntimeCompiler
             className: "skin-manager-runtime-background",
             resolveImageUrl: (key) => manager.imageUrl(key),
           });
+          manager.setVideoVolume = background.setVideoVolume;
           const fills = createSkinFillBindings({
             document, codex, getComputedStyle: getStyle,
             surfaceFor: manager.surfaceFor,
@@ -333,6 +335,7 @@ public static class SkinRuntimeCompiler
 
           manager.apply = (nextPackage) => {
             if (manager.removed) return;
+            background.setVideoVolume(0);
             manager.drainAppearanceMutations(false);
             manager.package = nextPackage;
             manager.syncImageUrls();

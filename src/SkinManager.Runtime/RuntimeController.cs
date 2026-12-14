@@ -59,6 +59,7 @@ public sealed record RuntimeApplyRequest
     public CodexProcessIdentity? ExpectedInstance { get; init; }
     public RuntimeCompatibilityOptions? Compatibility { get; init; }
     public double? UserTransparency { get; init; }
+    public int VideoVolume { get; init; }
 }
 
 public sealed record DebugClientLaunchOptions(int Port = 9335);
@@ -206,6 +207,9 @@ public sealed class RuntimeController
     public Task<RuntimeStatus> GetStatusAsync(CancellationToken cancellationToken = default) =>
         SendAsync(AgentOperation.GetStatus, null, startAgent: false, cancellationToken);
 
+    public Task<RuntimeStatus> SetVideoVolumeAsync(int volume, CancellationToken cancellationToken = default) =>
+        SendAsync(AgentOperation.SetVideoVolume, null, startAgent: false, cancellationToken, volume);
+
     public async Task<RuntimeStatus> LaunchDebugClientAsync(DebugClientLaunchOptions? options = null, CancellationToken cancellationToken = default)
     {
         options ??= new DebugClientLaunchOptions();
@@ -238,7 +242,7 @@ public sealed class RuntimeController
         }
     }
 
-    private async Task<RuntimeStatus> SendAsync(AgentOperation operation, RuntimeApplyRequest? request, bool startAgent, CancellationToken cancellationToken)
+    private async Task<RuntimeStatus> SendAsync(AgentOperation operation, RuntimeApplyRequest? request, bool startAgent, CancellationToken cancellationToken, int? videoVolume = null)
     {
         using var commandTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         commandTimeout.CancelAfter(AgentResponseTimeout);
@@ -273,7 +277,7 @@ public sealed class RuntimeController
                         : "后台程序已退出或无法启动。";
                     return Publish(RuntimeStatus.Error(AppLocalization.Format("{0}未发送本次皮肤请求，请重试。", detail)));
                 }
-                var stopped = RuntimeStatus.Stopped(operation == AgentOperation.GetStatus
+                var stopped = RuntimeStatus.Stopped(operation is AgentOperation.GetStatus or AgentOperation.SetVideoVolume
                     ? "当前没有运行中的皮肤连接。"
                     : "当前没有运行中的皮肤连接。调试端口由 Codex 进程管理，停止连接不会关闭它。");
                 return Publish(stopped);
@@ -282,7 +286,7 @@ public sealed class RuntimeController
             await using (pipe.ConfigureAwait(false))
             {
                 var requestId = Guid.NewGuid();
-                var command = new AgentCommand { RequestId = requestId, Operation = operation, ApplyRequest = request };
+                var command = new AgentCommand { RequestId = requestId, Operation = operation, ApplyRequest = request, VideoVolume = videoVolume };
                 var writer = new StreamWriter(pipe, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
                 var reader = new StreamReader(pipe, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
                 await writer.WriteLineAsync(JsonSerializer.Serialize(command, AgentPipeProtocol.JsonOptions).AsMemory(), commandToken).ConfigureAwait(false);

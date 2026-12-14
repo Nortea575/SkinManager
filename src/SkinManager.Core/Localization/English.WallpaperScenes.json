@@ -1,0 +1,9 @@
+{
+  "场景包目录或文件范围无效。": "The scene package has an invalid index or an entry outside the package.",
+  "场景描述文件过大。": "The scene descriptions are too large.",
+  "无法解析场景或材质的 JSON 描述。": "Could not parse the scene or material JSON.",
+  "场景包中的素材已变更，请重新扫描。": "The asset in this scene package has changed. Scan again.",
+  "场景图片类型无效或大小超过 32 MB。": "The scene image has an invalid format or exceeds 32 MB.",
+  "场景纹理生成的 PNG 超过 32 MB。": "The PNG generated from this texture exceeds 32 MB.",
+  "场景纹理损坏或类型不受支持。": "The scene texture is damaged or its format is not supported."
+}

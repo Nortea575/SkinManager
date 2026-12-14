@@ -305,7 +305,7 @@ internal static class MainWindowLanguageChecks
                 AutomationProperties.GetName(settingsButton) == AppLocalization.Get("设置") &&
                 newSkinButton.Header?.ToString() == AppLocalization.Get("新建皮肤") &&
                 Find<Button>(window, "ImportButton").Content?.ToString() == AppLocalization.Get("添加") &&
-                search.Text == "用户自定义" && searchHint.Text == AppLocalization.Get("搜索名称或 ID"),
+                search.Text == "用户自定义" && searchHint.Text == AppLocalization.Get("搜索名称、作者、ID 或工坊 ID"),
             "main title, all navigation/action labels, and search hint render in English without changing user search text");
         Require(!ContainsCjk(AutomationProperties.GetName(marketButton)) &&
                 !ContainsCjk(AutomationProperties.GetName(supportButton)) &&

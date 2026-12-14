@@ -35,6 +35,7 @@ public partial class SkinEditorView : UserControl
     private CssRgba _colorPickerOriginalColor;
     private CssRgba _colorPickerCurrentColor;
     private string _baseline = "{}";
+    private SkinSource? _baselineWallpaper;
     private bool _loading;
     private bool _isNew;
     private bool _historyGestureActive;
@@ -178,17 +179,20 @@ public partial class SkinEditorView : UserControl
     public event EventHandler? EditorModeChanged;
     public event EventHandler? PreviewFlushRequested;
     public event EventHandler? CanvasSelectionChanged;
+    internal event EventHandler? ReconvertRequested;
+    internal SkinSource? WallpaperSource { get; private set; }
 
     public SkinDraft Draft => _draft ?? throw new InvalidOperationException(AppLocalization.Get("皮肤草稿尚未初始化。"));
     public string SelectedScope => ScopeInput.SelectedItem is ComboBoxItem { IsEnabled: true, Tag: string scope } ? scope : "base";
-    public bool IsDirty => _draft is not null && !string.Equals(_baseline, Draft.Manifest.ToJsonString(), StringComparison.Ordinal);
+    public bool IsDirty => _draft is not null && (_baselineWallpaper != WallpaperSource ||
+        !string.Equals(_baseline, Draft.Manifest.ToJsonString(), StringComparison.Ordinal));
     public bool IsNew => _isNew;
     public bool IsCreationMode => EditorModeTabs.SelectedIndex == 0;
     public bool IsCanvasComponentMode => ReferenceEquals(EditorModeTabs.SelectedItem, CanvasComponentTab);
     public bool IsBackgroundFocusEditing => EditorModeTabs.SelectedIndex == 0 && BackgroundFocusModeCheckBox.IsChecked == true;
     public string? SelectedCanvasComponent { get; private set; }
 
-    public void SetDraft(SkinDraft draft, bool isNew)
+    public void SetDraft(SkinDraft draft, bool isNew, SkinSource? wallpaperSource = null)
     {
         ArgumentNullException.ThrowIfNull(draft);
         CancelColorPickerSession();
@@ -199,6 +203,7 @@ public partial class SkinEditorView : UserControl
         _undo.Clear();
         _redo.Clear();
         _baseline = draft.Manifest.ToJsonString();
+        WallpaperSource = _baselineWallpaper = wallpaperSource;
         _loading = true;
         try
         {
@@ -207,7 +212,7 @@ public partial class SkinEditorView : UserControl
             LocalizedUiText.SetText(EditorTitle, isNew ? "新建皮肤" : "编辑皮肤");
             LocalizedUiText.SetContent(SaveButton, isNew ? "创建皮肤" : "保存修改");
             SetSaveActionsLayout(isNew);
-            EditorModeTabs.SelectedIndex = isNew ? 0 : 1;
+            EditorModeTabs.SelectedIndex = isNew || wallpaperSource is not null ? 0 : 1;
             BackgroundFocusModeCheckBox.IsChecked = false;
             ScopeInput.SelectedIndex = 0;
             LoadMetadata();
@@ -234,6 +239,7 @@ public partial class SkinEditorView : UserControl
     {
         CancelColorPickerSession();
         _baseline = Draft.Manifest.ToJsonString();
+        _baselineWallpaper = WallpaperSource;
         _undo.Clear();
         _redo.Clear();
         _historyGestureActive = false;
@@ -1010,14 +1016,14 @@ public partial class SkinEditorView : UserControl
 
     private EditorSnapshot CaptureSnapshot(JsonObject? manifest = null) =>
         new((manifest ?? Draft.Manifest).DeepClone().AsObject(), SelectedCanvasComponent, CanvasScope,
-            EditorModeTabs.SelectedIndex, SelectedScope);
+            EditorModeTabs.SelectedIndex, SelectedScope, WallpaperSource);
 
     private bool AppearanceCountChanged(JsonObject manifest) =>
         GetV2Variants(Draft.Manifest)?.Count != GetV2Variants(manifest)?.Count;
 
     private EditorSnapshot CaptureHistoryCounterpart(EditorSnapshot snapshot) => AppearanceCountChanged(snapshot.Manifest)
         ? CaptureSnapshot()
-        : snapshot with { Manifest = Draft.Manifest.DeepClone().AsObject() };
+        : snapshot with { Manifest = Draft.Manifest.DeepClone().AsObject(), WallpaperSource = WallpaperSource };
 
     private void PushUndoSnapshot(EditorSnapshot? previous = null)
     {
@@ -1070,6 +1076,7 @@ public partial class SkinEditorView : UserControl
         var leaveCanvas = IsCanvasComponentMode && !restoreCanvas && restoreSelection;
         var restoreAppearanceScope = AppearanceCountChanged(snapshot.Manifest);
         Draft.RestoreManifest(snapshot.Manifest);
+        WallpaperSource = snapshot.WallpaperSource;
 
         _loading = true;
         try
@@ -1153,11 +1160,12 @@ public partial class SkinEditorView : UserControl
         }
 
         var path = ReadString(Draft.Manifest["background"] as JsonObject, "image");
+        UpdateWallpaperSource(path);
         var isVideo = SkinPackageReader.IsSupportedVideoPath(path);
         LocalizedUiText.SetText(CreationBackgroundPathText,
-            isVideo ? "已选择背景视频，将静音循环播放" : path is not null ? "已选择背景图片" : "PNG、JPG、GIF、MP4 或 WebM，单个文件不超过 32 MB");
+            isVideo ? "预览静音循环，应用后可在托盘调节音量" : path is not null ? "已选择背景图片" : "PNG、JPG、GIF、MP4 或 WebM，单个文件不超过 32 MB");
         LocalizedUiText.SetToolTip(CreationBackgroundPathText,
-            path is not null && !isVideo ? "背景图片已添加，可调整背景明暗与位置。" : "视频支持 H.264 编码的 MP4 和 VP8 或 VP9 编码的 WebM，自动静音循环播放。");
+            path is not null && !isVideo ? "背景图片已添加，可调整背景明暗与位置。" : "视频支持 H.264 编码的 MP4 和 VP8 或 VP9 编码的 WebM。应用后可在托盘调节音量。");
     }
 
     private void UpdateBackgroundImageLabels(string? imagePath = null)
@@ -1299,25 +1307,30 @@ public partial class SkinEditorView : UserControl
 
             var before = CaptureSnapshot();
             SetBackgroundImageInScope(bytes, Path.GetFileName(path));
-            PushUndoSnapshot(before);
-            _redo.Clear();
-            PruneDraftResources();
-            _loading = true;
-            try
-            {
-                LoadBackgroundFields();
-                LoadCreationControls();
-            }
-            finally { _loading = false; }
-            UpdateHistoryControls();
-            UpdateDirtyState();
-            ClearValidationError();
-            DraftChanged?.Invoke(this, new SkinEditorChangedEventArgs(resourcesChanged: true));
+            FinishBackgroundChange(before);
         }
         catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or NotSupportedException or FormatException)
         {
             SetValidationError(exception.Message);
         }
+    }
+
+    private void FinishBackgroundChange(EditorSnapshot before)
+    {
+        PushUndoSnapshot(before);
+        _redo.Clear();
+        PruneDraftResources();
+        _loading = true;
+        try
+        {
+            LoadBackgroundFields();
+            LoadCreationControls();
+        }
+        finally { _loading = false; }
+        UpdateHistoryControls();
+        UpdateDirtyState();
+        ClearValidationError();
+        DraftChanged?.Invoke(this, new SkinEditorChangedEventArgs(resourcesChanged: true));
     }
 
     private void SetBackgroundImageInScope(byte[] bytes, string originalName)
@@ -2026,7 +2039,8 @@ public partial class SkinEditorView : UserControl
     }
 
     private sealed record EditorSnapshot(
-        JsonObject Manifest, string? SelectedComponent, string CanvasScope, int ModeIndex, string DetailScope);
+        JsonObject Manifest, string? SelectedComponent, string CanvasScope, int ModeIndex, string DetailScope,
+        SkinSource? WallpaperSource);
 
     private sealed class EditorOption(string id, string label) : INotifyPropertyChanged
     {

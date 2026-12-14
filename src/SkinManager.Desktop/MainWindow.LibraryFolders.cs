@@ -20,6 +20,7 @@ public partial class MainWindow
     private void InitializeLibraryUi()
     {
         ReadLibraryFolders();
+        ReadLibrarySources();
         SkinList.SizeChanged += (_, _) => QueueLibraryThumbnailLoading();
         SkinList.IsVisibleChanged += (_, _) =>
         {
@@ -296,6 +297,7 @@ public partial class MainWindow
             _store.InvalidateCatalog();
             await Task.Run(_store.GetCatalog);
             ReadLibraryFolders();
+            ReadLibrarySources();
             RefreshList();
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
@@ -340,6 +342,11 @@ public partial class MainWindow
         {
             ShowNoSelection(AppLocalization.Get("皮肤库还是空的"),
                 AppLocalization.Get("打开皮肤市场下载皮肤，或通过“添加”新建和导入。"));
+        }
+        else if (_activeSource is not null)
+        {
+            ShowNoSelection(AppLocalization.Get("没有匹配的皮肤"),
+                AppLocalization.Get("请更换来源、分类，或清空搜索内容。"));
         }
         else if (!string.IsNullOrWhiteSpace(SearchBox.Text))
         {

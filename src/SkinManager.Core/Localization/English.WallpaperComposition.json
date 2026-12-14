@@ -1,0 +1,13 @@
+{
+  "项目包含文件链接或目录链接，无法安全合成。": "The project contains links to files or folders. Remove the links before rendering.",
+  "项目文件的相对路径无效。": "A project file has an invalid relative path.",
+  "请选择本地网页壁纸项目。": "Select a local Web wallpaper project.",
+  "请核对合成引擎和版本、入口、内容指纹、画布与时长设置。": "Check the rendering engine, version, entry point, content hash, dimensions and timing.",
+  "合成媒体尺寸超出了所选画布。": "The rendered media exceeds the selected canvas size.",
+  "合成需要有效的本地 Scene 或 Web 入口。": "A local Scene or Web project with a valid entry point is required for rendering.",
+  "原项目或依赖资源已变更，请重新预览后再转换。": "The project or a dependency has changed. Preview it again before converting.",
+  "合成视频缺少有效的时长信息。": "The rendered video has no valid duration.",
+  "合成视频时长与所选片段不符。": "The rendered video duration does not match the selected clip.",
+  "合成视频应包含一条有效的 AAC 音轨。": "The rendered video should contain one valid AAC audio track.",
+  "合成视频的音轨与所选声音设置不符。": "Audio in the rendered video does not match your selection."
+}

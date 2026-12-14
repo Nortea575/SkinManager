@@ -5,6 +5,7 @@ using System.Windows.Automation;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Threading;
 
 namespace SkinManager.Desktop;
 
@@ -13,6 +14,9 @@ public partial class TrayPopupWindow : Window
     private readonly Func<(SkinAppearance Appearance, bool CanSwitch)> _getAppearance;
     private readonly Func<SkinAppearance, Task> _setAppearance;
     private readonly Action _restore;
+    private readonly Func<VideoSound, Task<string?>> _setSound;
+    private readonly DispatcherTimer _soundDelay = new() { Interval = TimeSpan.FromMilliseconds(120) };
+    private VideoSound _sound;
     private SkinAppearance _nextAppearance;
     private bool _switching;
     private bool _dismissing;
@@ -20,14 +24,26 @@ public partial class TrayPopupWindow : Window
     internal TrayPopupWindow(
         Func<(SkinAppearance Appearance, bool CanSwitch)> getAppearance,
         Func<SkinAppearance, Task> setAppearance,
-        Action restore)
+        Action restore,
+        VideoSound sound,
+        Func<VideoSound, Task<string?>> setSound)
     {
         _getAppearance = getAppearance;
         _setAppearance = setAppearance;
         _restore = restore;
+        _setSound = setSound;
+        _sound = sound;
         InitializeComponent();
         RefreshAppearance();
-        Closing += (_, _) => _dismissing = true;
+        VolumeSlider.Value = sound.Volume;
+        RefreshSound();
+        VolumeSlider.ValueChanged += VolumeSlider_ValueChanged;
+        _soundDelay.Tick += CommitSound;
+        Closing += (_, _) =>
+        {
+            _dismissing = true;
+            if (_soundDelay.IsEnabled) CommitSound(this, EventArgs.Empty);
+        };
         Deactivated += (_, _) => Dismiss();
         PreviewMouseDown += Window_PreviewMouseDown;
         PreviewKeyDown += Window_PreviewKeyDown;
@@ -115,6 +131,44 @@ public partial class TrayPopupWindow : Window
     {
         Dismiss();
         _restore();
+    }
+
+    private void RefreshSound()
+    {
+        var muted = _sound.EffectiveVolume == 0;
+        MutedIcon.Visibility = muted ? Visibility.Visible : Visibility.Collapsed;
+        SoundIcon.Visibility = muted ? Visibility.Collapsed : Visibility.Visible;
+        VolumeSlider.Opacity = muted ? .6 : 1;
+        VolumeText.Text = muted ? AppLocalization.Get("已静音") : $"{_sound.Volume}%";
+        var action = AppLocalization.Get(muted ? "取消皮肤视频静音" : "静音皮肤视频");
+        MuteButton.ToolTip = action;
+        AutomationProperties.SetName(MuteButton, action);
+    }
+
+    private void MuteButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_sound.Volume == 0) VolumeSlider.Value = 50;
+        else _sound = _sound with { Muted = !_sound.Muted };
+        RefreshSound();
+        CommitSound(this, EventArgs.Empty);
+        Mouse.Capture(this, CaptureMode.SubTree);
+    }
+
+    private void VolumeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        _sound = new VideoSound((int)e.NewValue, e.NewValue == 0);
+        RefreshSound();
+        _soundDelay.Start();
+    }
+
+    private async void CommitSound(object? sender, EventArgs e)
+    {
+        _soundDelay.Stop();
+        var sound = _sound;
+        var error = await _setSound(sound);
+        if (_dismissing || _sound != sound) return;
+        SoundError.Text = error;
+        SoundError.Visibility = error is null ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void Window_PreviewMouseDown(object sender, MouseButtonEventArgs e)

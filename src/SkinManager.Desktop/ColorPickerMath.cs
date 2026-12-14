@@ -59,6 +59,20 @@ internal static class ColorPickerMath
         ? $"#{color.Red:X2}{color.Green:X2}{color.Blue:X2}"
         : $"#{color.Red:X2}{color.Green:X2}{color.Blue:X2}{color.Alpha:X2}";
 
+    public static double Contrast(CssRgba text, CssRgba surface)
+    {
+        static double Channel(byte value)
+        {
+            var c = value / 255d;
+            return c <= .04045 ? c / 12.92 : Math.Pow((c + .055) / 1.055, 2.4);
+        }
+        static double Luminance(CssRgba c) =>
+            .2126 * Channel(c.Red) + .7152 * Channel(c.Green) + .0722 * Channel(c.Blue) + .05;
+        var a = Luminance(text);
+        var b = Luminance(surface);
+        return Math.Max(a / b, b / a);
+    }
+
     public static double WrapHue(double hue)
     {
         if (!double.IsFinite(hue))

@@ -106,8 +106,13 @@
                         </Border>
                         <Border Background="{DynamicResource PanelSurface}" BorderBrush="{DynamicResource Line}"
                                 BorderThickness="1" CornerRadius="12" Padding="16" Margin="0,0,0,12">
-                            <CheckBox x:Name="CloseToTrayCheckBox" Content="{local:Loc '关闭窗口时留在系统托盘'}"
-                                      FontSize="14" Click="CloseToTrayCheckBox_Click" />
+                            <StackPanel>
+                                <CheckBox x:Name="CloseToTrayCheckBox" Content="{local:Loc '关闭窗口时留在系统托盘'}"
+                                          FontSize="14" Click="CloseToTrayCheckBox_Click" />
+                                <CheckBox x:Name="WallpaperWarnings" Margin="0,12,0,0" FontSize="14"
+                                          Content="{local:Loc '高分辨率或高帧率输出前提醒我'}"
+                                          Click="WallpaperWarnings_Click" />
+                            </StackPanel>
                         </Border>
                         <Border Background="{DynamicResource PanelSurface}" BorderBrush="{DynamicResource Line}"
                                 BorderThickness="1" CornerRadius="12" Padding="16">

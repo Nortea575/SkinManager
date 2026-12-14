@@ -21,6 +21,9 @@ try
     passed += GifPackageChecks.Run(testRoot);
     passed += VideoPackageChecks.Run(testRoot, testPng);
     passed += WallpaperProjectChecks.Run(testRoot, testPng);
+    passed += WallpaperConversionChecks.Run(testRoot, testPng);
+    passed += WallpaperCompositionChecks.Run(testRoot, testPng);
+    WallpaperSceneChecks.Run(testRoot);
     var ayanamiDirectory = Path.Combine(AppContext.BaseDirectory, "skin", "ayanami");
     var sayaDirectory = Path.Combine(AppContext.BaseDirectory, "skin", "saya");
     var nativeDirectory = Path.Combine(AppContext.BaseDirectory, "skin", "native");

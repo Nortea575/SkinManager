@@ -8,29 +8,61 @@
         SizeToContent="WidthAndHeight" Opacity="0">
     <Border Background="{DynamicResource PanelSurface}" BorderBrush="{DynamicResource Line}"
             BorderThickness="1" CornerRadius="12" Padding="8">
-        <StackPanel Orientation="Horizontal">
-            <Button x:Name="AppearanceButton" Padding="10,5" MinWidth="105" MinHeight="34"
-                    ToolTipService.ShowOnDisabled="True" Click="AppearanceButton_Click">
-                <StackPanel Orientation="Horizontal">
-                    <Grid Width="16" Height="16" Margin="0,0,7,0" VerticalAlignment="Center">
-                        <Path x:Name="LightIcon" Data="M8,4 A4,4 0 1 1 7.99,4 M8,0 V2 M8,14 V16 M0,8 H2 M14,8 H16 M2.4,2.4 L3.8,3.8 M12.2,12.2 L13.6,13.6 M2.4,13.6 L3.8,12.2 M12.2,3.8 L13.6,2.4"
-                              Stroke="{DynamicResource PrimaryText}" StrokeThickness="1.2"
-                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" Stretch="Uniform" />
-                        <Path x:Name="DarkIcon" Data="M9,1 A7,7 0 1 0 15,10 A6,6 0 0 1 9,1 Z"
-                              Stroke="{DynamicResource PrimaryText}" StrokeThickness="1.2" Stretch="Uniform" />
-                        <Path x:Name="NeutralIcon" Data="M8,1 A7,7 0 1 1 7.99,1 M8,1 V15"
-                              Stroke="{DynamicResource PrimaryText}" StrokeThickness="1.2" Stretch="Uniform" />
+        <StackPanel MinWidth="210">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Button x:Name="AppearanceButton" Padding="10,5" MinWidth="105" MinHeight="34"
+                        ToolTipService.ShowOnDisabled="True" Click="AppearanceButton_Click">
+                    <StackPanel Orientation="Horizontal">
+                        <Grid Width="16" Height="16" Margin="0,0,7,0" VerticalAlignment="Center">
+                            <Path x:Name="LightIcon" Data="M8,4 A4,4 0 1 1 7.99,4 M8,0 V2 M8,14 V16 M0,8 H2 M14,8 H16 M2.4,2.4 L3.8,3.8 M12.2,12.2 L13.6,13.6 M2.4,13.6 L3.8,12.2 M12.2,3.8 L13.6,2.4"
+                                  Stroke="{DynamicResource PrimaryText}" StrokeThickness="1.2"
+                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" Stretch="Uniform" />
+                            <Path x:Name="DarkIcon" Data="M9,1 A7,7 0 1 0 15,10 A6,6 0 0 1 9,1 Z"
+                                  Stroke="{DynamicResource PrimaryText}" StrokeThickness="1.2" Stretch="Uniform" />
+                            <Path x:Name="NeutralIcon" Data="M8,1 A7,7 0 1 1 7.99,1 M8,1 V15"
+                                  Stroke="{DynamicResource PrimaryText}" StrokeThickness="1.2" Stretch="Uniform" />
+                        </Grid>
+                        <TextBlock x:Name="AppearanceText" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="RestoreButton" Grid.Column="1" Width="35" MinHeight="34" Padding="7" Margin="6,0,0,0"
+                        ToolTip="{local:Loc '恢复主窗口'}" AutomationProperties.Name="{local:Loc '恢复主窗口'}"
+                        Click="RestoreButton_Click">
+                    <Path Data="M3,6 H12 V15 H3 Z M6,4 V2 H15 V11 H14"
+                          Stroke="{DynamicResource PrimaryText}" StrokeThickness="1.5" Stretch="Uniform"
+                          Width="15" Height="15" StrokeLineJoin="Round" />
+                </Button>
+            </Grid>
+            <Grid Margin="0,6,0,0" ToolTip="{local:Loc '仅当前聚焦的 Codex 窗口播放皮肤声音，预览保持静音。'}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Button x:Name="MuteButton" Width="35" Height="34" Padding="6" Click="MuteButton_Click">
+                    <Grid Width="18" Height="16">
+                        <Path Data="M1,6 H4 L9,2 V14 L4,10 H1 Z" Fill="{DynamicResource PrimaryText}" />
+                        <Path x:Name="MutedIcon" Data="M12,6 L17,11 M17,6 L12,11"
+                              Stroke="{DynamicResource PrimaryText}" StrokeThickness="1.6" />
+                        <Path x:Name="SoundIcon" Data="M12,5 Q15,8 12,11 M14,2 Q20,8 14,14"
+                              Stroke="{DynamicResource PrimaryText}" StrokeThickness="1.4" />
                     </Grid>
-                    <TextBlock x:Name="AppearanceText" VerticalAlignment="Center" />
-                </StackPanel>
-            </Button>
-            <Button x:Name="RestoreButton" Width="35" MinHeight="34" Padding="7" Margin="6,0,0,0"
-                    ToolTip="{local:Loc '恢复主窗口'}" AutomationProperties.Name="{local:Loc '恢复主窗口'}"
-                    Click="RestoreButton_Click">
-                <Path Data="M3,6 H12 V15 H3 Z M6,4 V2 H15 V11 H14"
-                      Stroke="{DynamicResource PrimaryText}" StrokeThickness="1.5" Stretch="Uniform"
-                      Width="15" Height="15" StrokeLineJoin="Round" />
-            </Button>
+                </Button>
+                <Slider x:Name="VolumeSlider" Grid.Column="1" Minimum="0" Maximum="100"
+                        Margin="8,0" MinWidth="100" VerticalAlignment="Center"
+                        Style="{StaticResource SkinSliderStyle}"
+                        IsSnapToTickEnabled="True" TickFrequency="1" SmallChange="1" LargeChange="10"
+                        IsMoveToPointEnabled="True" AutomationProperties.Name="{local:Loc '皮肤视频音量'}"
+                        ToolTip="{local:Loc '皮肤视频音量'}" />
+                <TextBlock x:Name="VolumeText" Grid.Column="2" MinWidth="55" Margin="0,0,3,0" FontSize="13"
+                           TextAlignment="Right" VerticalAlignment="Center" Foreground="{DynamicResource PrimaryText}" />
+            </Grid>
+            <TextBlock x:Name="SoundError" Visibility="Collapsed" MaxWidth="212" FontSize="12" Margin="4,5,4,1"
+                       TextWrapping="Wrap" Foreground="{DynamicResource ErrorText}" />
         </StackPanel>
     </Border>
 </Window>

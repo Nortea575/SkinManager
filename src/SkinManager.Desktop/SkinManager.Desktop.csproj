@@ -9,6 +9,7 @@
     <RootNamespace>SkinManager.Desktop</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>..\..\assets\icons\SkinManager.ico</ApplicationIcon>
+    <WallpaperCaptureDirectory Condition="'$(WallpaperCaptureDirectory)' == '' and Exists('$(MSBuildProjectDirectory)\..\..\artifacts\native\win-x64\SkinManager.Capture.exe')">$(MSBuildProjectDirectory)\..\..\artifacts\native\win-x64</WallpaperCaptureDirectory>
     <DebugType>None</DebugType>
     <DebugSymbols>false</DebugSymbols>
   </PropertyGroup>
@@ -33,6 +34,8 @@
     <Resource Include="Fonts\*.ttf" />
     <Resource Include="Fonts\*.otf" />
     <Content Include="ThirdPartyNotices.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="$(WallpaperCaptureDirectory)\SkinManager.Capture.exe" Condition="'$(WallpaperCaptureDirectory)' != ''"
+             Link="SkinManager.Capture.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
   </ItemGroup>
   <Target Name="CopySkinAgentForLocalBuild" AfterTargets="Build" Condition="'$(DesignTimeBuild)' != 'true'">
     <MSBuild Projects="..\SkinManager.Agent\SkinManager.Agent.csproj" Targets="GetTargetPath" Properties="Configuration=$(Configuration);TargetFramework=net9.0-windows;RuntimeIdentifier=$(RuntimeIdentifier)">
@@ -49,4 +52,5 @@
   <Target Name="RemoveWebView2ReferenceDocumentationFromPublish" AfterTargets="Publish">
     <Delete Files="$(PublishDir)Microsoft.Web.WebView2.Core.xml;$(PublishDir)Microsoft.Web.WebView2.Wpf.xml;$(PublishDir)Microsoft.Web.WebView2.WinForms.xml" />
   </Target>
+  <Import Project="..\SkinManager.WebWallGL\SkinManager.WebWallGL.targets" />
 </Project>

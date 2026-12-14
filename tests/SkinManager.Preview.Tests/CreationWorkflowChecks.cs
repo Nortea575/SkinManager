@@ -73,10 +73,10 @@ internal static class CreationWorkflowChecks
             await WaitUntilAsync(async () => renderer.CurrentResolvedSkin?.Background?.ImagePath?.EndsWith(".mp4") == true &&
                 await renderer.ExecuteScriptAsync("document.querySelector('#skin-manager-background video')?.videoWidth === 160") == "true",
                 "MP4 草稿播放");
-            Check(status.Text.Contains("静音循环") && Find<CheckBox>(editor, "BackgroundFocusModeCheckBox").IsEnabled,
+            Check(status.Text.Contains("预览静音循环") && status.Text.Contains("托盘") && Find<CheckBox>(editor, "BackgroundFocusModeCheckBox").IsEnabled,
                 "创作面板说明静音循环并提供焦点工具");
             AppLocalization.SetLanguage(AppLanguage.English);
-            Check(status.Text.Contains("without sound") && Find<Button>(editor, "CreationChooseBackgroundButton").Content?.ToString() == "Choose image or video",
+            Check(status.Text.Contains("without sound") && status.Text.Contains("system tray") && Find<Button>(editor, "CreationChooseBackgroundButton").Content?.ToString() == "Choose image or video",
                 "视频创作入口与说明跟随语言切换");
             AppLocalization.SetLanguage(AppLanguage.SimplifiedChinese);
             Find<Button>(editor, "CreationUseColorButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

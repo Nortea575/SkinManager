@@ -217,7 +217,17 @@ internal static class Program
         {
             try
             {
-                if (args is ["--desktop-dom-only"])
+                if (args is ["--support-site-only"])
+                {
+                    _cleanupRoot = Directory.CreateTempSubdirectory("SkinManagerSupport").FullName;
+                    await CheckSupportSiteAsync(_cleanupRoot);
+                }
+                else if (args is ["--quick-color-only"])
+                {
+                    _cleanupRoot = Directory.CreateTempSubdirectory("SkinManagerQuickColor").FullName;
+                    await QuickColorChecks.RunAsync(_cleanupRoot);
+                }
+                else if (args is ["--desktop-dom-only"])
                 {
                     _cleanupRoot = Directory.CreateTempSubdirectory("SkinManagerDom").FullName;
                     await DesktopDomChecks.RunAsync(_cleanupRoot);
@@ -228,6 +238,12 @@ internal static class Program
                     var files = Directory.GetFiles(matrixDirectory, "*.zip");
                     if (files.Length == 0) throw new InvalidOperationException("No skin archives found.");
                     await PreviewParityChecks.RunAsync(_cleanupRoot, files.Order().Select(SkinPackageReader.ReadZipFile));
+                }
+                else if (args is ["--composition" or "--composition-audio" or "--composition-4k", var backend, var projectJson, var destination])
+                {
+                    _cleanupRoot = Directory.CreateTempSubdirectory("SkinManagerComposition").FullName;
+                    await WallpaperCompositionChecks.RunAsync(_cleanupRoot, backend, projectJson, destination,
+                        audio: args[0] != "--composition", highLoad: args[0] == "--composition-4k");
                 }
                 else if (wallpaperOnly)
                 {
@@ -633,8 +649,8 @@ internal static class Program
     {
         var appAssembly = typeof(MainWindow).Assembly;
         var version = UpdateCoordinator.ReadCurrentVersion(appAssembly);
-        Check(version == new Version(2, 5, 0) && UpdateCoordinator.ReadCurrentVersionTag(appAssembly) == "2.5.0",
-            "更新比较读取正式版本 2.5.0");
+        Check(version == new Version(3, 0, 0) && UpdateCoordinator.ReadCurrentVersionTag(appAssembly) == "3.0.0",
+            "更新比较读取正式版本 3.0.0");
         var reviewRoot = Path.Combine(Path.GetTempPath(), "SkinManagerPreviewReview", Guid.NewGuid().ToString("N"));
         _cleanupRoot = reviewRoot;
         Directory.CreateDirectory(reviewRoot);
@@ -696,6 +712,49 @@ internal static class Program
 
         Console.WriteLine("审阅窗口已打开，皮肤库、市场账户资料和更新使用临时目录。关闭主窗口后会清理临时数据。");
         await closed.Task;
+    }
+
+    // Explicit online smoke test. Use a new, anonymous WebView profile for the public support page.
+    private static async Task CheckSupportSiteAsync(string root)
+    {
+        AppThemeService.Initialize(Path.Combine(root, "preferences.json"));
+        var library = new SkinStore(Path.Combine(root, "library"));
+        library.Initialize();
+        var preferences = StartupPreferencesService.CreatePreview(root);
+        var window = new MainWindow(library, App.ReadEmbeddedBasePackage(), Path.Combine(root, "preview"),
+            readRuntimeStatusOnLoad: false, startupPreferencesService: preferences,
+            marketAccountAuthProviderFactory: () => new WebView2MarketAccountAuthProvider(Path.Combine(root, "account")));
+        try
+        {
+            window.Show();
+            await WaitUntilAsync(() => Task.FromResult(window.IsLoaded && window.TopSupportButton.IsEnabled),
+                "支持作者从标题栏打开");
+            window.TopSupportButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var site = window.OwnedWindows.OfType<DesktopMarketWindow>().Single();
+            var view = site.MarketBrowser;
+            async Task CheckPageAsync()
+            {
+                await WaitUntilAsync(async () => view.CoreWebView2?.Source == "https://ancimen.top/support" &&
+                    await view.ExecuteScriptAsync("document.readyState === 'complete' && document.title.includes('支持作者')") == "true",
+                    "内置浏览器加载支持作者页");
+            }
+            await CheckPageAsync();
+            await SaveManagerWindowScreenshotAsync(site, view, Path.Combine(FindTestOutputDirectory(), "support-site.png"));
+            window.MarketEntryButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await WaitUntilAsync(() => Task.FromResult(view.CoreWebView2.Source.StartsWith("https://ancimen.top/market")),
+                "市场入口从支持页返回市场");
+            window.TopSuggestionsButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var suggestions = window.OwnedWindows.OfType<SupportAuthorWindow>().Single();
+            suggestions.SupportAuthorLinkButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await CheckPageAsync();
+            Check(window.OwnedWindows.OfType<DesktopMarketWindow>().Single() == site,
+                "建议面板与标题栏复用同一内置页面");
+        }
+        finally
+        {
+            AllowTestWindowClose(window);
+            window.Close();
+        }
     }
 
     private static async Task RunMarketUiOnlyAsync()
@@ -3887,7 +3946,7 @@ internal static class Program
         Check(signature.AsSpan().SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }), "預覽截圖是有效 PNG");
     }
 
-    internal static async Task SaveManagerWindowScreenshotAsync(MainWindow window, WebView2 browser, string path)
+    internal static async Task SaveManagerWindowScreenshotAsync(Window window, WebView2 browser, string path)
     {
         if (window.Content is not FrameworkElement content)
         {

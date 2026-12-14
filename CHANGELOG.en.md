@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.0.0 · 2026-12-14
+
+- Import Wallpaper Engine scenes, web wallpapers, and videos into the skin library. Rendering uses your running Wallpaper Engine instance first. You can also select WebWallGL. Only run scripts from projects you trust.
+- Export PNG or MP4 at up to 4K and 120 fps. You can dismiss future performance warnings. Include local project audio or choose a soundtrack and control playback volume from the system tray.
+- Imports generate covers and light and dark palettes from the background. Select a swatch in Skin information to edit a color. Overwriting a previous import keeps its ID and folder.
+- Open the support page inside SkinManager from the title bar or Suggestions.
+
 ## 2.5.0 · 2026-12-14
 
 - Updated the home and conversation layouts in the library, editor, and full-screen preview. Skins now target the title bar, project list, composer, and messages in the updated Codex desktop app for Windows.

@@ -1,0 +1,51 @@
+<Window x:Class="SkinManager.Desktop.QuickColorWindow" x:ClassModifier="internal"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:SkinManager.Desktop"
+        Title="{local:Loc '选择颜色'}" Width="316" SizeToContent="Height"
+        WindowStartupLocation="Manual" ShowInTaskbar="False" ResizeMode="NoResize"
+        Background="{DynamicResource WindowSurface}" FontFamily="{StaticResource KlayBodyFont}"
+        Foreground="{DynamicResource PrimaryText}">
+    <StackPanel Margin="16,14,16,16">
+        <TextBlock x:Name="ColorName" FontSize="18" TextWrapping="Wrap" Style="{StaticResource PageTitle}" />
+        <TextBlock x:Name="ScopeHint" TextWrapping="Wrap" Margin="0,4,0,6" FontSize="12"
+                   Foreground="{DynamicResource SecondaryText}" />
+        <local:ColorPickerControl x:Name="Picker" Width="206" Height="206"
+                                  HorizontalAlignment="Center" ColorChanged="Picker_ColorChanged" />
+        <Grid Margin="0,4,0,10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="10" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <StackPanel>
+                <TextBlock Text="{local:Loc '原色'}" FontSize="12" Foreground="{DynamicResource SecondaryText}" />
+                <Border x:Name="OriginalColor" CornerRadius="5" BorderThickness="1" Margin="0,4,0,0"
+                        BorderBrush="{DynamicResource ControlLine}" Height="24" />
+            </StackPanel>
+            <StackPanel Grid.Column="2">
+                <TextBlock Text="{local:Loc '新色'}" FontSize="12" Foreground="{DynamicResource SecondaryText}" />
+                <Border x:Name="NewColor" CornerRadius="5" BorderThickness="1" Margin="0,4,0,0"
+                        BorderBrush="{DynamicResource ControlLine}" Height="24" />
+            </StackPanel>
+        </Grid>
+        <DockPanel LastChildFill="True">
+            <TextBlock Text="HEX" VerticalAlignment="Center" Margin="0,0,10,0" FontSize="13" />
+            <TextBox x:Name="HexInput" Padding="8,5" VerticalContentAlignment="Center"
+                     ToolTip="#RRGGBB · #RRGGBBAA" AutomationProperties.Name="{local:Loc '颜色 HEX'}"
+                     TextChanged="HexInput_TextChanged" MaxLength="9" />
+        </DockPanel>
+        <TextBlock x:Name="Feedback" TextWrapping="Wrap" Margin="0,7,0,0" FontSize="12"
+                   Foreground="{DynamicResource SecondaryText}" />
+        <Grid Margin="0,12,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="10" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Button x:Name="CancelColor" IsCancel="True" Content="{local:Loc '取消'}" />
+            <Button x:Name="SaveColor" Grid.Column="2" Content="{local:Loc '保存'}" IsDefault="True"
+                    Style="{StaticResource PrimaryButton}" Click="SaveColor_Click" />
+        </Grid>
+    </StackPanel>
+</Window>

@@ -151,7 +151,7 @@ public static partial class SkinPackageReader
             var package = new SkinPackage(id, name, version, appearance, definition, new Dictionary<string, byte[]>());
             ValidateScenes(package);
             return new SkinCatalogEntry(id, name, version, package.ResolveAppearance(appearance),
-                package.ImagePath, package.FocusX, package.FocusY);
+                package.ImagePath, package.FocusX, package.FocusY) { Author = definition.Author };
         }
 
         var background = properties.TryGetValue("background", out var backgroundElement)
@@ -160,7 +160,7 @@ public static partial class SkinPackageReader
         return new SkinCatalogEntry(id, name, version, appearance,
             background?.Properties.GetValueOrDefault("image")?.Text,
             background?.Properties.GetValueOrDefault("focusX")?.Number,
-            background?.Properties.GetValueOrDefault("focusY")?.Number);
+            background?.Properties.GetValueOrDefault("focusY")?.Number) { Author = OptionalString(properties, "author", "$") };
     }
 
     private static SkinPackage ReadZipStream(Stream stream)

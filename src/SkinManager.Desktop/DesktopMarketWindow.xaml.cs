@@ -16,6 +16,7 @@ internal partial class DesktopMarketWindow : Window
     private const string SubmissionPath = "/market/submit";
     private const string FeedbackPath = "/market/feedback";
     private static readonly Uri CatalogUri = new(SkinMarketClient.SiteOrigin, SkinMarketClient.AccountReturnPath);
+    private Uri _initialPage = CatalogUri;
     private readonly MarketAccountSession _accountSession;
     private readonly WebView2MarketAccountAuthProvider _authProvider;
     private readonly Version _managerVersion;
@@ -93,7 +94,7 @@ internal partial class DesktopMarketWindow : Window
             cancellationToken.ThrowIfCancellationRequested();
 
             NavigationBar.IsEnabled = true;
-            core.Navigate(CatalogUri.AbsoluteUri);
+            core.Navigate(_initialPage.AbsoluteUri);
             _browserReady.TrySetResult(core);
         }
         catch (Exception exception)
@@ -425,6 +426,20 @@ internal partial class DesktopMarketWindow : Window
             Interlocked.Exchange(ref _installedStatusDirty, 1);
             Debug.WriteLine(exception);
         }
+    }
+
+    internal void OpenSitePage(Uri uri)
+    {
+        if (_browserReady.Task.IsCompletedSuccessfully)
+            _browser!.Navigate(uri.AbsoluteUri);
+        else
+            _initialPage = uri;
+    }
+
+    internal void ReturnFromSupport()
+    {
+        if (_browser?.Source is { Length: > 0 } source && new Uri(source).AbsolutePath.StartsWith("/support", StringComparison.Ordinal))
+            OpenSitePage(CatalogUri);
     }
 
     internal async Task OpenFeedbackAsync()

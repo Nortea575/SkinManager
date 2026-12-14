@@ -14,7 +14,11 @@ public sealed record WallpaperProject(
     string ProjectPath,
     string? EntryFile,
     string? PreviewPath,
-    string? WorkshopId);
+    string? WorkshopId)
+{
+    public string? Author { get; init; }
+    public string? SchemeColor { get; init; }
+}
 
 public sealed record WallpaperScanResult(IReadOnlyList<WallpaperProject> Projects, int SkippedCount);
 
@@ -135,6 +139,35 @@ public static class WallpaperScanner
         return new WallpaperScanResult(projects, skipped);
     }
 
+    public static WallpaperProject LoadProject(string projectJsonPath)
+    {
+        if (!IsLocalPath(projectJsonPath) || !PathComparer.Equals(Path.GetFileName(projectJsonPath), "project.json") ||
+            !ExistsWithoutLinks(Path.GetFullPath(projectJsonPath), directory: false))
+            throw new InvalidDataException(AppLocalization.Get("无法定位原始壁纸项目，请重新扫描。"));
+        try
+        {
+            return ReadProject(new FileInfo(projectJsonPath))
+                ?? throw new InvalidDataException(AppLocalization.Get("该文件不是可识别的壁纸项目。"));
+        }
+        catch (Exception error) when (error is JsonException or InvalidOperationException)
+        {
+            throw new InvalidDataException(AppLocalization.Get("壁纸项目清单格式有误。"), error);
+        }
+    }
+
+    public static string? GetSafeAssetPath(WallpaperProject project, string? relativePath)
+    {
+        if (!IsLocalPath(project.ProjectPath) || !PathComparer.Equals(Path.GetFileName(project.ProjectPath), "project.json") ||
+            string.IsNullOrWhiteSpace(relativePath) || Path.IsPathRooted(relativePath) ||
+            relativePath.Contains(':') || relativePath.IndexOfAny(Path.GetInvalidPathChars()) >= 0 ||
+            relativePath.Split('/', '\\').Any(part => part.TrimEnd(' ') == "..")) return null;
+
+        var root = Path.GetDirectoryName(project.ProjectPath)!;
+        var path = Path.GetFullPath(relativePath.Replace('\\', '/'), root);
+        return ExistsWithoutLinks(project.ProjectPath, directory: false) &&
+               ExistsWithoutLinks(path, directory: false) ? path : null;
+    }
+
     private static WallpaperProject? ReadProject(FileInfo file)
     {
         using var stream = file.OpenRead();
@@ -144,6 +177,7 @@ public static class WallpaperScanner
         var directory = file.Directory!;
         string? title = null, type = null, entry = null, preview = null, workshopId = null, category = null;
         var general = false;
+        string? author = null, schemeColor = null;
         foreach (var field in document.RootElement.EnumerateObject())
         {
             switch (field.Name.ToLowerInvariant())
@@ -153,7 +187,17 @@ public static class WallpaperScanner
                 case "file": entry = field.Value.GetString(); break;
                 case "preview": preview = field.Value.GetString(); break;
                 case "category": category = field.Value.GetString()?.Trim().ToLowerInvariant(); break;
-                case "general": general = field.Value.ValueKind == JsonValueKind.Object; break;
+                case "author" when field.Value.ValueKind == JsonValueKind.String:
+                    author = field.Value.GetString()?.Trim();
+                    break;
+                case "general":
+                    general = field.Value.ValueKind == JsonValueKind.Object;
+                    if (general && field.Value.TryGetProperty("properties", out var properties) &&
+                        properties.ValueKind == JsonValueKind.Object && properties.TryGetProperty("schemecolor", out var color) &&
+                        color.ValueKind == JsonValueKind.Object && color.TryGetProperty("value", out var value) &&
+                        value.ValueKind == JsonValueKind.String)
+                        schemeColor = ReadSchemeColor(value.GetString()!);
+                    break;
                 case "workshopid":
                     workshopId = ParseWorkshopId(field.Value.ValueKind == JsonValueKind.Number
                         ? field.Value.GetRawText() : field.Value.GetString());
@@ -199,8 +243,26 @@ public static class WallpaperScanner
             candidate = Path.GetFullPath(preview.Replace('\\', '/'), directory.FullName);
         }
 
-        var project = new WallpaperProject(ProjectId(file.FullName), title, type, file.FullName, entry, candidate, workshopId);
+        var project = new WallpaperProject(ProjectId(file.FullName), title, type, file.FullName, entry, candidate, workshopId)
+        {
+            Author = author is { Length: > 0 and <= 120 } && !author.Any(char.IsControl) ? author : null,
+            SchemeColor = schemeColor
+        };
         return candidate is not null && GetSafePreviewPath(project) is null ? project with { PreviewPath = null } : project;
+    }
+
+    private static string? ReadSchemeColor(string text)
+    {
+        var parts = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length != 3) return null;
+        Span<byte> rgb = stackalloc byte[3];
+        for (var i = 0; i < 3; i++)
+        {
+            if (!double.TryParse(parts[i], NumberStyles.Float, CultureInfo.InvariantCulture, out var channel) ||
+                !(channel >= 0 && channel <= 1)) return null;
+            rgb[i] = (byte)Math.Round(channel * 255, MidpointRounding.AwayFromZero);
+        }
+        return "#" + Convert.ToHexString(rgb);
     }
 
     private static string? ParseWorkshopId(string? value) =>
@@ -231,7 +293,7 @@ public static class WallpaperScanner
         return manifest.Exists && (manifest.Attributes & FileAttributes.ReparsePoint) == 0 ? fullPath : null;
     }
 
-    private static bool ExistsWithoutLinks(string path, bool directory)
+    internal static bool ExistsWithoutLinks(string path, bool directory)
     {
         var current = Path.GetPathRoot(path)!;
         foreach (var segment in path[current.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))

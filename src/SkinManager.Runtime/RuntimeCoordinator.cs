@@ -33,6 +33,7 @@ internal sealed class RuntimeCoordinator : IAsyncDisposable
                 AgentOperation.Remove => await RemoveSkinOrKeepCompatibilityAsync("皮肤已移除并恢复当前 Codex 页面。", cancellationToken).ConfigureAwait(false),
                 AgentOperation.Stop => await EndSessionAsync("皮肤连接已停止并恢复当前页面。Codex 调试端口仍由 Codex 进程管理，停止连接不会关闭它。", cancellationToken).ConfigureAwait(false),
                 AgentOperation.GetStatus => await GetStatusAsync(cancellationToken).ConfigureAwait(false),
+                AgentOperation.SetVideoVolume => await SetVideoVolumeAsync(command.VideoVolume, cancellationToken).ConfigureAwait(false),
                 AgentOperation.ConfigureCompatibility => await ConfigureCompatibilityCommandAsync(command.CompatibilityRequest, cancellationToken).ConfigureAwait(false),
                 _ => RuntimeStatus.Error(AppLocalization.Get("后台收到不支持的命令。"))
             };
@@ -70,10 +71,21 @@ internal sealed class RuntimeCoordinator : IAsyncDisposable
         return Volatile.Read(ref _status);
     }
 
+    private async Task<RuntimeStatus> SetVideoVolumeAsync(int? volume, CancellationToken cancellationToken)
+    {
+        if (volume is not (>= 0 and <= 100))
+            return RuntimeStatus.Error(AppLocalization.Get("皮肤音量必须在 0 到 100 之间。"));
+        if (_session is { IsConnected: true, HasSkin: true } session)
+            await session.SetVideoVolumeAsync(volume.Value, cancellationToken).ConfigureAwait(false);
+        return await GetStatusAsync(cancellationToken).ConfigureAwait(false);
+    }
+
     private async Task<RuntimeStatus> ApplyAsync(RuntimeApplyRequest? request, CancellationToken cancellationToken)
     {
         if (request is null || string.IsNullOrWhiteSpace(request.SkinId) || string.IsNullOrWhiteSpace(request.RuntimeScript) || string.IsNullOrWhiteSpace(request.RemoveScript))
             return SetStatus(RuntimeStatus.Error("Apply 请求缺少皮肤 ID、运行脚本或恢复脚本。"));
+        if (request.VideoVolume is < 0 or > 100)
+            return RuntimeStatus.Error(AppLocalization.Get("皮肤音量必须在 0 到 100 之间。"));
         if (!Uri.TryCreate(request.Endpoint, UriKind.Absolute, out var endpoint))
             return SetStatus(RuntimeStatus.Error("调试端点不是有效的绝对 URI。", request.SkinId, request.Endpoint));
 

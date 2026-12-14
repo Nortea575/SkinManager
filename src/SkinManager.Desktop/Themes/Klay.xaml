@@ -6,6 +6,75 @@
     <FontFamily x:Key="KlayBodyFont">../Fonts/#Space Grotesk, ../Fonts/#Noto Sans SC, Microsoft YaHei UI, Segoe UI</FontFamily>
     <FontFamily x:Key="KlayDisplayFont">../Fonts/#Space Grotesk, ../Fonts/#Noto Sans SC, Microsoft YaHei UI, Segoe UI</FontFamily>
 
+    <Style x:Key="SkinSliderStyle" TargetType="Slider">
+        <Setter Property="Focusable" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Slider">
+                    <Grid x:Name="SliderSurface" Height="24" Background="Transparent" SnapsToDevicePixels="True">
+                        <Border Height="6" VerticalAlignment="Center" CornerRadius="3"
+                                Background="{DynamicResource SoftSurface}"
+                                BorderBrush="{DynamicResource ControlLine}" BorderThickness="1" />
+                        <Track x:Name="PART_Track" Minimum="{TemplateBinding Minimum}"
+                               Maximum="{TemplateBinding Maximum}"
+                               Value="{Binding Value, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"
+                               Orientation="{TemplateBinding Orientation}"
+                               IsDirectionReversed="{TemplateBinding IsDirectionReversed}" Margin="6,0">
+                            <Track.DecreaseRepeatButton>
+                                <RepeatButton Command="Slider.DecreaseLarge" Focusable="False" IsTabStop="False">
+                                    <RepeatButton.Template>
+                                        <ControlTemplate TargetType="RepeatButton">
+                                            <Border Height="6" VerticalAlignment="Center" CornerRadius="3"
+                                                    Background="{DynamicResource Accent}" />
+                                        </ControlTemplate>
+                                    </RepeatButton.Template>
+                                </RepeatButton>
+                            </Track.DecreaseRepeatButton>
+                            <Track.Thumb>
+                                <Thumb x:Name="PART_Thumb" Width="16" Height="16" Focusable="False"
+                                       AutomationProperties.Name="{TemplateBinding AutomationProperties.Name}">
+                                    <Thumb.Template>
+                                        <ControlTemplate TargetType="Thumb">
+                                            <Ellipse x:Name="ThumbOutline" Fill="{DynamicResource PanelSurface}"
+                                                     Stroke="{DynamicResource FocusAccent}" StrokeThickness="2" />
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="ThumbOutline" Property="Stroke" Value="{DynamicResource AccentHover}" />
+                                                </Trigger>
+                                                <Trigger Property="IsDragging" Value="True">
+                                                    <Setter TargetName="ThumbOutline" Property="Fill" Value="{DynamicResource Accent}" />
+                                                    <Setter TargetName="ThumbOutline" Property="Stroke" Value="{DynamicResource PrimaryText}" />
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Thumb.Template>
+                                </Thumb>
+                            </Track.Thumb>
+                            <Track.IncreaseRepeatButton>
+                                <RepeatButton Command="Slider.IncreaseLarge" Focusable="False" IsTabStop="False">
+                                    <RepeatButton.Template>
+                                        <ControlTemplate TargetType="RepeatButton">
+                                            <Border Height="6" VerticalAlignment="Center" CornerRadius="3"
+                                                    Background="Transparent" />
+                                        </ControlTemplate>
+                                    </RepeatButton.Template>
+                                </RepeatButton>
+                            </Track.IncreaseRepeatButton>
+                        </Track>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="SliderSurface" Property="Opacity" Value="0.55" />
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="SliderSurface" Property="Background" Value="{DynamicResource HoverSurface}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <Style TargetType="Window">
         <Setter Property="Background" Value="{DynamicResource WindowSurface}" />
         <Setter Property="Foreground" Value="{DynamicResource PrimaryText}" />

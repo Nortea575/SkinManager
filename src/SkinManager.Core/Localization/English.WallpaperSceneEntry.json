@@ -1,0 +1,11 @@
+{
+  "无法定位有效的 Scene 场景入口。": "The project has no valid Scene entry point.",
+  "子目录中的场景入口无法无损映射到单包根目录。": "A scene in a subdirectory cannot be moved to the package root without changing its relative paths.",
+  "场景入口“{0}”与已有的 scene.json 冲突。": "The scene entry “{0}” conflicts with the existing scene.json.",
+  "项目清单包含多个场景入口声明。": "The project manifest contains multiple scene entry declarations.",
+  "请指定原项目以外的新建渲染目录。": "Choose a new rendering directory outside the source project.",
+  "场景资源路径不唯一或存在嵌套项目：{0}": "The scene contains a duplicate resource path or a nested project at {0}.",
+  "场景资源超出单个 PKG 可保存的范围。": "The scene exceeds the limits of a single PKG.",
+  "场景资源已变更，请重新扫描。": "The scene resources changed. Scan the project again.",
+  "散装资源与 PKG 中的“{0}”不一致，请明确选择使用散装目录或 PKG。": "The folder and the PKG disagree on “{0}”. Choose the source folder or the PKG."
+}
