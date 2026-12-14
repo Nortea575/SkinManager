@@ -25,8 +25,10 @@ internal static class VideoPackageChecks
                   package.ImageBytes!.SequenceEqual(data), "v1 drafts preserve the video file.");
             store.Save(package, false);
             var entry = store.GetCatalog().Single(item => item.Id == package.Id);
-            Check(entry.BackgroundImagePath == package.ImagePath && store.ReadCatalogImage(entry)!.SequenceEqual(data) &&
-                  store.LoadSkin(package.Id).ImageBytes!.SequenceEqual(data), "Catalog and folder reads preserve video data.");
+            Check(entry.CanSubmitBackground && entry.BackgroundImagePath == package.ImagePath &&
+                  store.ReadCatalogImage(entry)!.SequenceEqual(data) &&
+                  store.LoadSkin(package.Id).ImageBytes!.SequenceEqual(data),
+                "V1 videos can be submitted without a cover and preserve their original data.");
             var export = Path.Combine(testRoot, package.Id + ".zip");
             store.ExportZip(package.Id, export);
             Check(SkinPackageReader.ReadZipFile(export).ImageBytes!.SequenceEqual(data), "Export and ZIP import preserve every byte.");
@@ -70,12 +72,27 @@ internal static class VideoPackageChecks
         var edited = SkinDraft.FromPackage(mixed);
         edited.PruneUnreferencedResources([]);
         var built = edited.BuildPackage();
+        Check(built.BackgroundPaths.SetEquals(["assets/light.png", "assets/dark.mp4", "assets/chat.webm"]),
+            "Background paths include all resolved variants and scenes with case-insensitive package names.");
         Check(ReferenceEquals(SkinResolver.Resolve(built, SkinAppearance.Dark, SkinScene.Home).Background!.ImageBytes, mp4) &&
               ReferenceEquals(SkinResolver.Resolve(built, SkinAppearance.Light, SkinScene.Home).Background!.ImageBytes, png),
             "v2 retains video and image variant references.");
         var scene = SkinResolver.Resolve(built, SkinAppearance.Dark, SkinScene.Conversation).Background!;
         Check(ReferenceEquals(scene.ImageBytes, webm) && scene.Fit == "cover" && scene.FocusX == 0.4,
             "v2 scene video overrides the variant without losing background style.");
+        var onlyChat = SkinCreation.Create("conversation-video", "Conversation video");
+        onlyChat.SetBackgroundImage(webm, "chat.webm");
+        onlyChat.Manifest["scenes"] = new JsonObject
+        {
+            ["conversation"] = new JsonObject { ["background"] = onlyChat.Manifest["background"]!.DeepClone() }
+        };
+        onlyChat.Manifest["background"]!.AsObject().Remove("image");
+        var chatPackage = onlyChat.BuildPackage();
+        store.Save(chatPackage, false);
+        var chatEntry = store.GetCatalog().Single(item => item.Id == chatPackage.Id);
+        Check(chatPackage.ImagePath is null && chatEntry.CanSubmitBackground &&
+              chatEntry.BackgroundImagePath == chatPackage.BackgroundPaths.Single(),
+            "A conversation-only video remains selectable when the home scene has just a color.");
         var noVideo = mp4.ToArray();
         "soun"u8.CopyTo(noVideo.AsSpan(noVideo.AsSpan().IndexOf("vide"u8)));
         Reject("sound.mp4", noVideo);

@@ -35,6 +35,13 @@ try
         "Format should translate a source and preserve its placeholder.");
     Check(AppLocalization.Format("安装包大小：{0:N1}", 1234.5m) == "Installer size: 1,234.5",
         "Format should use the active culture for numeric values.");
+    Check(AppLocalization.Get("市场投稿需要背景图片或视频。").Contains("image or video") &&
+          AppLocalization.Get("可选择图片、GIF 或视频皮肤。独立音轨会一起打包。").Contains("soundtracks") &&
+          AppLocalization.Get("皮肤包含未用于任何外观或场景的视频，请移除后重新打包。").Contains("appearance or scene"),
+        "English submission guidance should cover eligible media and unused videos.");
+    Check(AppLocalization.Format("已为「{0}」打包。核对表单并点击提交后才会上传。", "MP4") ==
+          "Attached the ZIP for “MP4”. Review the form and click Submit to upload.",
+        "The English attachment status should name the skin and explain when it uploads.");
 
     const string userPath = @"C:\Users\Example\My {skins}\Ayanami.png";
     Check(AppLocalization.Get(userPath) == userPath, "Unknown user content should remain unchanged.");

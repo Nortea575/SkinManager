@@ -39,6 +39,7 @@ public sealed class SkinPackage
         }
 
         Colors = home.Colors;
+        BackgroundPaths = SkinPackageReader.ValidateScenes(this);
     }
 
     public string Id { get; }
@@ -47,6 +48,7 @@ public sealed class SkinPackage
     public SkinAppearance Appearance { get; }
     public SkinDefinition Definition { get; }
     public IReadOnlyDictionary<string, byte[]> Files { get; }
+    public IReadOnlySet<string> BackgroundPaths { get; }
     public string? ImagePath { get; }
     public byte[]? ImageBytes { get; }
     public double? FocusX { get; }

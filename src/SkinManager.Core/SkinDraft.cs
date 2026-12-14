@@ -13,8 +13,7 @@ public sealed record SkinCatalogEntry(
     double? FocusY)
 {
     public string? Author { get; init; }
-    public bool CanSubmitBackground { get; init; } = BackgroundImagePath is not null &&
-        !SkinPackageReader.IsSupportedVideoPath(BackgroundImagePath);
+    public bool CanSubmitBackground { get; init; } = SkinPackageReader.IsSupportedBackgroundPath(BackgroundImagePath);
 }
 
 public sealed class SkinDraft

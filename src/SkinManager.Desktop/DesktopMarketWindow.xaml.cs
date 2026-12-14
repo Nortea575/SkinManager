@@ -506,7 +506,7 @@ internal partial class DesktopMarketWindow : Window
             _submissionFolder?.Delete(recursive: true);
             _submissionFolder = temporaryFolder;
             temporaryFolder = null;
-            SetStatus("已为「{0}」打包，请核对表单后提交。", false, package.Name);
+            SetStatus("已为「{0}」打包。核对表单并点击提交后才会上传。", false, package.Name);
         }
         catch (OperationCanceledException) when (_closing || _browserFailed || _browserReady.Task.IsCanceled)
         {

@@ -11,6 +11,6 @@
   "已将 {0} 款皮肤移至“{1}”。": "Moved {0} skins to “{1}”.",
   "选择投稿皮肤": "Choose a skin to submit",
   "选择并打包": "Select and package",
-  "仅支持含背景图片的皮肤，暂不接受视频。": "Choose a skin with a background image. Videos are not currently accepted.",
+  "可选择图片、GIF 或视频皮肤。独立音轨会一起打包。": "Choose an image, GIF or video skin. Separate soundtracks are included.",
   "无法读取“{0}”的封面。{1}": "Couldn't load the cover for “{0}”. {1}"
 }

@@ -91,9 +91,9 @@ internal static class CreationWorkflowChecks
             var row = Find<ListBox>(window, "SkinList").SelectedItem!;
             Check(row.GetType().GetProperty("ThumbnailPlaceholder")!.GetValue(row)?.ToString() == "MP4" &&
                 !Find<Border>(window, "LibraryWarning").IsVisible, "皮肤库显示视频格式徽标");
-            Check(Find<MenuItem>(window, "ExportMenuItem").IsEnabled && !Find<MenuItem>(window, "SubmitSkinMenuItem").IsEnabled &&
-                !Find<Button>(window, "SubmitSavedSkinButton").IsEnabled &&
-                Find<TextBlock>(window, "SavedSkinMarketHint").Text.Contains("视频"), "视频皮肤可以导出，市场入口说明暂不接受视频");
+            Check(Find<MenuItem>(window, "ExportMenuItem").IsEnabled && Find<MenuItem>(window, "SubmitSkinMenuItem").IsEnabled &&
+                Find<Button>(window, "SubmitSavedSkinButton").IsEnabled &&
+                !Find<TextBlock>(window, "SavedSkinMarketHint").IsVisible, "视频皮肤保存后可导出，菜单和保存页均允许投稿");
             VerifySavedZip(store, package.Id, Path.Combine(testRoot, "video.zip"));
             await CaptureAsync(window, Find<WebView2>(window, "PreviewBrowser"), Path.Combine(screenshotDirectory, "视频皮肤.png"));
             await renderer.ExecuteScriptAsync("document.querySelector('#skin-manager-background video').dispatchEvent(new Event('error'))");
@@ -404,9 +404,10 @@ internal static class CreationWorkflowChecks
             $"退出编辑后恢复原有应用透明度偏好 (enabled={transparencyFollowEnabled}, value={restoredUserTransparency}, input={transparencyInput.Text})");
         Check(store.LoadSkin(newId).Definition.Author == "创作作者验收",
             "新建皮肤保存重载后保留填写的作者");
-        Check(Find<MenuItem>(window, "ExportMenuItem").IsEnabled &&
-            !Find<Button>(window, "SubmitSavedSkinButton").IsEnabled && Find<TextBlock>(window, "SavedSkinMarketHint").IsVisible,
-             "纯色皮肤保存后可从详情菜单导出，投稿入口明确提示背景图片要求");
+        Check(Find<MenuItem>(window, "ExportMenuItem").IsEnabled && !Find<MenuItem>(window, "SubmitSkinMenuItem").IsEnabled &&
+            !Find<Button>(window, "SubmitSavedSkinButton").IsEnabled && Find<TextBlock>(window, "SavedSkinMarketHint").IsVisible &&
+            Find<TextBlock>(window, "SavedSkinMarketHint").Text == "市场投稿需要背景图片或视频。",
+            "纯色皮肤保存后可导出，投稿入口明确提示需要背景图片或视频");
         VerifySavedZip(store, newId, Path.Combine(testRoot, "solid-color.zip"));
 
         CloseTestWindow(window);

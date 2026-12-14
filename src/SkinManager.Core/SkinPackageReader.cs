@@ -144,20 +144,16 @@ public static partial class SkinPackageReader
         ValidateRequiredText(version, "$.version", 64);
         var appearance = ReadAppearance(properties);
 
-        if (formatVersion == 2)
+        if (formatVersion == 2 || properties.ContainsKey("variants") || properties.ContainsKey("scenes"))
         {
             var definition = ReadDefinition(properties, formatVersion);
             // The library loads thumbnail bytes separately through ReadCatalogImage.
             var package = new SkinPackage(id, name, version, appearance, definition, new Dictionary<string, byte[]>());
-            ValidateScenes(package);
-            var media = definition.Variants.Values.Concat(definition.Scenes.Values)
-                .Select(patch => patch.Background).Prepend(definition.Background)
-                .Select(bg => bg?.Properties.GetValueOrDefault("image")?.Text).OfType<string>().ToArray();
             return new SkinCatalogEntry(id, name, version, package.ResolveAppearance(appearance),
-                package.ImagePath, package.FocusX, package.FocusY)
+                package.ImagePath ?? package.BackgroundPaths.FirstOrDefault(), package.FocusX, package.FocusY)
             {
                 Author = definition.Author,
-                CanSubmitBackground = media.Length > 0 && !media.Any(IsSupportedVideoPath)
+                CanSubmitBackground = package.BackgroundPaths.Count > 0
             };
         }
 
@@ -374,7 +370,7 @@ public static partial class SkinPackageReader
 
             if (!IsSupportedBackgroundPath(pair.Key))
             {
-                throw Invalid($"$.files.{pair.Key}", "皮肤包只能包含 skin.json 和 PNG、JPG、JPEG、GIF、MP4、WebM 素材。");
+                throw Invalid($"$.files.{pair.Key}", "皮肤包仅支持 skin.json、PNG、JPG、JPEG、GIF、MP4、WebM 和与视频同名的 .audio.m4a 音轨。");
             }
 
             ValidateBackground(pair.Key, pair.Value, $"$.files.{pair.Key}");
@@ -401,9 +397,7 @@ public static partial class SkinPackageReader
             "$.background",
             definition.Variants.Select(pair => (pair.Value, $"$.variants.{pair.Key.ToString().ToLowerInvariant()}.background"))
                 .Concat(definition.Scenes.Select(pair => (pair.Value, $"$.scenes.{pair.Key.ToString().ToLowerInvariant()}.background"))));
-        var package = new SkinPackage(id, name, version, appearance, definition, files);
-        ValidateScenes(package);
-        return package;
+        return new SkinPackage(id, name, version, appearance, definition, files);
     }
 
     private static JsonDocument ParseManifest(byte[] bytes)
@@ -484,13 +478,15 @@ public static partial class SkinPackageReader
         return new SkinDefinition(formatVersion, author, tokens, components, background, variants, scenes);
     }
 
-    private static void ValidateScenes(SkinPackage package)
+    internal static IReadOnlySet<string> ValidateScenes(SkinPackage package)
     {
+        var backgrounds = new HashSet<string>(PathComparer);
         foreach (var mode in ConcreteAppearances.Where(package.SupportsAppearance))
         {
             foreach (var scene in Scenes)
             {
                 var resolved = SkinResolver.Resolve(package, mode, scene);
+                if (resolved.Background?.ImagePath is { } path) backgrounds.Add(path);
                 if (package.Definition.FormatVersion == 2 &&
                     resolved.Tokens.Count == 0 &&
                     !resolved.Components.Values.Any(component =>
@@ -502,6 +498,7 @@ public static partial class SkinPackageReader
                 }
             }
         }
+        return backgrounds;
     }
 
     private static Dictionary<string, SkinValue> ReadTokens(JsonElement element, string path)

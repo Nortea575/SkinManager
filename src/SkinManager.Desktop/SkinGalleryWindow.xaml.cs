@@ -45,7 +45,7 @@ internal sealed partial class SkinGalleryWindow : Window
             GalleryTitle.Text = Title = AppLocalization.Get("选择投稿皮肤");
             OpenButton.Content = AppLocalization.Get("选择并打包");
             _preferred = _catalog.FirstOrDefault(CanSubmit)?.Entry.Id;
-            ShowNotice(AppLocalization.Get("仅支持含背景图片的皮肤，暂不接受视频。"));
+            ShowNotice(AppLocalization.Get("可选择图片、GIF 或视频皮肤。独立音轨会一起打包。"));
         }
         Closed += (_, _) => _loading?.Cancel();
     }

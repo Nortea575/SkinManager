@@ -16,7 +16,7 @@
                        LogicalName="SkinManager.Market.Tests.Resources.Saya.zip" />
     <EmbeddedResource Include="..\fixtures\images\transparent-animation.gif"
                        LogicalName="SkinManager.Market.Tests.Resources.transparent-animation.gif" />
-    <EmbeddedResource Include="..\fixtures\videos\loop.mp4"
-                       LogicalName="SkinManager.Market.Tests.Resources.loop.mp4" />
+    <EmbeddedResource Include="..\fixtures\videos\loop.*"
+                       LogicalName="SkinManager.Market.Tests.Resources.%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

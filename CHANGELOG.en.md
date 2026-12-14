@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.2.0 · 2026-12-15
+
+- Submit MP4 and WebM skins from **Submit local skin** in Skin Market, the current skin’s **More** menu, or the shortcut after saving. Covers and separate soundtracks are included in the ZIP.
+- Preview video and listen to music locally before submitting. Replacing the ZIP keeps your draft and minimum version. Upload starts only when you submit the form.
+- Skin Market sets the minimum version to 2.4.0 for silent video, 3.0.0 for embedded audio, or 3.1.0 for a separate soundtrack. Authors can specify a higher version.
+- Video previews start muted. When you enable sound, a separate soundtrack keeps playing across video loops. Downloads include the full video and audio.
+
 ## 3.1.0 · 2026-12-15
 
 - Wallpaper scans now show only projects explicitly rated Everyone by default. Include unrated or restricted projects separately for the current import window.

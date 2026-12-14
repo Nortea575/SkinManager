@@ -157,10 +157,12 @@ internal static class GalleryChecks
                 try
                 {
                     await WaitAsync(() => gallery.GalleryList.Items.Count > 1 && gallery.OpenButton.IsEnabled);
-                    Check(gallery.BatchMode.Visibility == Visibility.Collapsed && gallery.SelectedId == "skin-01", "Picker chose video");
-                    gallery.GalleryList.SelectedIndex = 0;
-                    Check(!gallery.OpenButton.IsEnabled, "Video enabled for submission");
+                    Check(gallery.BatchMode.Visibility == Visibility.Collapsed && gallery.SelectedId == "skin-00",
+                        "The first eligible video should be selected for submission");
                     gallery.GalleryList.SelectedIndex = 1;
+                    Check(gallery.OpenButton.IsEnabled && gallery.SelectedId == "skin-01", "Image submission disabled");
+                    gallery.GalleryList.SelectedIndex = 0;
+                    Check(gallery.OpenButton.IsEnabled, "Video submission disabled");
                     await WaitAsync(() => gallery.GalleryList.Items.Cast<MainWindow.SkinCard>().All(c => c.Thumbnail != null));
                     await Program.SaveWindowScreenshotAsync(gallery, Path.Combine(screenshots, "gallery-submit.png"));
                     Click(gallery.OpenButton);
@@ -169,7 +171,7 @@ internal static class GalleryChecks
             }).Task.Unwrap();
             var id = SkinGalleryWindow.PickForSubmission(main, library);
             await pick;
-            Check(id == "skin-01", "Invalid submission selection");
+            Check(id == "skin-00", "The picker should return the selected video skin");
             var large = new SkinGalleryWindow(library, null, null, Enumerable.Range(0, 5000)
                 .Select(i => new SkinCatalogEntry($"grid-{i}", $"Grid {i}", "1", SkinAppearance.Light, null, null, null)),
                 preferred: "grid-4999") { Owner = main, Width = 790, Height = 540 };

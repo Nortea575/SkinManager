@@ -61,15 +61,8 @@ internal static partial class Program
             await RejectIncompatibleManagerAsync(package, zipBytes);
             await SkinV2MarketFlowAsync(package);
             await GifPackageMarketFlowAsync();
-            var videoDraft = SkinCreation.Create("video-market", "Video");
-            var videoBytes = ReadEmbeddedPackage("SkinManager.Market.Tests.Resources.loop.mp4");
-            videoDraft.SetBackgroundImage(videoBytes, "loop.mp4");
-            Check(!SkinMarketClient.HasSubmissionBackground(videoDraft.BuildPackage()), "本地视频皮肤不进入图片投稿流程");
-            var mixed = new Dictionary<string, byte[]>(package.Files)
-            {
-                ["assets/extra.mp4"] = videoBytes
-            };
-            Check(!SkinMarketClient.HasSubmissionBackground(SkinPackageReader.ReadFiles(mixed)), "有封面的含视频包同样不进入投稿流程");
+            await VideoPackageMarketFlowAsync();
+            await RejectInvalidMediaSubmissionsAsync();
             await PackageDownloadIdleTimeoutAsync(package, zipBytes);
             await CancelStreamingDownloadAsync(package, zipBytes);
             await RejectRedirectAsync(package, zipBytes);
@@ -522,16 +515,7 @@ internal static partial class Program
         draft.Manifest["appearance"] = "system";
         draft.Manifest["variants"] = new JsonObject { ["light"] = new JsonObject() };
         var package = draft.BuildPackage();
-        using var memory = new MemoryStream();
-        using (var archive = new ZipArchive(memory, ZipArchiveMode.Create, leaveOpen: true))
-        {
-            foreach (var (name, bytes) in package.Files)
-            {
-                using var stream = archive.CreateEntry(name).Open();
-                stream.Write(bytes);
-            }
-        }
-        var zipBytes = memory.ToArray();
+        var zipBytes = CreatePackageZip(package.Files);
         var item = CreateItem(package, zipBytes);
         var downloads = 0;
         using var client = await CreateSignedInDownloadClientAsync(request =>
@@ -748,6 +732,20 @@ internal static partial class Program
         using var output = new MemoryStream();
         stream.CopyTo(output);
         return output.ToArray();
+    }
+
+    private static byte[] CreatePackageZip(IReadOnlyDictionary<string, byte[]> files)
+    {
+        using var memory = new MemoryStream();
+        using (var archive = new ZipArchive(memory, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            foreach (var (name, bytes) in files)
+            {
+                using var stream = archive.CreateEntry(name).Open();
+                stream.Write(bytes);
+            }
+        }
+        return memory.ToArray();
     }
 
     private static byte[] CreateGifPackage(byte[] gifBytes)

@@ -82,7 +82,21 @@ internal static class DesktopMarketChecks
                 var page = uri.PathAndQuery switch
                 {
                     "/market?desktop=1" => $"<main id='market'>Fixture Market</main><iframe src='/market/{package.Id}'></iframe>",
-                    "/market/submit" => "<form action='/market/submit' method='post'><textarea id='description'></textarea><input id='submission-zip' type='file' name='package'></form>",
+                    "/market/submit" => """
+                        <form action="/market/submit" method="post">
+                            <textarea id="description"></textarea><input name="minimumManagerVersion">
+                            <input id="submission-zip" type="file" name="package">
+                        </form>
+                        <script>
+                            window.zipChanges = 0;
+                            document.querySelector('#submission-zip').addEventListener('change', async event => {
+                                window.zipChanges++;
+                                const bytes = await event.target.files[0].arrayBuffer();
+                                const digest = await crypto.subtle.digest('SHA-256', bytes);
+                                window.zipHash = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+                            });
+                        </script>
+                        """,
                     "/market/feedback" => "<main>Fixture Feedback</main>",
                     "/support" => "<main>Fixture Support</main>",
                     _ => "<main>Skin detail</main>"
@@ -226,8 +240,8 @@ internal static class DesktopMarketChecks
             }).Task.Unwrap();
             window.LocalSubmissionButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await pick;
-            var selectedStatus = AppLocalization.Format("已为「{0}」打包，请核对表单后提交。", package.Name);
-            await WaitUntilAsync(() => status.Text == selectedStatus);
+            const string attached = "已为「{0}」打包。核对表单并点击提交后才会上传。";
+            await WaitUntilAsync(() => status.Text == AppLocalization.Format(attached, package.Name));
             string SubmittedZip() => ((DirectoryInfo)typeof(DesktopMarketWindow)
                 .GetField("_submissionFolder", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(window)!)
                 .GetFiles("*.zip").Single().FullName;
@@ -237,12 +251,34 @@ internal static class DesktopMarketChecks
                   exported.Files.All(pair => package.Files[pair.Key].SequenceEqual(pair.Value)) &&
                   await core.ExecuteScriptAsync("document.querySelector('#submission-zip').files[0].name") == JsonSerializer.Serialize(package.Id + ".zip"),
                 "The market picker attaches exactly the selected local skin without library metadata");
-            await core.ExecuteScriptAsync("document.getElementById('description').value='draft'");
-            await window.OpenSubmissionAsync(package.Id);
+            await WaitForScriptAsync(core, "window.zipChanges", "1");
+            await core.ExecuteScriptAsync("""
+                document.getElementById('description').value = 'draft';
+                document.querySelector('[name=minimumManagerVersion]').value = '4.2.1';
+                """);
+            var videos = Path.Combine(AppContext.BaseDirectory, "fixtures", "videos");
+            var draft = SkinCreation.Create("music-skin", "Market video");
+            draft.SetBackgroundImage(File.ReadAllBytes(Path.Combine(videos, "loop.silent.mp4")), "clip.mp4",
+                File.ReadAllBytes(Path.Combine(videos, "loop.audio.m4a")));
+            draft.SetVideoCover(File.ReadAllBytes(Path.Combine(videos, "loop.cover.jpg")));
+            var media = draft.BuildPackage();
+            store.Save(media, replaceExisting: false);
+            await window.OpenSubmissionAsync(media.Id);
             submittedPath = SubmittedZip();
-            Check(status.Text == selectedStatus && formPosts == 0 && !File.Exists(firstPath) &&
-                  await core.ExecuteScriptAsync("document.getElementById('description').value") == "\"draft\"",
-                "Submitting the current skin replaces the ZIP without clearing the form or posting it");
+            var mediaZip = File.ReadAllBytes(submittedPath);
+            var attachedMedia = SkinPackageReader.ReadZipBytes(mediaZip);
+            await WaitForScriptAsync(core, "window.zipHash", JsonSerializer.Serialize(Convert.ToHexStringLower(SHA256.HashData(mediaZip))));
+            Check(attachedMedia.Id == media.Id && attachedMedia.Files.Count == 4 &&
+                  media.Files.All(pair => attachedMedia.Files[pair.Key].AsSpan().SequenceEqual(pair.Value)) &&
+                  await core.ExecuteScriptAsync("document.querySelector('#submission-zip').files[0].name") == JsonSerializer.Serialize(media.Id + ".zip"),
+                "The WebView reads the same ZIP including the original video, cover and separate soundtrack");
+            Check(status.Text == AppLocalization.Format(attached, media.Name) && formPosts == 0 && !File.Exists(firstPath) &&
+                  await core.ExecuteScriptAsync("""
+                      window.zipChanges === 2 && document.getElementById('description').value === 'draft' &&
+                      document.querySelector('[name=minimumManagerVersion]').value === '4.2.1'
+                      """) == "true",
+                "Replacing the ZIP fires one change and preserves the draft and higher minimum version without posting");
+            store.Delete(media.Id);
             store.Delete(package.Id);
 
             await window.OpenFeedbackAsync();

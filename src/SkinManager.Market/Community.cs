@@ -203,10 +203,9 @@ public sealed partial class SkinMarketClient
         using var timeout = CreateOperationCancellation(cancellationToken, DownloadTimeout);
         var packageBytes = await File.ReadAllBytesAsync(packagePath, timeout.Token).ConfigureAwait(false);
         var package = SkinPackageReader.ReadZipBytes(packageBytes);
-        var minimumVersion = MinimumManagerVersionForPackage(draft.MinimumManagerVersion,
-            package.Files.Keys, package.Definition.FormatVersion);
         if (SubmissionBackgroundIssue(package) is { } issue)
             throw new InvalidDataException(AppLocalization.Get(issue));
+        var minimumVersion = MinimumManagerVersionForPackage(draft.MinimumManagerVersion, package);
 
         var form = await ReadFormAsync("/market/submit", "/market/submit", session, timeout.Token).ConfigureAwait(false);
         using var contents = BuildNativePost(form);

@@ -46,6 +46,21 @@ internal static partial class Program
 
             Interlocked.Increment(ref writes);
             Check(cookie == $"{TestCookie}; {TestFormCookie}", "原生写请求带账户和防伪 Cookie");
+            if (path == "/market/submit")
+            {
+                var parts = ((MultipartFormDataContent)request.Content!)
+                    .ToDictionary(part => part.Headers.ContentDisposition!.Name!.Trim('"'));
+                Check(await parts["__RequestVerificationToken"].ReadAsStringAsync(ct) == TestToken &&
+                      await parts["requestId"].ReadAsStringAsync(ct) == TestRequest,
+                    "原生投稿保留服务端防伪字段及操作编号");
+                var upload = parts["package"];
+                Check(await parts["minimumManagerVersion"].ReadAsStringAsync(ct) == (expectedMinimum ?? requestedMinimum) &&
+                      upload.Headers.ContentType?.MediaType == "application/zip" &&
+                      upload.Headers.ContentDisposition!.FileName!.Trim('"') == "package.zip" &&
+                      (await upload.ReadAsByteArrayAsync(ct)).AsSpan().SequenceEqual(zipBytes),
+                    "原生投稿最低版本正确，multipart 上传的 ZIP 与原件逐字节一致");
+                return Redirect("/market/submissions/987");
+            }
             var content = await request.Content!.ReadAsStringAsync(ct);
             if (path.EndsWith("/like", StringComparison.Ordinal))
             {
@@ -61,14 +76,6 @@ internal static partial class Program
             }
             Check(content.Contains(TestToken, StringComparison.Ordinal) && content.Contains(TestRequest, StringComparison.Ordinal),
                 "Multipart 表单保留服务端防伪字段及操作编号");
-            if (path == "/market/submit")
-            {
-                Check(content.Contains("minimumManagerVersion", StringComparison.Ordinal) &&
-                      content.Contains(expectedMinimum ?? requestedMinimum, StringComparison.Ordinal) &&
-                      content.Contains("application/zip", StringComparison.Ordinal),
-                    "投稿打包内容、原生最小版本字段及最低兼容版本");
-                return Redirect("/market/submissions/987");
-            }
             Check(path == "/market/feedback" && content.Contains("attachment", StringComparison.Ordinal) &&
                   content.Contains("diagnostics.txt", StringComparison.Ordinal) &&
                   content.Contains("isolated feedback", StringComparison.Ordinal), "反馈保留附件和正文");

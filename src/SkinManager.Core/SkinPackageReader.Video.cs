@@ -74,6 +74,32 @@ public static partial class SkinPackageReader
         return ((int)width, (int)height);
     }
 
+    // Only inspect the track table. The market validates codecs and produces preview clips.
+    public static bool HasEmbeddedAudio(string path, ReadOnlySpan<byte> bytes)
+    {
+        if (path.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase))
+        {
+            var movie = FindMp4Box(bytes, "moov"u8);
+            while (!movie.IsEmpty)
+            {
+                var track = ReadMp4Box(ref movie, out var type);
+                if (!type.SequenceEqual("trak"u8)) continue;
+                var handler = FindMp4Box(FindMp4Box(track, "mdia"u8), "hdlr"u8);
+                if (handler.Length >= 12 && handler[8..12].SequenceEqual("soun"u8)) return true;
+            }
+        }
+        else if (path.EndsWith(".webm", StringComparison.OrdinalIgnoreCase))
+        {
+            var tracks = FindEbmlElement(FindEbmlElement(bytes, 0x18538067), 0x1654AE6B);
+            while (!tracks.IsEmpty)
+            {
+                var track = ReadEbmlElement(ref tracks, out var id);
+                if (id == 0xAE && ReadEbmlUInt(FindEbmlElement(track, 0x83)) == 2) return true;
+            }
+        }
+        return false;
+    }
+
     private static (ulong Width, ulong Height) ReadMp4(ReadOnlySpan<byte> data)
     {
         var fileType = ReadMp4Box(ref data, out var type);

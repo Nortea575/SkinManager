@@ -3,5 +3,5 @@
   "打包投稿到皮肤市场…": "Submit to Skin Market…",
   "从本地投稿": "Submit local skin",
   "从皮肤库选择皮肤，打包后填入投稿表单": "Choose a local skin and attach its ZIP to the submission form",
-  "已为「{0}」打包，请核对表单后提交。": "Attached the ZIP for “{0}”. Review the form before submitting."
+  "已为「{0}」打包。核对表单并点击提交后才会上传。": "Attached the ZIP for “{0}”. Review the form and click Submit to upload."
 }

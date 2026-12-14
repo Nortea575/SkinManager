@@ -11,10 +11,13 @@ namespace SkinManager.Market;
 
 public sealed partial class SkinMarketClient : IDisposable
 {
-    public const long MaxDownloadBytes = 64L * 1024 * 1024;
+    public const long MaxDownloadBytes = SkinPackageReader.MaxArchiveBytes;
     public const int MaxThumbnailBytes = 4 * 1024 * 1024;
     public const string GifMinimumManagerVersion = "1.1.4";
     public const string SkinV2MinimumManagerVersion = "1.1.6";
+    public const string VideoMinimumManagerVersion = "2.4.0";
+    public const string EmbeddedAudioMinimumManagerVersion = "3.0.0";
+    public const string SeparateAudioMinimumManagerVersion = "3.1.0";
     private const int MaxCatalogBytes = 1024 * 1024;
     public static Uri SiteOrigin { get; } = new("https://ancimen.top/");
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(20);
@@ -386,11 +389,17 @@ public sealed partial class SkinMarketClient : IDisposable
     internal static string MinimumManagerVersionForPackage(
         string minimumVersionText, IEnumerable<string> packagePaths, int formatVersion = 1)
     {
-        var minimum = formatVersion == 2
-            ? SkinV2MinimumManagerVersion
-            : packagePaths.Any(path => Path.GetExtension(path).Equals(".gif", StringComparison.OrdinalIgnoreCase))
-                ? GifMinimumManagerVersion
-                : null;
+        string? minimum = formatVersion == 2 ? SkinV2MinimumManagerVersion : null;
+        foreach (var path in packagePaths)
+        {
+            if (path.EndsWith(SkinDraft.VideoAudioSuffix, StringComparison.OrdinalIgnoreCase))
+            {
+                minimum = SeparateAudioMinimumManagerVersion;
+                break;
+            }
+            if (SkinPackageReader.IsSupportedVideoPath(path)) minimum = VideoMinimumManagerVersion;
+            else if (minimum is null && path.EndsWith(".gif", StringComparison.OrdinalIgnoreCase)) minimum = GifMinimumManagerVersion;
+        }
         if (minimum is null ||
             Version.TryParse(minimumVersionText, out var declaredVersion) && declaredVersion >= Version.Parse(minimum))
         {
@@ -400,18 +409,23 @@ public sealed partial class SkinMarketClient : IDisposable
         return minimum;
     }
 
+    public static string MinimumManagerVersionForPackage(string minimumVersionText, SkinPackage package)
+    {
+        var minimum = MinimumManagerVersionForPackage(minimumVersionText, package.Files.Keys, package.Definition.FormatVersion);
+        if (Version.TryParse(minimum, out var declared) && declared >= Version.Parse(EmbeddedAudioMinimumManagerVersion))
+            return minimum;
+        var hasAudio = package.BackgroundPaths.Any(path => SkinPackageReader.IsSupportedVideoPath(path) &&
+            SkinPackageReader.HasEmbeddedAudio(path, package.Files[path]));
+        return hasAudio ? EmbeddedAudioMinimumManagerVersion : minimum;
+    }
+
     public static bool HasSubmissionBackground(SkinPackage package) => SubmissionBackgroundIssue(package) is null;
 
     public static string? SubmissionBackgroundIssue(SkinPackage package)
     {
-        if (package.Files.Keys.Any(SkinPackageReader.IsSupportedVideoPath))
-            return "市场暂不接受含视频的皮肤包。";
-
-        var hasImage = package.ImagePath is not null ||
-            package.Definition.FormatVersion == 2 &&
-            package.Definition.Variants.Values.Concat(package.Definition.Scenes.Values)
-                .Any(patch => patch.Background?.Properties.ContainsKey("image") == true);
-        return hasImage ? null : "市场投稿需要背景图片。";
+        if (package.Files.Keys.Any(path => SkinPackageReader.IsSupportedVideoPath(path) && !package.BackgroundPaths.Contains(path)))
+            return "皮肤包含未用于任何外观或场景的视频，请移除后重新打包。";
+        return package.BackgroundPaths.Count == 0 ? "市场投稿需要背景图片或视频。" : null;
     }
 
     public void Dispose()

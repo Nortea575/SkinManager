@@ -54,7 +54,6 @@
   "网站没有打开投稿表单。": "The website did not open the submission form.",
   "网站投稿表单没有皮肤 ZIP 选取框。": "The submission form is missing its skin ZIP file field.",
   "皮肤市场需要 WebView2 账号配置。": "The skin market needs a WebView2 account profile.",
-  "市场投稿需要在整体范围添加背景图片。": "Market submissions require a background image in the overall scope.",
   "创作明暗": "Creation appearance",
   "纯色背景": "Solid color background",
   "从色板选择背景色": "Choose a background color",
@@ -627,5 +626,5 @@
   "市场页面没有返回有效的表单验证信息。": "The market did not provide valid form verification.",
   "市场没有返回有效的点赞状态。": "The market did not provide a valid like status.",
   "市场没有返回有效的提交确认。": "The market did not confirm the submission.",
-  "市场暂不接受含视频的皮肤包。": "The market does not yet accept skins with video files."
+  "皮肤包含未用于任何外观或场景的视频，请移除后重新打包。": "Remove videos that are not used by any appearance or scene, then package the skin again."
 }

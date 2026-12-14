@@ -4,7 +4,7 @@
   "背景素材为空或超过单文件大小上限（32 MB）。": "The background file is empty or exceeds the 32 MB limit.",
   "背景素材名称必须是单个包内文件名。": "The background asset must have a single filename inside the package.",
   "背景素材只支持 PNG、JPG、JPEG、GIF、MP4 或 WebM。": "Choose a PNG, JPG, JPEG, GIF, MP4, or WebM background.",
-  "皮肤包只能包含 skin.json 和 PNG、JPG、JPEG、GIF、MP4、WebM 素材。": "A skin package can contain only skin.json and PNG, JPG, JPEG, GIF, MP4, or WebM files.",
+  "皮肤包仅支持 skin.json、PNG、JPG、JPEG、GIF、MP4、WebM 和与视频同名的 .audio.m4a 音轨。": "Skin packages support only skin.json, PNG, JPG, JPEG, GIF, MP4, WebM and matching .audio.m4a soundtracks.",
   "皮肤包缺少背景素材“{0}”。": "The skin package is missing the background file “{0}”.",
   "视频文件必须是 MP4 或 WebM。": "The video must be an MP4 or WebM file.",
   "视频尺寸无效或过大。": "The video dimensions are invalid or too large.",
