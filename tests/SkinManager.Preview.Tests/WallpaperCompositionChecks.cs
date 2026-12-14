@@ -14,7 +14,7 @@ namespace SkinManager.Preview.Tests;
 internal static class WallpaperCompositionChecks
 {
     internal static async Task RunAsync(string root, string backend, string projectJson, string destination,
-        bool audio, bool highLoad)
+        bool audio, bool highLoad, bool separateAudio)
     {
         var engine = Enum.Parse<WallpaperRenderEngine>(backend);
         var native = engine != WallpaperRenderEngine.WebWallGL;
@@ -24,7 +24,8 @@ internal static class WallpaperCompositionChecks
         AppThemeService.SetMode(AppThemeMode.Night);
         AppThemeService.SetMenuLayout(AppMenuLayout.MultiMenu);
         AppLocalization.SetLanguage(AppLanguage.SimplifiedChinese);
-        var project = WallpaperScanner.LoadProject(projectJson);
+        var project = WallpaperScanner.LoadVisibleProject(projectJson, default)
+            ?? throw new InvalidDataException("Composition checks require a project explicitly rated Everyone.");
         var sourceHash = WallpaperConverter.CompositionHash(project, default);
         var evidence = new List<object>();
         foreach (var motion in new[] { false, true })
@@ -57,6 +58,7 @@ internal static class WallpaperCompositionChecks
                     "A scan must not execute projects or select an asset");
                 window.EnginePicker.SelectedIndex = (int)engine;
                 var stress = highLoad && motion;
+                var song = separateAudio && motion;
                 window.CanvasPicker.SelectedIndex = stress ? 5 : 3;
                 window.OutputPicker.SelectedIndex = motion ? 1 : 0;
                 window.SecondsInput.Text = stress ? "0.5" : "2";
@@ -70,6 +72,23 @@ internal static class WallpaperCompositionChecks
                     window.IncludeSound.IsChecked = true;
                     window.IncludeSound.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
                     Assert(row.IncludeAudio && window.AudioOptions.IsVisible, "Missing audio options");
+                    if (song)
+                    {
+                        window.SeparateSound.IsChecked = true;
+                        window.SeparateSound.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+                        Assert(row.SeparateAudio, "The complete track was not selected");
+                    }
+                }
+                if (separateAudio && project.Type == "scene")
+                {
+                    window.LayerPicker.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    await WaitAsync(() => window.OwnedWindows.OfType<WallpaperLayersWindow>().Any());
+                    var picker = window.OwnedWindows.OfType<WallpaperLayersWindow>().Single();
+                    var hasClocks = picker.SelectClocks.IsEnabled;
+                    if (hasClocks) picker.SelectClocks.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    picker.Confirm.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    await WaitAsync(() => !window.IsBusy);
+                    Assert(!hasClocks || row.HiddenLayers is not null, "Clock filter was lost");
                 }
                 Assert(window.ComposeButton.IsEnabled, window.RenderNotice.Text);
                 if (native)
@@ -112,7 +131,7 @@ internal static class WallpaperCompositionChecks
                 if (motion)
                 {
                     var track = await WallpaperMediaService.ProbeAsync(output.Path, default);
-                    Assert(track.HasAudio == audio && track.Width == (stress ? 3840 : 960) &&
+                    Assert(track.HasAudio == (audio && !song) && track.Width == (stress ? 3840 : 960) &&
                         track.Height == (stress ? 2160 : 540) && output.OutputFrames == 60,
                         "Wrong audio, resolution or frame count");
                     await WaitAsync(() => window.Video.IsVisible && window.Video.CoreWebView2 != null);
@@ -143,9 +162,15 @@ internal static class WallpaperCompositionChecks
                 Assert(package.Id == id && Convert.ToHexString(SHA256.HashData(package.ImageBytes!)) == output.MediaHash,
                     "Saved media differs from the preview");
                 using var zip = ZipFile.OpenRead(archive);
-                Assert(zip.Entries.Count == (motion ? 3 : 2) && zip.Entries.All(entry => entry.FullName == "skin.json" ||
-                    entry.FullName == package.ImagePath || motion && entry.FullName == package.ImagePath + SkinDraft.VideoCoverSuffix),
+                var songPath = package.ImagePath + SkinDraft.VideoAudioSuffix;
+                Assert(zip.Entries.Count == (song ? 4 : motion ? 3 : 2) && zip.Entries.All(entry => entry.FullName == "skin.json" ||
+                    entry.FullName == package.ImagePath || motion && entry.FullName == package.ImagePath + SkinDraft.VideoCoverSuffix ||
+                    song && entry.FullName == songPath),
                     "Unexpected exported project data");
+                if (song)
+                    Assert(Convert.ToHexString(SHA256.HashData(package.Files[songPath])) == output.SoundtrackHash,
+                        "The exported soundtrack differs from the rendered track");
+                Assert(output.Settings.HiddenLayers == row.HiddenLayers, "Layer filter changed during render");
                 Assert(package.SupportsAppearance(SkinAppearance.Light) && package.SupportsAppearance(SkinAppearance.Dark),
                     "Expected a light and dark appearance");
                 evidence.Add(new { name, project.Type, output.MediaHash, output.Settings, output.Samples, output.OutputFrames,
@@ -163,6 +188,8 @@ internal static class WallpaperCompositionChecks
                     Assert(reselect.ModePicker.SelectedIndex == 0 && reselect.EnginePicker.SelectedIndex == (int)output.Settings.Engine &&
                         reselect.OutputPicker.SelectedIndex == (motion ? 1 : 0) && reselect.CanvasPicker.SelectedIndex == (stress ? 5 : 3) &&
                         reselect.IncludeSound.IsChecked == (audio && motion) && reselect.ComposeRate.SelectedIndex == (stress ? 5 : 0) &&
+                        reselect.SeparateSound.IsChecked == song &&
+                        ((WallpaperImportWindow.ProjectRow)reselect.ProjectList.SelectedItem).HiddenLayers == output.Settings.HiddenLayers &&
                         (!stress || reselect.Soundtrack.Text == "loop.mp4") &&
                         !reselect.EditButton.IsEnabled && reselect.ComparePrevious.IsVisible,
                         "Reconversion failed to restore the recipe or exposed an unconfirmed replacement");

@@ -28,7 +28,8 @@ internal static class WallpaperProjectChecks
         Write("bad-string", """{"type":"web","title":"\uD800","file":"index.html"}""");
         Write("bad-file", """{"type":"scene","title":"Bad file","file":{}}""");
         Write("bad-root", "[]");
-        var result = WallpaperScanner.Scan([root, root, Path.Combine(workshop, "."), local]);
+        var withUnrated = new WallpaperScanScope(Unrated: true);
+        var result = WallpaperScanner.Scan([root, root, Path.Combine(workshop, "."), local], scope: withUnrated);
         Check(result.Projects.Count == 7 && result.SkippedCount == 4,
             "Scan counts unreadable manifests separately from unrelated projects and editor assets.");
         Check(result.Projects.Select(x => x.Type).Order().SequenceEqual(["application", "scene", "scene", "scene", "unknown", "video", "web"]),
@@ -60,13 +61,13 @@ internal static class WallpaperProjectChecks
         var store = new WallpaperCatalogStore(catalogPath);
         Check(store.Load().Count == 0, "First run has no recognized wallpapers.");
         store.Save(result.Projects);
-        Check(new WallpaperCatalogStore(catalogPath).Load().SequenceEqual(result.Projects),
-            "All metadata survives a restart without reading locked project files.");
+        Check(new WallpaperCatalogStore(catalogPath).Load().Count == 0 && WallpaperScanner.Scan([root]).Projects.Count == 0,
+            "Unrated projects are neither retained nor shown by default.");
         var foldersPath = Path.Combine(testRoot, "catalog", "wallpaper-folders.json");
         var folders = new SkinFolderStore(foldersPath);
         var favorites = folders.Create("收藏");
         folders.MoveSkin(sky.Id, favorites.Id);
-        Write("workshop/content/431960/8383", """{"title":"Sky 2","file":"scene.json"}""");
+        Write("workshop/content/431960/8383", """{"title":"Sky 2","file":"scene.json","contentrating":"Everyone"}""");
         var refreshed = WallpaperScanner.Scan([workshop]).Projects.Single();
         Check(refreshed.Id == sky.Id && refreshed.Title == "Sky 2" &&
               new SkinFolderStore(foldersPath).FolderFor(refreshed.Id) == favorites.Id,
@@ -74,11 +75,26 @@ internal static class WallpaperProjectChecks
 
         var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
         File.WriteAllText(catalogPath, JsonSerializer.Serialize(new[] { sky with { PreviewPath = Path.Combine(root, "outside.png") } }, options));
-        Check(store.Load().Single().PreviewPath is null, "The catalog revalidates preview locations.");
-        store.Save([sky]);
+        Check(store.Load().Single() == refreshed, "The catalog obtains fresh metadata even from an older index.");
+        store.Save([refreshed]);
         File.Delete(Path.Combine(workshop, "project.json"));
-        Check(store.Load().Single() == (sky with { PreviewPath = null }),
-            "A removed project keeps its last known metadata without opening a stale cover.");
+        Check(store.Load().Count == 0, "A removed project cannot be reclassified and must not expose its cached title.");
+        var ratings = Path.Combine(root, "ratings");
+        Write("ratings/a", """{"title":"Public","type":"web","ContentRating":"everyone"}""");
+        Write("ratings/b", """{"title":"Limited","type":"scene","contentrating":"Questionable"}""");
+        Write("ratings/c", """{"title":"Private","type":"scene","contentrating":"Mature"}""");
+        Write("ratings/c/nested", """{"title":"Nested","type":"web","contentrating":"Everyone"}""");
+        Write("ratings/d", """{"title":"Unknown","type":"scene"}""");
+        Write("ratings/e", """{"title":"Duplicate","type":"video","contentrating":"Mature","ContentRating":"Everyone"}""");
+        Check(WallpaperScanner.Scan([ratings]).Projects.Single().Title == "Public" &&
+              WallpaperScanner.Scan([ratings], scope: withUnrated).Projects.Count == 2 &&
+              WallpaperScanner.Scan([ratings], scope: new(Restricted: true)).Projects.Count == 4,
+            "Explicit Everyone only, independent session opt-ins and no traversal through filtered projects.");
+        var allowed = WallpaperScanner.Scan([ratings]).Projects.Single();
+        store.Save([allowed]);
+        Write("ratings/a", """{"title":"New title","type":"web","contentrating":"Mature"}""");
+        Check(store.Load().Count == 0 && !File.ReadAllText(catalogPath).Contains("Public"),
+            "Changing a rating removes the cached project before any title or preview can be displayed.");
         File.WriteAllText(catalogPath, JsonSerializer.Serialize(new[] { sky with { ProjectPath = @"\\host\share\project.json" } }, options));
         try
         {

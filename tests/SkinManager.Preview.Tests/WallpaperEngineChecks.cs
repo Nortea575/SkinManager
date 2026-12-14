@@ -26,7 +26,7 @@ internal static class WallpaperEngineChecks
             File.Copy(Path.Combine(AppContext.BaseDirectory, "fixtures", "videos", "loop.mp4"), Path.Combine(folder, "clip.mp4"));
             File.WriteAllBytes(Path.Combine(folder, "project.json"), JsonSerializer.SerializeToUtf8Bytes(new
             {
-                title = name, type = "video", file = "clip.mp4", preview = "poster.png",
+                title = name, type = "video", file = "clip.mp4", preview = "poster.png", contentrating = "Everyone",
                 workshopid = "990000123", author = name == "Moonlight" ? "Nova" : "Dawn"
             }));
         }

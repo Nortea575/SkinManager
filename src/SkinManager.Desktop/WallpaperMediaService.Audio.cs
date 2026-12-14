@@ -10,7 +10,7 @@ internal static partial class WallpaperMediaService
     private const string AudioFormats = Formats + ",mp3,wav,aac,flac";
     private const int AudioBitRate = 128_000;
 
-    private static async Task<double?> AudioDurationAsync(string file, CancellationToken token)
+    internal static async Task<double?> AudioDurationAsync(string file, CancellationToken token)
     {
         var json = await RunAsync("ffprobe.exe", [
             "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", AudioFormats,
@@ -60,8 +60,9 @@ internal static partial class WallpaperMediaService
         return selected ?? throw new InvalidDataException(AppLocalization.Get("网页项目没有本地音轨，请选择配乐或关闭声音。"));
     }
 
-    // The first input is always the video. Extra inputs are local media files only.
-    private static async Task<string[]> AudioArgumentsAsync(WallpaperVideoOptions clip, string input, CancellationToken token,
+    // The video encoder consumes the returned arguments. A whole song is encoded separately.
+    private static async Task<string[]> PrepareAudioAsync(WallpaperVideoOptions clip, string input, string videoOutput,
+        CancellationToken token,
         int? warmupMs = null, PreparedWallpaperScene? scene = null)
     {
         if (!clip.IncludeAudio) return ["-map", "0:v:0", "-an"];
@@ -77,9 +78,10 @@ internal static partial class WallpaperMediaService
         }
         else if (warmupMs == null)
         {
-            // Transcoding an existing file already seeks both streams through its input -ss.
-            if (await AudioDurationAsync(input, token).ConfigureAwait(false) is null)
+            if (await AudioDurationAsync(input, token).ConfigureAwait(false) is not { } length)
                 throw new InvalidDataException(AppLocalization.Get("原视频没有音轨，请选择配乐或关闭声音。"));
+            // In embedded mode the video input already seeks both streams through -ss.
+            if (clip.SeparateAudio) tracks.Add((input, 1, length));
         }
         else if (scene == null)
         {
@@ -115,17 +117,23 @@ internal static partial class WallpaperMediaService
             }
         }
         var filters = new List<string>();
+        var longest = 0d;
+        var firstTrack = clip.SeparateAudio ? 0 : 1;
         for (var i = 0; i < tracks.Count; i++)
         {
             var (path, volume, probed) = tracks[i];
             var length = probed ?? await AudioDurationAsync(path, token).ConfigureAwait(false)
                 ?? throw new InvalidDataException(AppLocalization.Get("所选文件没有音轨，请更换配乐。"));
-            args.AddRange(["-protocol_whitelist", "file", "-format_whitelist", AudioFormats, "-vn",
-                "-stream_loop", "-1", "-ss", (offset % length).ToString("0.######", CultureInfo.InvariantCulture), "-i", path]);
+            longest = Math.Max(longest, length);
+            args.AddRange(["-protocol_whitelist", "file", "-format_whitelist", AudioFormats, "-vn"]);
+            if (!clip.SeparateAudio || tracks.Count > 1) args.AddRange(["-stream_loop", "-1"]);
+            if (!clip.SeparateAudio)
+                args.AddRange(["-ss", (offset % length).ToString("0.######", CultureInfo.InvariantCulture)]);
+            args.AddRange(["-i", path]);
             // Reset discontinuous demuxer timestamps when a seeked soundtrack wraps.
-            filters.Add(FormattableString.Invariant($"[{i + 1}:a:0]asetpts=N/SR/TB,volume={volume:0.########}[a{i}]"));
+            filters.Add(FormattableString.Invariant($"[{i + firstTrack}:a:0]asetpts=N/SR/TB,volume={volume:0.########}[a{i}]"));
         }
-        args.AddRange(["-map", "0:v:0"]);
+        if (clip.EmbedAudio) args.AddRange(["-map", "0:v:0"]);
         if (tracks.Count == 0) args.AddRange(["-map", "0:a:0"]);
         else
         {
@@ -138,6 +146,19 @@ internal static partial class WallpaperMediaService
         }
         args.AddRange(["-c:a", "aac", "-ac", "2", "-ar", "48000", "-b:a", AudioBitRate.ToString(CultureInfo.InvariantCulture),
             "-map_metadata:s:a", "-1"]);
-        return args.ToArray();
+        if (clip.EmbedAudio) return args.ToArray();
+
+        // One file plays to its natural end. Shorter ambient layers repeat for the longest layer.
+        if (tracks.Count > 1) args.AddRange(["-t", longest.ToString("0.######", CultureInfo.InvariantCulture)]);
+        var song = videoOutput + SkinDraft.VideoAudioSuffix;
+        await RunAsync("ffmpeg.exe", [
+            "-nostdin", "-hide_banner", "-loglevel", "error", "-xerror", .. args,
+            "-vn", "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1",
+            "-fs", (SkinPackageReader.MaxSingleFileBytes + 1).ToString(CultureInfo.InvariantCulture),
+            "-movflags", "+faststart", "-n", song
+        ], null, token).ConfigureAwait(false);
+        if (new FileInfo(song).Length > SkinPackageReader.MaxSingleFileBytes)
+            throw new InvalidDataException(AppLocalization.Get("整曲音轨超过 32 MiB，请更换配乐或关闭整曲独立循环。"));
+        return ["-map", "0:v:0", "-an"];
     }
 }

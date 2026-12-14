@@ -1,0 +1,51 @@
+<Window x:Class="SkinManager.Desktop.WallpaperLayersWindow" x:ClassModifier="internal"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:SkinManager.Desktop"
+        Title="{local:Loc '选择图层'}" Width="550" Height="560" MinWidth="400" MinHeight="380"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" Background="{DynamicResource WindowSurface}"
+        FontFamily="{StaticResource KlayBodyFont}" Foreground="{DynamicResource PrimaryText}">
+    <Grid Margin="20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <TextBlock Text="{local:Loc '勾选要隐藏的图层'}" FontSize="19" Style="{StaticResource PageTitle}"/>
+        <TextBlock Grid.Row="1" Text="{local:Loc '只修改合成副本。时钟按名称或文字脚本推测，嵌入图片或脚本中的内容可能无法单独隐藏。'}"
+                   Foreground="{DynamicResource SecondaryText}" TextWrapping="Wrap" Margin="0,6,0,12"/>
+        <DockPanel Grid.Row="2" Margin="0,0,0,10">
+            <Button x:Name="SelectClocks" DockPanel.Dock="Right" Margin="8,0,0,0"
+                    Content="{local:Loc '勾选时钟'}" Click="SelectClocks_Click"/>
+            <Grid>
+                <TextBox x:Name="Search" TextChanged="Filter_Changed" AutomationProperties.Name="{local:Loc '搜索图层名称或类型'}"/>
+                <TextBlock x:Name="Hint" Text="{local:Loc '搜索图层名称或类型'}" IsHitTestVisible="False"
+                           Margin="10,0" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryText}"/>
+            </Grid>
+        </DockPanel>
+        <ListBox x:Name="Layers" Grid.Row="3" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                 ScrollViewer.VerticalScrollBarVisibility="Auto" VirtualizingPanel.VirtualizationMode="Recycling"
+                 Background="{DynamicResource PanelSurface}" BorderBrush="{DynamicResource Line}"
+                 HorizontalContentAlignment="Stretch" AutomationProperties.Name="{local:Loc '场景图层'}">
+            <ListBox.ItemTemplate>
+                <DataTemplate>
+                    <CheckBox IsChecked="{Binding Hidden, Mode=TwoWay}" Click="Selection_Click" Padding="6,4"
+                              ToolTip="{Binding Title}" IsEnabled="{Binding Layer.Visible}">
+                        <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis"/>
+                    </CheckBox>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+        <DockPanel Grid.Row="4" Margin="0,14,0,0">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                <Button Content="{local:Loc '取消'}" IsCancel="True" MinWidth="70" Margin="0,0,8,0"/>
+                <Button x:Name="Confirm" Content="{local:Loc '确定'}" Style="{StaticResource PrimaryButton}"
+                        Click="Confirm_Click" MinWidth="70"/>
+            </StackPanel>
+            <Button DockPanel.Dock="Left" Content="{local:Loc '清空勾选'}" Click="Clear_Click" Margin="0,0,10,0"/>
+            <TextBlock x:Name="Count" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryText}"/>
+        </DockPanel>
+    </Grid>
+</Window>

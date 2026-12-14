@@ -48,6 +48,8 @@ internal static class WallpaperCompositionChecks
             new WallpaperVideoOptions(2, 0), EngineVersion: "3.2.0", ContentHash: hash, Diagnostics: "clock");
         var (draft, source) = WallpaperConverter.CreateComposition(web, image, png, SkinAppearance.Light);
         var package = draft.BuildPackage();
+        Check(SkinResolver.Resolve(package, SkinAppearance.Light, SkinScene.Home).Background?.Fit == "cover",
+            "Composed stills must fill a larger target window.");
         Check(source is { ConversionMode: "compose-image", ConversionVersion: 2, AssetPath: null } &&
               source.SkinId == package.Id && !WallpaperConverter.HasChanged(source) &&
               package.Definition.FormatVersion == 2 && package.ImagePath!.EndsWith(".png") &&

@@ -18,6 +18,21 @@ public static partial class SkinPackageReader
         if (scale == 0 || duration == 0 || duration > 600UL * scale ||
             Math.Abs((double)duration / scale - expected) > 1d / clip.FrameRate + .001)
             throw new InvalidDataException(AppLocalization.Get("合成视频时长与所选片段不符。"));
+        if (HasAacTrack(movie, audioOnly: false) != clip.EmbedAudio)
+            throw new InvalidDataException(AppLocalization.Get("合成视频的音轨与所选声音设置不符。"));
+        return size;
+    }
+
+    internal static void ValidateSoundtrack(ReadOnlySpan<byte> data)
+    {
+        var fileType = ReadMp4Box(ref data, out var type);
+        if (!type.SequenceEqual("ftyp"u8) || fileType.Length < 8 || !fileType[..4].SequenceEqual("M4A "u8) ||
+            FindMp4Box(data, "mdat"u8).IsEmpty || !HasAacTrack(FindMp4Box(data, "moov"u8), audioOnly: true))
+            throw new InvalidDataException(AppLocalization.Get("独立音轨需要有效的 M4A 文件和单条 AAC 音轨。"));
+    }
+
+    private static bool HasAacTrack(ReadOnlySpan<byte> movie, bool audioOnly)
+    {
         var hasAudio = false;
         while (!movie.IsEmpty)
         {
@@ -25,7 +40,11 @@ public static partial class SkinPackageReader
             if (!type.SequenceEqual("trak"u8)) continue;
             var media = FindMp4Box(track, "mdia"u8);
             var handler = FindMp4Box(media, "hdlr"u8);
-            if (handler.Length < 12 || !handler[8..12].SequenceEqual("soun"u8)) continue;
+            if (handler.Length < 12 || !handler[8..12].SequenceEqual("soun"u8))
+            {
+                if (audioOnly) return false;
+                continue;
+            }
             var table = FindMp4Box(FindMp4Box(media, "minf"u8), "stbl"u8);
             var descriptions = FindMp4Box(table, "stsd"u8);
             var sizes = FindMp4Box(table, "stsz"u8);
@@ -35,9 +54,7 @@ public static partial class SkinPackageReader
                 throw new InvalidDataException(AppLocalization.Get("合成视频应包含一条有效的 AAC 音轨。"));
             hasAudio = true;
         }
-        if (hasAudio != clip.IncludeAudio)
-            throw new InvalidDataException(AppLocalization.Get("合成视频的音轨与所选声音设置不符。"));
-        return size;
+        return hasAudio;
     }
 
     public static (int Width, int Height) ReadVideoInfo(string path, ReadOnlySpan<byte> bytes)

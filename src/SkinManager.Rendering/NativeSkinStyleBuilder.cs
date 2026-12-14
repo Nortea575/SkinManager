@@ -26,7 +26,8 @@ public sealed record NativeBackgroundStyle(
     double? Opacity,
     string? OverlayColor,
     double? OverlayOpacity,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool IsVideo = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool IsVideo = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? AudioUrl = null);
 
 public sealed record NativeCaptionBackgroundPlan(
     string? ForLightSymbols,

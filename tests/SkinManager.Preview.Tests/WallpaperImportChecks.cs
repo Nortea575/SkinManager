@@ -35,7 +35,7 @@ internal static class WallpaperImportChecks
             var dir = Directory.CreateDirectory(Path.Combine(projects, title)).FullName;
             File.WriteAllBytes(Path.Combine(dir, "project.json"), JsonSerializer.SerializeToUtf8Bytes(new
             {
-                title, type, file, workshopid = id, preview = "poster.png"
+                title, type, file, workshopid = id, preview = "poster.png", contentrating = "Everyone"
             }));
             poster.ExtractToFile(Path.Combine(dir, "poster.png"));
             if (type == "video" && title != "Cloud") File.Copy(fixture, Path.Combine(dir, file));
@@ -60,13 +60,16 @@ internal static class WallpaperImportChecks
         var window = CreateWindow();
         try
         {
+            await CheckPrivacyAndLayersAsync(root, captures);
             window.Show();
             await WaitAsync(() => window.IsLoaded && !window.IsBusy && window.StatusMessage.Text.Length > 0);
             Require(window.EmptyPanel.IsVisible && !window.ImportButton.IsEnabled, "首次打开不自动扫描或导入");
             await window.ScanAsync([projects]);
             Require(window.ProjectList.Items.Count == 6 && window.ImportButton.IsEnabled, "扫描并展示六个项目");
             var rows = window.ProjectList.Items.Cast<WallpaperImportWindow.ProjectRow>().ToArray();
-            await WaitAsync(() => window.Video.CoreWebView2 is not null && rows[0].Duration > 0);
+            await WaitAsync(() => window.Video.CoreWebView2 is not null && rows[0].Duration > 0 ||
+                window.Video.Visibility == Visibility.Collapsed && window.PreviewHint.Text.Length > 0);
+            Require(rows[0].Duration > 0, "视频预览没有返回时长。" + window.PreviewHint.Text);
             var playback = await window.Video.ExecuteScriptAsync(
                 "(()=>{const v=document.querySelector('video');return v && v.muted && v.controls && v.videoWidth>0;})()");
             Require(playback == "true", "本地视频可预览且带静音播放控件");
@@ -94,6 +97,17 @@ internal static class WallpaperImportChecks
                 Require(loop == "true" && window.ClipSettings.IsVisible && window.Estimate.Text.Contains("0.6"),
                     "截取区间、暂停和片段循环回到起点");
                 await Program.SaveManagerWindowScreenshotAsync(window, window.Video, Path.Combine(captures, "import-video-zh.png"));
+                window.IncludeSound.IsChecked = true;
+                window.IncludeSound.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+                window.SeparateSound.IsChecked = true;
+                window.SeparateSound.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+                Require(rows[0].SeparateAudio && window.SeparateSound.IsVisible && window.SoundNote.Text.Contains("3.1.0"),
+                    "整曲循环选项和兼容性提示");
+                await window.Dispatcher.InvokeAsync(window.UpdateLayout, DispatcherPriority.ApplicationIdle);
+                await Program.SaveManagerWindowScreenshotAsync(window, window.Video, Path.Combine(captures, "import-song-zh.png"));
+                window.IncludeSound.IsChecked = false;
+                window.IncludeSound.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+                Require(!window.SeparateSound.IsVisible, "关闭音频后隐藏整曲循环");
                 window.Transcode.IsChecked = false;
                 window.Transcode.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
             }
@@ -102,6 +116,9 @@ internal static class WallpaperImportChecks
                 "网页保留全部提取项，默认不运行项目");
             Require(window.ComposeControls.IsVisible && !window.AssetPicker.IsVisible && window.TrustProject.IsChecked == true &&
                     rows[1].Render is null && window.ModePicker.SelectedIndex == 0, "打开时默认勾选信任，未点击合成时仍不执行项目");
+            await WaitAsync(() => window.Still.Source is not null);
+            Require(window.MediaLine.Text.Contains("原项目预览") && rows[1].Render is null &&
+                    !window.LayerPicker.IsVisible, "网页直接显示项目预览，无需执行项目或选择图层");
             window.TrustProject.IsChecked = false;
             window.TrustProject.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
             Require(!window.ComposeButton.IsEnabled, "取消信任后禁止合成");
@@ -194,12 +211,13 @@ internal static class WallpaperImportChecks
                     results.Count == 4, "重转选中上次显式选择的素材，仅返回编辑草稿");
             window = CreateWindow(results[0].Source with
             {
-                VideoOptions = new WallpaperVideoOptions(.2, .6, 1280, 720, 24)
+                VideoOptions = new WallpaperVideoOptions(.2, .6, 1280, 720, 24, IncludeAudio: true, SeparateAudio: true)
             });
             window.Show();
             await WaitAsync(() => !window.IsBusy && window.ClipSettings.IsVisible);
             Require(window.StartInput.Text == "0.2" && window.EndInput.Text == "0.8" &&
-                    window.Resolution.SelectedIndex == 1 && window.FrameRate.SelectedIndex == 1,
+                    window.Resolution.SelectedIndex == 1 && window.FrameRate.SelectedIndex == 1 &&
+                    window.IncludeSound.IsChecked == true && window.SeparateSound.IsChecked == true,
                 "重新转换沿用上一版本的裁剪与压缩参数");
             if (!WallpaperMediaService.CanTranscode)
             {
@@ -229,6 +247,94 @@ internal static class WallpaperImportChecks
                 WindowStartupLocation = WindowStartupLocation.Manual, Left = -2400, Top = -2400,
                 ShowInTaskbar = false, ShowActivated = false
             };
+    }
+
+    private static async Task CheckPrivacyAndLayersAsync(string root, string captures)
+    {
+        var library = Directory.CreateDirectory(Path.Combine(root, "rating-library")).FullName;
+        var projects = Directory.CreateDirectory(Path.Combine(root, "rating-projects")).FullName;
+        var sources = new SkinSourceStore(library);
+        var gif = Path.Combine(AppContext.BaseDirectory, "fixtures", "images", "transparent-animation.gif");
+        var manifest = Path.Combine(projects, "Preview", "project.json");
+        foreach (var (title, rating) in new[] { ("Preview", "Everyone"), ("Limited", "Mature"), ("Other", (string?)null) })
+        {
+            var folder = Directory.CreateDirectory(Path.Combine(projects, title)).FullName;
+            File.WriteAllBytes(Path.Combine(folder, "project.json"), JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                title, type = "scene", file = "scene.json", contentrating = rating, preview = "preview.gif"
+            }));
+            File.Copy(gif, Path.Combine(folder, "preview.gif"));
+            File.WriteAllText(Path.Combine(folder, "scene.json"), """
+                {"objects":[{"id":5,"name":"Sky","image":"sky.png"},{"id":7,"name":"Clock","text":"12:00"}]}
+                """);
+        }
+        var prior = WallpaperScanner.LoadProject(Path.Combine(projects, "Limited", "project.json"));
+        var catalog = Path.Combine(library, ".wallpaper-catalog.json");
+        File.WriteAllBytes(catalog, JsonSerializer.SerializeToUtf8Bytes(new[] { prior with { Rating = WallpaperRating.Everyone } }));
+        WallpaperImportWindow Create(WallpaperProject? initial = null) =>
+            new(library, sources, [], null, _ => throw new Exception("Unexpected import"), initial, Path.Combine(root, "rating-profile"))
+            {
+                WindowStartupLocation = WindowStartupLocation.Manual, Left = -3000, Top = -3000,
+                ShowInTaskbar = false, ShowActivated = false
+            };
+        var window = Create();
+        try
+        {
+            window.Show();
+            await WaitAsync(() => window.IsLoaded && !window.IsBusy && window.StatusMessage.Text.Length > 0);
+            Require(window.ProjectList.Items.Count == 0 && !File.ReadAllText(catalog).Contains("Limited") &&
+                window.Video.CoreWebView2 is null && window.Still.Source is null, "旧缓存及过期分级不能抢先显示项目或封面");
+            await window.ScanAsync([projects]);
+            await window.Dispatcher.InvokeAsync(window.UpdateLayout, DispatcherPriority.ApplicationIdle);
+            Require(window.ProjectList.Items.Count == 1 && window.LayerPicker.IsVisible &&
+                window.ComposeControls.IsVisible && !window.ImportButton.IsEnabled,
+                $"默认只扫描大众级，不把预览当作合成结果。{window.ProjectList.Items.Count} 项，图层 {window.LayerPicker.IsVisible}，合成 {window.ComposeControls.IsVisible}，导入 {window.ImportButton.IsEnabled}。{window.StatusMessage.Text}");
+            await WaitAsync(() => window.Video.CoreWebView2 != null && window.Video.IsVisible);
+            var loaded = false;
+            for (var i = 0; i < 80 && !loaded; i++)
+            {
+                loaded = await window.Video.ExecuteScriptAsync("document.querySelector('img')?.naturalWidth > 0") == "true";
+                if (!loaded) await Task.Delay(75);
+            }
+            Require(loaded && window.MediaLine.Text.Contains("原项目预览"), "浏览器直接加载 GIF 动图，不运行项目脚本");
+            await Program.SaveManagerWindowScreenshotAsync(window, window.Video, Path.Combine(captures, "scene-preview-zh.png"));
+            var before = File.ReadAllBytes(manifest);
+            window.LayerPicker.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await WaitAsync(() => window.OwnedWindows.OfType<WallpaperLayersWindow>().Any());
+            var picker = window.OwnedWindows.OfType<WallpaperLayersWindow>().Single();
+            picker.SelectClocks.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Task.Delay(170);
+            await Program.SaveWindowScreenshotAsync(picker, Path.Combine(captures, "layers-zh.png"));
+            picker.Confirm.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await WaitAsync(() => !window.IsBusy);
+            Require(((WallpaperImportWindow.ProjectRow)window.ProjectList.SelectedItem).HiddenLayers == "7" &&
+                File.ReadAllBytes(manifest).SequenceEqual(before), "时钟选择保存在合成设置中，原项目不变");
+            window.ScanUnrated.IsChecked = true;
+            window.ScanUnrated.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+            await WaitAsync(() => !window.IsBusy && window.ProjectList.Items.Count == 2);
+            window.ScanRestricted.IsChecked = true;
+            window.ScanRestricted.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+            await WaitAsync(() => !window.IsBusy && window.ProjectList.Items.Count == 3);
+            window.ProjectList.SelectedIndex = 0;
+            Require(window.ProjectTitle.Text == "Limited", "主动打开非大众分级后才可查看");
+            window.ScanRestricted.IsChecked = false;
+            window.ScanRestricted.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+            Require(window.ProjectTitle.Text != "Limited" && window.ProjectList.Items.Count == 2 &&
+                !File.ReadAllText(catalog).Contains("Limited"), "关闭后立即隐藏项目并清除缓存");
+        }
+        finally { window.Close(); }
+        window = Create(prior);
+        try
+        {
+            window.Show();
+            await WaitAsync(() => window.IsLoaded && !window.IsBusy && window.RevealProject.IsVisible);
+            Require(window.ProjectList.Items.Count == 0 && !window.Details.IsVisible && window.Video.CoreWebView2 is null,
+                "从旧来源重新转换仍需单次授权");
+            window.RevealProject.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await WaitAsync(() => !window.IsBusy && window.ProjectList.Items.Count == 1 && window.Video.IsVisible);
+            Require(window.ProjectTitle.Text == "Limited", "仅本次查看该项目");
+        }
+        finally { window.Close(); }
     }
 
     private static async Task CaptureAsync(WallpaperImportWindow window, string captures, string name)

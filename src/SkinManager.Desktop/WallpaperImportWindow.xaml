@@ -73,7 +73,8 @@
                         <TextBlock x:Name="SearchHint" Text="{local:Loc '搜索名称或创意工坊 ID'}" IsHitTestVisible="False"
                                    VerticalAlignment="Center" Margin="10,0" Style="{StaticResource Caption}" />
                     </Grid>
-                    <Grid Grid.Row="1" Margin="0,7,0,9">
+                    <StackPanel Grid.Row="1" Margin="0,7,0,9">
+                    <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="43*" />
                             <ColumnDefinition Width="57*" />
@@ -90,6 +91,13 @@
                         <ComboBox x:Name="StatusFilter" Grid.Column="1" SelectionChanged="Filter_Changed"
                                   AutomationProperties.Name="{local:Loc '转换状态'}" />
                     </Grid>
+                    <WrapPanel Margin="0,9,0,0">
+                        <CheckBox x:Name="ScanUnrated" Content="{local:Loc '包括未分级'}" Margin="0,0,12,0" Click="Scope_Click" />
+                        <CheckBox x:Name="ScanRestricted" Content="{local:Loc '包括非大众级'}" Click="Scope_Click" />
+                    </WrapPanel>
+                    <TextBlock Text="{local:Loc '默认仅大众级。其他项目可能含成人内容，勾选仅本次有效。'}"
+                               Foreground="{DynamicResource SecondaryText}" FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap" />
+                    </StackPanel>
                     <ListBox x:Name="ProjectList" Grid.Row="2" BorderThickness="0" Background="Transparent"
                              ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto"
                              VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel"
@@ -146,6 +154,8 @@
                            Style="{StaticResource SectionTitle}" HorizontalAlignment="Center" Margin="0,14,0,6" />
                 <TextBlock x:Name="EmptyDescription" TextWrapping="Wrap" TextAlignment="Center" Foreground="{DynamicResource SecondaryText}"
                            Text="{local:Loc '自动查找 Steam 库，或选择包含 project.json 的项目文件夹或上级目录。扫描不会修改原文件。'}" />
+                <Button x:Name="RevealProject" Content="{local:Loc '仅本次显示此项目'}" HorizontalAlignment="Center"
+                        Visibility="Collapsed" Margin="0,12,0,0" Click="RevealProject_Click" />
             </StackPanel>
 
             <Grid Grid.Column="1" x:Name="Details" Visibility="Collapsed">
@@ -169,6 +179,8 @@
                     </Grid>
                 </Border>
                 <DockPanel Grid.Row="2" Margin="0,6,0,7">
+                    <Button x:Name="LayerPicker" DockPanel.Dock="Right" Visibility="Collapsed" Margin="7,0,0,0"
+                            Padding="9,3" MinHeight="26" Content="{local:Loc '选择图层…'}" Click="LayerPicker_Click" />
                     <CheckBox x:Name="ComparePrevious" DockPanel.Dock="Right" Visibility="Collapsed" Margin="7,0,0,0"
                               Content="{local:Loc '查看原背景'}" Click="ComparePrevious_Click" />
                     <TextBlock x:Name="MediaLine" Style="{StaticResource Caption}" VerticalAlignment="Center"
@@ -307,6 +319,8 @@
                                 <TextBlock x:Name="Soundtrack" Style="{StaticResource Caption}" Margin="10,0,6,0"
                                            VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                             </DockPanel>
+                            <CheckBox x:Name="SeparateSound" Margin="0,6,0,0" Visibility="Collapsed"
+                                      Content="{local:Loc '整曲独立循环'}" Click="SeparateSound_Click" />
                             <TextBlock x:Name="SoundNote" Style="{StaticResource Caption}" Margin="0,4,0,0"
                                        TextTrimming="None" TextWrapping="Wrap" />
                         </StackPanel>

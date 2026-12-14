@@ -14,6 +14,7 @@ internal partial class WallpaperImportWindow
     {
         row.Engine = prior.Engine;
         row.SceneSource = prior.SceneSource;
+        row.HiddenLayers = prior.HiddenLayers;
         row.Motion = prior.Video;
         row.Warmup = (prior.WarmupMs / 1000d).ToString("0.###", CultureInfo.InvariantCulture);
         var clip = prior.Clip;
@@ -22,6 +23,7 @@ internal partial class WallpaperImportWindow
         row.CanvasIndex = Math.Max(0, Array.IndexOf(Sizes, (clip.MaxWidth, clip.MaxHeight)));
         row.RateIndex = Math.Max(0, Array.IndexOf(Rates, clip.FrameRate));
         row.IncludeAudio = clip.IncludeAudio;
+        row.SeparateAudio = clip.SeparateAudio;
         row.AudioPath = clip.AudioPath;
     }
 
@@ -35,6 +37,7 @@ internal partial class WallpaperImportWindow
             EnginePanel.Visibility = OutputPanel.Visibility = ComposeControls.Visibility =
                 row.Compose ? Visibility.Visible : Visibility.Collapsed;
             AssetPanel.Visibility = row.Compose ? Visibility.Collapsed : Visibility.Visible;
+            LayerPicker.Visibility = row.Compose && row.Project.Type == "scene" ? Visibility.Visible : Visibility.Collapsed;
             ComparePrevious.Visibility = row.Compose && _previousPackage?.ImageBytes is not null
                 ? Visibility.Visible : Visibility.Collapsed;
             ComparePrevious.IsChecked = false;
@@ -62,6 +65,11 @@ internal partial class WallpaperImportWindow
     private void UpdateRenderControls(ProjectRow row)
     {
         var scene = row.Project.Type == "scene";
+        if (scene)
+        {
+            if (row.HiddenLayers is null) LocalizedUiText.SetContent(LayerPicker, "选择图层…");
+            else LocalizedUiText.SetContent(LayerPicker, "已隐藏 {0} 层…", row.HiddenLayers.Split(',').Length);
+        }
         BindAudio(row);
         RenderTiming.Columns = row.Motion ? 3 : scene ? 4 : 3;
         OffsetPanel.Margin = row.Motion && scene ? new Thickness(0, 7, 7, 0) : new Thickness(0);
@@ -115,10 +123,11 @@ internal partial class WallpaperImportWindow
     private void ComposeTime_Changed(object sender, TextChangedEventArgs e) => ChangeRenderSettings(sender);
     private void ComposeOption_Changed(object sender, SelectionChangedEventArgs e) => ChangeRenderSettings(sender);
 
-    private void ChangeRenderSettings(object sender)
+    private async void ChangeRenderSettings(object sender)
     {
         if (_binding || Selected is not { Compose: true } row) return;
         row.Engine = (WallpaperRenderEngine)EnginePicker.SelectedIndex;
+        if (row.SceneSource != (WallpaperSceneSource)SourcePicker.SelectedIndex) row.HiddenLayers = null;
         row.SceneSource = (WallpaperSceneSource)SourcePicker.SelectedIndex;
         row.Motion = OutputPicker.SelectedIndex == 1;
         row.CanvasIndex = CanvasPicker.SelectedIndex;
@@ -126,21 +135,24 @@ internal partial class WallpaperImportWindow
         row.Offset = OffsetInput.Text;
         row.Seconds = SecondsInput.Text;
         row.Warmup = WarmupInput.Text;
-        StopPreview();
+        var reset = row.Render is not null || ComparePrevious.IsChecked == true;
+        if (reset) StopPreview();
         ComparePrevious.IsChecked = false;
         DiscardRender(row);
         row.Failure = row.Issue = null;
         row.Refresh();
         UpdateNotice(row);
         UpdateRenderControls(row);
-        PreviewHint.Text = AppLocalization.Get("单击“合成并预览”查看项目画面。");
         UpdateCommands();
+        if (reset) await ShowCompositionAsync(row);
     }
 
     private static void DiscardRender(ProjectRow row)
     {
         if (row.Render is null) return;
         File.Delete(row.Render.Path);
+        if (row.Render.SoundtrackHash is not null)
+            File.Delete(row.Render.Path + SkinDraft.VideoAudioSuffix);
         row.Render = null;
         row.Marked = row.Accepted = false;
     }
@@ -175,7 +187,7 @@ internal partial class WallpaperImportWindow
         var result = row.Render;
         if (result == null && !old)
         {
-            PreviewHint.Text = AppLocalization.Get("单击“合成并预览”查看项目画面。");
+            await ShowProjectPreviewAsync(row);
             return;
         }
 
@@ -201,7 +213,13 @@ internal partial class WallpaperImportWindow
                     summary += " · " + AppLocalization.Get(settings.SceneSource == WallpaperSceneSource.Package ? "PKG 文件" : "散装目录");
                 if (settings.Video)
                     summary += " · " + AppLocalization.Format("采集 {0} 帧 / 输出 {1} 帧", result.Samples, result.OutputFrames);
-                MediaLine.Text = MediaInfo(summary, new FileInfo(file).Length, clip.MaxWidth, clip.MaxHeight, clip.DurationSeconds);
+                var size = new FileInfo(file).Length;
+                if (clip.SeparateAudio)
+                {
+                    summary += " · " + AppLocalization.Get("整曲独立循环");
+                    size += new FileInfo(file + SkinDraft.VideoAudioSuffix).Length;
+                }
+                MediaLine.Text = MediaInfo(summary, size, clip.MaxWidth, clip.MaxHeight, clip.DurationSeconds);
             }
             if (WallpaperConverter.IsVideo(file))
                 await StartVideoAsync(file, token);
@@ -228,6 +246,32 @@ internal partial class WallpaperImportWindow
 
     private async void Compose_Click(object sender, RoutedEventArgs e) => await RenderSelectedAsync();
 
+    private async void LayerPicker_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsBusy || Selected is not { Compose: true } row) return;
+        using var job = new CancellationTokenSource();
+        SetBusy(job);
+        try
+        {
+            var layers = await Task.Run(() => WallpaperSceneEntry.ReadLayers(row.Project, row.SceneSource, job.Token), job.Token);
+            job.Token.ThrowIfCancellationRequested();
+            var picker = new WallpaperLayersWindow(layers, row.HiddenLayers) { Owner = this };
+            if (picker.ShowDialog() != true || picker.Selection == row.HiddenLayers) return;
+            row.HiddenLayers = picker.Selection;
+            ChangeRenderSettings(LayerPicker);
+            LocalizedUiText.SetText(StatusMessage, "图层选择已更新，合成后可查看效果。");
+        }
+        catch (OperationCanceledException) when (job.IsCancellationRequested)
+        {
+            LocalizedUiText.SetText(StatusMessage, "已取消扫描。");
+        }
+        catch (Exception error) when (IsInputError(error))
+        {
+            LocalizedUiText.SetRawText(StatusMessage, error.Message);
+        }
+        finally { SetBusy(null); }
+    }
+
     internal async Task RenderSelectedAsync()
     {
         if (IsBusy || Selected is not { Compose: true, Trusted: true } row || !ComposeButton.IsEnabled) return;
@@ -250,8 +294,9 @@ internal partial class WallpaperImportWindow
             var (w, h) = Sizes[row.CanvasIndex];
             var audio = row.Motion && row.IncludeAudio;
             var clip = new WallpaperVideoOptions(offset, seconds, w, h, row.Motion ? Rates[row.RateIndex] : 30,
-                audio, audio ? row.AudioPath : null);
-            var request = new WallpaperComposition(engine, row.SceneSource, row.Motion, clip, (int)Math.Round(warmup * 1000));
+                audio, audio ? row.AudioPath : null, audio && row.SeparateAudio);
+            var request = new WallpaperComposition(engine, row.SceneSource, row.Motion, clip, (int)Math.Round(warmup * 1000),
+                HiddenLayers: row.HiddenLayers);
             var progress = new Progress<double>(n => { if (job == _operation) Progress.Value = n; });
             var result = await WallpaperMediaService.RenderAsync(row.Project, request, _renderCache, progress, job.Token);
             job.Token.ThrowIfCancellationRequested();

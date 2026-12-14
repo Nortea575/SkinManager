@@ -166,10 +166,11 @@ const createSkinBackground = (host) => {
   let originalActive = null;
   let background = host.id ? document.getElementById(host.id) : null;
   let video = null;
+  let song = null;
   let volume = 0;
 
   const syncSound = () => {
-    const current = video;
+    const current = song || video;
     if (!current) return;
     const active = volume > 0 && !document.hidden && document.hasFocus();
     const needsGesture = active && window.navigator.userActivation?.hasBeenActive === false;
@@ -179,6 +180,12 @@ const createSkinBackground = (host) => {
     }
     current.volume = volume / 100;
     current.muted = !active || needsGesture;
+    if (song) {
+      if (song.muted) song.pause();
+      else if (song.paused) song.play().catch((error) => {
+        if (song === current && error.name !== "AbortError") console.warn("Skin soundtrack playback failed", error);
+      });
+    }
   };
 
   const setVideoVolume = (value) => {
@@ -199,10 +206,18 @@ const createSkinBackground = (host) => {
     video.load();
     video.remove();
     video = null;
+    if (song) {
+      song.pause();
+      song.removeAttribute("src");
+      song.load();
+      song.remove();
+      song = null;
+    }
   };
 
   const videoFailed = () => {
     video.style.visibility = "hidden";
+    song?.pause();
     host.onVideoError?.(video.src);
   };
 
@@ -221,7 +236,9 @@ const createSkinBackground = (host) => {
     const root = document.documentElement;
     originalActive ??= { value: root.getAttribute(activeAttribute) };
     const imageUrl = config?.imageUrl ? host.resolveImageUrl(config.imageUrl) : "";
-    if (video && (!config?.isVideo || video.getAttribute("src") !== imageUrl || video.parentElement !== background)) stopVideo();
+    const audioUrl = config?.audioUrl ? host.resolveImageUrl(config.audioUrl) : "";
+    if (video && (!config?.isVideo || video.getAttribute("src") !== imageUrl || video.parentElement !== background ||
+      (song?.getAttribute("src") || "") !== audioUrl)) stopVideo();
     if (!config) {
       background?.remove();
       background = null;
@@ -273,6 +290,12 @@ const createSkinBackground = (host) => {
             disablePictureInPicture: true, disableRemotePlayback: true, onerror: videoFailed,
           });
           video.src = imageUrl;
+          if (audioUrl) {
+            song = document.createElement("audio");
+            song.setAttribute("data-skin-manager-owned", "true");
+            Object.assign(song, { className: "skin-manager-soundtrack", loop: true, preload: "metadata", src: audioUrl });
+            background.insertBefore(song, video);
+          }
           document.addEventListener("visibilitychange", syncPlayback);
           window.addEventListener("focus", syncSound);
           window.addEventListener("blur", syncSound);
@@ -289,8 +312,8 @@ const createSkinBackground = (host) => {
       } else {
         const imageBackground = `url(${JSON.stringify(imageUrl)})`;
         if (image.style.backgroundImage !== imageBackground) image.style.backgroundImage = imageBackground;
-        image.style.backgroundSize = config.fit || "";
-        image.style.backgroundPosition = position;
+        image.style.backgroundSize = config.fit || "cover";
+        image.style.backgroundPosition = position || "center";
       }
       image.style.opacity = config.opacity ?? "";
     } else {

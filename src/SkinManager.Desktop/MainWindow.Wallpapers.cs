@@ -42,18 +42,20 @@ public partial class MainWindow
         _ => AppLocalization.Get("本地皮肤")
     };
 
-    private sealed record LibrarySourceChoice(SkinSourceKind? Kind, string Label)
+    internal sealed record LibrarySourceChoice(SkinSourceKind? Kind, string Label)
     {
         public override string ToString() => Label;
     }
 
-    private void UpdateSourceChoices()
-    {
-        LibrarySourceChoice[] choices =
+    internal static LibrarySourceChoice[] LibrarySources() =>
         [
             new(null, AppLocalization.Get("全部来源")),
             .. Enum.GetValues<SkinSourceKind>().Select(kind => new LibrarySourceChoice(kind, SourceLabel(kind)))
         ];
+
+    private void UpdateSourceChoices()
+    {
+        var choices = LibrarySources();
         LibrarySourceBox.ItemsSource = choices;
         LibrarySourceBox.SelectedItem = choices.Single(item => item.Kind == _activeSource);
     }
@@ -110,7 +112,8 @@ public partial class MainWindow
         if (SkinEditor.WallpaperSource?.Project is not { } project) return;
         try
         {
-            var dialog = CreateWallpaperWindow(WallpaperScanner.LoadProject(project.ProjectPath));
+            var current = WallpaperScanner.LoadVisibleProject(project.ProjectPath, default);
+            var dialog = CreateWallpaperWindow(current ?? project);
             if (dialog.ShowDialog() == true && dialog.EditResult is { } result)
                 SkinEditor.ApplyWallpaper(result);
         }

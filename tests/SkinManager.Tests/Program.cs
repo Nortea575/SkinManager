@@ -503,7 +503,8 @@ try
     {
         v2CatalogEntry = v2CatalogStore.GetCatalog().Single();
     }
-    Assert(v2CatalogEntry.Appearance == SkinAppearance.Light && v2CatalogEntry.BackgroundImagePath == ayanami.ImagePath &&
+    Assert(v2CatalogEntry.CanSubmitBackground && v2CatalogEntry.Appearance == SkinAppearance.Light &&
+           v2CatalogEntry.BackgroundImagePath == ayanami.ImagePath &&
            v2CatalogStore.ReadCatalogImage(v2CatalogEntry)!.SequenceEqual(ayanamiImageBytes),
         "v2 目录读取有效外观和变体缩略图信息，并保持图片按需读取");
 

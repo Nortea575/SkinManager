@@ -81,7 +81,17 @@ public static class SkinRuntimeCompiler
                     if (!images.ContainsKey(imageKey)) images.Add(imageKey, imageReference(imageKey, imagePath, bytes));
                 }
 
-                scenes[sceneKey] = NativeSkinStyleBuilder.Build(resolved, imageKey);
+                var style = NativeSkinStyleBuilder.Build(resolved, imageKey);
+                // Desktop previews are muted. Only carry the full track into the applied skin.
+                if (panelFillTargets is null && style.Background is { IsVideo: true } video &&
+                    package.Files.TryGetValue(resolved.Background!.ImagePath + SkinDraft.VideoAudioSuffix, out var song))
+                {
+                    var audioKey = "audio-" + Convert.ToHexStringLower(SHA256.HashData(song));
+                    if (!images.ContainsKey(audioKey))
+                        images.Add(audioKey, "data:audio/mp4;base64," + Convert.ToBase64String(song));
+                    style = style with { Background = video with { AudioUrl = audioKey } };
+                }
+                scenes[sceneKey] = style;
                 if (sceneTargets is not null)
                 {
                     var opacityTemplate = SkinResolver.Resolve(package, appearance, scene, panelOpacityOverride: 1);
@@ -132,7 +142,7 @@ public static class SkinRuntimeCompiler
             return;
           }
           if (existing) {
-            if (existing.appearanceVersion === 4 && existing.injectionVersion === 3 && typeof existing.apply === "function"
+            if (existing.appearanceVersion === 4 && existing.injectionVersion === 4 && typeof existing.apply === "function"
               && typeof existing.setVideoVolume === "function") {
               existing.apply(runtimePackage);
               return;
@@ -170,7 +180,7 @@ public static class SkinRuntimeCompiler
             partOriginals: new Map(),
             blobUrls: new Map(),
             appearanceVersion: 4,
-            injectionVersion: 3,
+            injectionVersion: 4,
             surfaceFor: createSkinSurfaceResolver(codex),
           };
 

@@ -62,29 +62,25 @@ public sealed class SkinFolderStore
         Save(new State(folders, assignments));
     }
 
-    public void MoveSkin(string skinId, Guid? folderId)
+    public void MoveSkin(string skinId, Guid? folderId) => MoveSkins([skinId], folderId);
+
+    public void MoveSkins(IEnumerable<string> skinIds, Guid? folderId)
     {
-        if (FolderFor(skinId) == folderId)
+        if (folderId is { } target && !_state.Folders.Any(folder => folder.Id == target))
         {
-            return;
+            throw new ArgumentException(AppLocalization.Get("目标文件夹不存在。"), nameof(folderId));
         }
 
-        var assignments = new Dictionary<string, Guid>(_state.Assignments, StringComparer.OrdinalIgnoreCase);
-        if (folderId is { } id)
+        Dictionary<string, Guid>? assignments = null;
+        foreach (var skinId in skinIds)
         {
-            if (!_state.Folders.Any(folder => folder.Id == id))
-            {
-                throw new ArgumentException(AppLocalization.Get("目标文件夹不存在。"), nameof(folderId));
-            }
-
-            assignments[skinId] = id;
-        }
-        else
-        {
-            assignments.Remove(skinId);
+            if (FolderFor(skinId) == folderId) continue;
+            assignments ??= new(_state.Assignments, StringComparer.OrdinalIgnoreCase);
+            if (folderId is { } id) assignments[skinId] = id;
+            else assignments.Remove(skinId);
         }
 
-        Save(_state with { Assignments = assignments });
+        if (assignments is not null) Save(_state with { Assignments = assignments });
     }
 
     private string ValidateName(string name, Guid? currentId)

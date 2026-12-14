@@ -7,6 +7,18 @@ using Microsoft.Win32;
 
 namespace SkinManager.Core;
 
+public enum WallpaperRating { Unrated, Everyone, Restricted }
+
+public readonly record struct WallpaperScanScope(bool Unrated = false, bool Restricted = false)
+{
+    public bool Allows(WallpaperRating rating) => rating switch
+    {
+        WallpaperRating.Everyone => true,
+        WallpaperRating.Unrated => Unrated,
+        _ => Restricted
+    };
+}
+
 public sealed record WallpaperProject(
     string Id,
     string Title,
@@ -18,6 +30,7 @@ public sealed record WallpaperProject(
 {
     public string? Author { get; init; }
     public string? SchemeColor { get; init; }
+    public WallpaperRating Rating { get; init; }
 }
 
 public sealed record WallpaperScanResult(IReadOnlyList<WallpaperProject> Projects, int SkippedCount);
@@ -76,7 +89,8 @@ public static class WallpaperScanner
         return roots;
     }
 
-    public static WallpaperScanResult Scan(IEnumerable<string> roots, CancellationToken cancellationToken = default)
+    public static WallpaperScanResult Scan(IEnumerable<string> roots, CancellationToken cancellationToken = default,
+        WallpaperScanScope scope = default)
     {
         var projects = new List<WallpaperProject>();
         var visited = new HashSet<string>(PathComparer);
@@ -103,31 +117,27 @@ public static class WallpaperScanner
             if (!visited.Add(directory.FullName)) continue;
             try
             {
-                foreach (var item in directory.EnumerateFileSystemInfos())
+                var manifest = new FileInfo(Path.Combine(directory.FullName, "project.json"));
+                if (manifest.Exists)
+                {
+                    if ((manifest.Attributes & FileAttributes.ReparsePoint) != 0) { skipped++; continue; }
+                    try
+                    {
+                        if (ReadProject(manifest, scope) is { } project) projects.Add(project);
+                    }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException
+                        or InvalidDataException or InvalidOperationException)
+                    {
+                        skipped++;
+                    }
+                    // A project is a boundary. Never descend into a filtered project's assets.
+                    continue;
+                }
+                foreach (var item in directory.EnumerateDirectories())
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    if ((item.Attributes & FileAttributes.ReparsePoint) != 0)
-                    {
-                        if (item is DirectoryInfo || PathComparer.Equals(item.Name, "project.json")) skipped++;
-                        continue;
-                    }
-
-                    if (item is DirectoryInfo child)
-                    {
-                        pending.Push(child);
-                    }
-                    else if (PathComparer.Equals(item.Name, "project.json"))
-                    {
-                        try
-                        {
-                            if (ReadProject((FileInfo)item) is { } project) projects.Add(project);
-                        }
-                        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException
-                            or InvalidDataException or InvalidOperationException)
-                        {
-                            skipped++;
-                        }
-                    }
+                    if ((item.Attributes & FileAttributes.ReparsePoint) != 0) skipped++;
+                    else pending.Push(item);
                 }
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
@@ -139,15 +149,38 @@ public static class WallpaperScanner
         return new WallpaperScanResult(projects, skipped);
     }
 
-    public static WallpaperProject LoadProject(string projectJsonPath)
+    public static IReadOnlyList<WallpaperProject> RefreshVisible(IEnumerable<WallpaperProject> previous,
+        WallpaperScanScope scope, CancellationToken token)
+    {
+        var visible = new List<WallpaperProject>();
+        foreach (var project in previous)
+        {
+            token.ThrowIfCancellationRequested();
+            try
+            {
+                if (LoadVisibleProject(project.ProjectPath, scope) is { } current) visible.Add(current);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                // Without a readable manifest this entry cannot be classified or shown.
+                System.Diagnostics.Trace.TraceWarning("Skipped an unverified wallpaper entry ({0}).", error.GetType().Name);
+            }
+        }
+        return visible;
+    }
+
+    public static WallpaperProject LoadProject(string projectJsonPath) =>
+        LoadVisibleProject(projectJsonPath, new(true, true))
+        ?? throw new InvalidDataException(AppLocalization.Get("该文件不是可识别的壁纸项目。"));
+
+    public static WallpaperProject? LoadVisibleProject(string projectJsonPath, WallpaperScanScope scope)
     {
         if (!IsLocalPath(projectJsonPath) || !PathComparer.Equals(Path.GetFileName(projectJsonPath), "project.json") ||
             !ExistsWithoutLinks(Path.GetFullPath(projectJsonPath), directory: false))
             throw new InvalidDataException(AppLocalization.Get("无法定位原始壁纸项目，请重新扫描。"));
         try
         {
-            return ReadProject(new FileInfo(projectJsonPath))
-                ?? throw new InvalidDataException(AppLocalization.Get("该文件不是可识别的壁纸项目。"));
+            return ReadProject(new FileInfo(projectJsonPath), scope);
         }
         catch (Exception error) when (error is JsonException or InvalidOperationException)
         {
@@ -168,12 +201,26 @@ public static class WallpaperScanner
                ExistsWithoutLinks(path, directory: false) ? path : null;
     }
 
-    private static WallpaperProject? ReadProject(FileInfo file)
+    private static WallpaperProject? ReadProject(FileInfo file, WallpaperScanScope scope)
     {
         using var stream = file.OpenRead();
         if (stream.Length is 0 or > 4 * 1024 * 1024) throw new InvalidDataException();
         using var document = JsonDocument.Parse(stream);
         if (document.RootElement.ValueKind != JsonValueKind.Object) throw new InvalidDataException();
+        // Check the rating before resolving even a cover path, including on cache reload.
+        var rating = WallpaperRating.Unrated;
+        var hasRating = false;
+        foreach (var field in document.RootElement.EnumerateObject())
+        {
+            if (!PathComparer.Equals(field.Name, "contentrating")) continue;
+            var value = field.Value.ValueKind == JsonValueKind.String ? field.Value.GetString()?.Trim() : null;
+            rating = hasRating ? WallpaperRating.Restricted :
+                PathComparer.Equals(value, "Everyone") ? WallpaperRating.Everyone :
+                string.IsNullOrEmpty(value) || PathComparer.Equals(value, "Unrated") ? WallpaperRating.Unrated :
+                WallpaperRating.Restricted;
+            hasRating = true;
+        }
+        if (!scope.Allows(rating)) return null;
         var directory = file.Directory!;
         string? title = null, type = null, entry = null, preview = null, workshopId = null, category = null;
         var general = false;
@@ -246,7 +293,8 @@ public static class WallpaperScanner
         var project = new WallpaperProject(ProjectId(file.FullName), title, type, file.FullName, entry, candidate, workshopId)
         {
             Author = author is { Length: > 0 and <= 120 } && !author.Any(char.IsControl) ? author : null,
-            SchemeColor = schemeColor
+            SchemeColor = schemeColor,
+            Rating = rating
         };
         return candidate is not null && GetSafePreviewPath(project) is null ? project with { PreviewPath = null } : project;
     }
@@ -282,7 +330,7 @@ public static class WallpaperScanner
         var path = project.PreviewPath;
         if (path is null || !IsLocalPath(path) || !IsLocalPath(project.ProjectPath) ||
             !PathComparer.Equals(Path.GetFileName(project.ProjectPath), "project.json") ||
-            Path.GetExtension(path).ToLowerInvariant() is not (".png" or ".jpg" or ".jpeg" or ".gif" or ".webp")) return null;
+            Path.GetExtension(path).ToLowerInvariant() is not (".png" or ".jpg" or ".jpeg" or ".gif" or ".webp" or ".mp4" or ".webm")) return null;
 
         var directory = Path.GetDirectoryName(Path.GetFullPath(project.ProjectPath))!;
         var fullPath = Path.GetFullPath(path);

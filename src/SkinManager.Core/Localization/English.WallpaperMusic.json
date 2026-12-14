@@ -1,0 +1,7 @@
+{
+  "整曲独立循环": "Loop the full song separately",
+  "视频静音，皮肤另存完整音轨（最多 32 MiB）。应用后音乐独立循环，需 SkinManager 3.1.0 或更高版本。": "The video is silent. The skin includes a separate full track (up to 32 MiB) that loops independently when applied. Requires SkinManager 3.1.0 or later.",
+  "整曲音轨超过 32 MiB，请更换配乐或关闭整曲独立循环。": "The full song exceeds 32 MiB. Select a different file or disable separate looping.",
+  "独立音轨必须与包内同名视频一起保存。": "A separate soundtrack must be paired with its matching video in the skin package.",
+  "独立音轨需要有效的 M4A 文件和单条 AAC 音轨。": "A separate soundtrack must be a valid M4A file with a single AAC track."
+}

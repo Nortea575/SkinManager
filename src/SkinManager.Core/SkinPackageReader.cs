@@ -150,8 +150,15 @@ public static partial class SkinPackageReader
             // The library loads thumbnail bytes separately through ReadCatalogImage.
             var package = new SkinPackage(id, name, version, appearance, definition, new Dictionary<string, byte[]>());
             ValidateScenes(package);
+            var media = definition.Variants.Values.Concat(definition.Scenes.Values)
+                .Select(patch => patch.Background).Prepend(definition.Background)
+                .Select(bg => bg?.Properties.GetValueOrDefault("image")?.Text).OfType<string>().ToArray();
             return new SkinCatalogEntry(id, name, version, package.ResolveAppearance(appearance),
-                package.ImagePath, package.FocusX, package.FocusY) { Author = definition.Author };
+                package.ImagePath, package.FocusX, package.FocusY)
+            {
+                Author = definition.Author,
+                CanSubmitBackground = media.Length > 0 && !media.Any(IsSupportedVideoPath)
+            };
         }
 
         var background = properties.TryGetValue("background", out var backgroundElement)
@@ -353,6 +360,15 @@ public static partial class SkinPackageReader
         {
             if (pair.Key.Equals("skin.json", StringComparison.OrdinalIgnoreCase))
             {
+                continue;
+            }
+
+            if (pair.Key.EndsWith(SkinDraft.VideoAudioSuffix, StringComparison.OrdinalIgnoreCase))
+            {
+                var video = pair.Key[..^SkinDraft.VideoAudioSuffix.Length];
+                if (!IsSupportedVideoPath(video) || !files.ContainsKey(video))
+                    throw Invalid($"$.files.{pair.Key}", "独立音轨必须与包内同名视频一起保存。");
+                ValidateSoundtrack(pair.Value);
                 continue;
             }
 

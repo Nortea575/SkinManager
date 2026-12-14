@@ -53,20 +53,18 @@ public partial class MainWindow
 
     private void UpdateLibraryFolderChoices(Guid? selectedId)
     {
-        List<LibraryFolderChoice> choices =
-        [
-            new(null, AppLocalization.Get("全部皮肤")),
-            new(Guid.Empty, AppLocalization.Get("未分类"))
-        ];
-        if (_skinFolders is { } folders)
-        {
-            choices.AddRange(folders.Folders.OrderBy(folder => folder.Name, StringComparer.CurrentCultureIgnoreCase)
-                .Select(folder => new LibraryFolderChoice(folder.Id, folder.Name)));
-        }
-
+        var choices = LibraryFolders(_skinFolders);
         LibraryFolderBox.ItemsSource = choices;
         LibraryFolderBox.SelectedItem = choices.FirstOrDefault(choice => choice.Id == selectedId) ?? choices[0];
     }
+
+    internal static LibraryFolderChoice[] LibraryFolders(SkinFolderStore? folders) =>
+        [
+            new(null, AppLocalization.Get("全部皮肤")),
+            new(Guid.Empty, AppLocalization.Get("未分类")),
+            .. (folders?.Folders ?? []).OrderBy(folder => folder.Name, StringComparer.CurrentCultureIgnoreCase)
+                .Select(folder => new LibraryFolderChoice(folder.Id, folder.Name))
+        ];
 
     private void LibraryFolderBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -146,7 +144,7 @@ public partial class MainWindow
             return;
         }
 
-        EditFolderName(folder, name =>
+        EditFolderName(this, folder, name =>
         {
             if (folder is null)
             {
@@ -160,7 +158,7 @@ public partial class MainWindow
         });
     }
 
-    private void EditFolderName(SkinLibraryFolder? folder, Action<string> saveName)
+    internal static void EditFolderName(Window owner, SkinLibraryFolder? folder, Action<string> saveName)
     {
         var title = AppLocalization.Get(folder is null ? "新建分类文件夹" : "重命名文件夹");
         var input = new TextBox { Text = folder?.Name ?? string.Empty, MaxLength = 80, Margin = new Thickness(0, 6, 0, 0) };
@@ -178,9 +176,9 @@ public partial class MainWindow
         };
         var dialog = new Window
         {
-            Owner = this, Title = title, Width = 390, SizeToContent = SizeToContent.Height,
+            Owner = owner, Title = title, Width = 390, SizeToContent = SizeToContent.Height,
             WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize,
-            ShowInTaskbar = false, FontFamily = FontFamily, Icon = Icon,
+            ShowInTaskbar = false, FontFamily = owner.FontFamily, Icon = owner.Icon,
             Content = new StackPanel
             {
                 Margin = new Thickness(16), Children = { new TextBlock { Text = label }, input, message, buttons }
@@ -360,7 +358,7 @@ public partial class MainWindow
         }
     }
 
-    private sealed record LibraryFolderChoice(Guid? Id, string Label)
+    internal sealed record LibraryFolderChoice(Guid? Id, string Label)
     {
         public override string ToString() => Label;
     }

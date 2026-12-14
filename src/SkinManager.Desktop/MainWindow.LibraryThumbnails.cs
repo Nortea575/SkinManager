@@ -80,18 +80,8 @@ public partial class MainWindow
                 {
                     try
                     {
-                        var thumbnail = await Task.Run(() =>
-                        {
-                            var entry = card.Entry;
-                            if (card.IsVideo)
-                                entry = entry with { BackgroundImagePath = entry.BackgroundImagePath + SkinDraft.VideoCoverSuffix };
-                            var image = _store.ReadCatalogImage(entry);
-                            if (image is null && card.IsVideo) return null;
-                            if (image is null) throw new FileNotFoundException(AppLocalization.Get("背景图片不存在。"));
-                            token.ThrowIfCancellationRequested();
-                            return PreviewImageCropper.CreateThumbnail(image, SkinThumbnailWidth, SkinThumbnailHeight,
-                                dpi.DpiScaleX, dpi.DpiScaleY, card.Entry.FocusX ?? 0.5, card.Entry.FocusY ?? 0.5);
-                        }, token);
+                        var thumbnail = await Task.Run(() => card.ReadThumbnail(
+                            _store, SkinThumbnailWidth, SkinThumbnailHeight, dpi, token), token);
                         token.ThrowIfCancellationRequested();
                         card.CompleteThumbnail(thumbnail);
                     }
@@ -125,11 +115,12 @@ public partial class MainWindow
         }
     }
 
-    private sealed class SkinCard(SkinCatalogEntry entry, SkinSource? source) : INotifyPropertyChanged
+    internal sealed class SkinCard(SkinCatalogEntry entry, SkinSource? source) : INotifyPropertyChanged
     {
         public SkinCatalogEntry Entry { get; } = entry;
         public SkinSourceKind Kind { get; } = source?.Kind ?? SkinSourceKind.Local;
         public string? WorkshopId { get; } = source?.Project?.WorkshopId;
+        public string? FolderName { get; init; }
         public string MediaLabel
         {
             get
@@ -149,6 +140,17 @@ public partial class MainWindow
             : ThumbnailSettled ? AppLocalization.Get("缩略图不可用") : string.Empty;
         public string AppearanceLabel => $"{TranslateAppearance(Entry.Appearance)} · v{Entry.Version}";
         public event PropertyChangedEventHandler? PropertyChanged;
+
+        public BitmapSource? ReadThumbnail(SkinStore store, double width, double height, DpiScale dpi, CancellationToken token)
+        {
+            var entry = IsVideo ? Entry with { BackgroundImagePath = Entry.BackgroundImagePath + SkinDraft.VideoCoverSuffix } : Entry;
+            var image = store.ReadCatalogImage(entry);
+            if (image is null && IsVideo) return null;
+            if (image is null) throw new FileNotFoundException(AppLocalization.Get("背景图片不存在。"));
+            token.ThrowIfCancellationRequested();
+            return PreviewImageCropper.CreateThumbnail(image, width, height,
+                dpi.DpiScaleX, dpi.DpiScaleY, Entry.FocusX ?? 0.5, Entry.FocusY ?? 0.5);
+        }
 
         public void CompleteThumbnail(BitmapSource? thumbnail)
         {

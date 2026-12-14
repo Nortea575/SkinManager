@@ -256,9 +256,12 @@ public sealed class SkinStore
 
     public void ExportZip(string id, string destinationPath, bool overwriteExisting = false)
     {
-        ValidateId(id);
+        ExportZip(LoadSkin(id), destinationPath, overwriteExisting);
+    }
+
+    public static void ExportZip(SkinPackage package, string destinationPath, bool overwriteExisting = false)
+    {
         ArgumentException.ThrowIfNullOrWhiteSpace(destinationPath);
-        var package = LoadSkin(id);
         var destination = Path.GetFullPath(destinationPath);
         if (Directory.Exists(destination) || (File.Exists(destination) && !overwriteExisting))
         {

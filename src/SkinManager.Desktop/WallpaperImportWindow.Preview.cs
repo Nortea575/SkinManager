@@ -28,7 +28,7 @@ internal partial class WallpaperImportWindow
         Still.Source = null;
         MediaLine.Text = "";
         PreviewHint.Text = "";
-        if (Video.Visibility == Visibility.Visible)
+        if (Video.Visibility != Visibility.Collapsed)
         {
             Video.Visibility = Visibility.Collapsed;
             Video.CoreWebView2?.Navigate("about:blank");
@@ -96,9 +96,27 @@ internal partial class WallpaperImportWindow
         }
         UpdateCommands();
         var asset = row.Asset ?? row.Assets.FirstOrDefault(a => a.IsCover);
+        await ShowLocalMediaAsync(row, asset, false);
+    }
+
+    private Task ShowProjectPreviewAsync(ProjectRow row)
+    {
+        var path = WallpaperScanner.GetSafePreviewPath(row.Project);
+        if (path is null)
+        {
+            foreach (var name in new[] { "preview.gif", "preview.mp4", "preview.webm", "preview.jpg", "preview.jpeg", "preview.png", "preview.webp" })
+                if ((path = WallpaperScanner.GetSafeAssetPath(row.Project, name)) is not null) break;
+        }
+        return ShowLocalMediaAsync(row,
+            path is null ? null : new WallpaperAsset(Path.GetFileName(path), path, IsCover: true), true);
+    }
+
+    private async Task ShowLocalMediaAsync(ProjectRow row, WallpaperAsset? asset, bool projectPreview)
+    {
         if (asset is null)
         {
-            PreviewHint.Text = AppLocalization.Get("暂无可预览的素材");
+            PreviewHint.Text = AppLocalization.Get(projectPreview
+                ? "项目未提供本地预览。可点击“合成并预览”查看实际画面。" : "暂无可预览的素材");
             return;
         }
 
@@ -107,11 +125,14 @@ internal partial class WallpaperImportWindow
         PreviewHint.Text = AppLocalization.Get("正在加载预览…");
         try
         {
-            WallpaperConverter.CheckedPath(row.Project, asset.FilePath);
-            if (row.IsVideo)
+            var path = WallpaperConverter.CheckedPath(row.Project, asset.FilePath);
+            var title = projectPreview ? AppLocalization.Get("原项目预览 · 未合成") :
+                asset.IsCover ? AppLocalization.Get("项目封面") : asset.Name;
+            var animatedImage = projectPreview && Path.GetExtension(path).ToLowerInvariant() is ".gif" or ".webp";
+            if (WallpaperConverter.IsVideo(path) || animatedImage)
             {
-                MediaLine.Text = MediaInfo(asset.Name, new FileInfo(asset.FilePath).Length);
-                await StartVideoAsync(WallpaperConverter.CheckedPath(row.Project, asset.FilePath), token);
+                MediaLine.Text = MediaInfo(title, new FileInfo(path).Length);
+                await StartVideoAsync(path, token, animatedImage);
                 return;
             }
             await _imageGate.WaitAsync(token);
@@ -123,7 +144,6 @@ internal partial class WallpaperImportWindow
                     var (w, h) = PreviewImageCropper.ReadDimensions(bytes);
                     var scale = Math.Min(1, 1440d / Math.Max(w, h));
                     var preview = PreviewImageCropper.CreateThumbnail(bytes, w, h, scale, scale, .5, .5);
-                    var title = asset.IsCover ? AppLocalization.Get("项目封面") : asset.Name;
                     return (preview, MediaInfo(title, bytes.Length, w, h));
                 }, token);
                 if (token.IsCancellationRequested) return;
@@ -172,22 +192,30 @@ internal partial class WallpaperImportWindow
         return core;
     }
 
-    private async Task StartVideoAsync(string path, CancellationToken token)
+    private async Task StartVideoAsync(string path, CancellationToken token, bool animatedImage = false)
     {
-        Video.Visibility = Visibility.Visible;
+        // Do not expose a previous frame while navigating, especially after opting out of a rating.
+        Video.Visibility = Visibility.Hidden;
         var core = await (_videoReady ??= CreateVideoAsync());
         token.ThrowIfCancellationRequested();
         core.SetVirtualHostNameToFolderMapping("wallpaper-media.invalid", Path.GetDirectoryName(path)!,
             CoreWebView2HostResourceAccessKind.DenyCors);
         var url = $"https://wallpaper-media.invalid/{Uri.EscapeDataString(Path.GetFileName(path))}?v={Guid.NewGuid():N}";
         // Only this fixed player document is navigated. The project supplies media, never markup or script.
-        var player = $$"""
+        var player = animatedImage ? $$"""
+            <!doctype html><html>
+            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https://wallpaper-media.invalid; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+            <style>html,body,img{width:100%;height:100%;margin:0;display:block;background:#101112;object-fit:contain}</style>
+            <img src="{{url}}" onload="chrome.webview.postMessage({id: {{_videoId}} })"
+                 onerror="chrome.webview.postMessage({id: {{_videoId}},error:true})"></html>
+            """ : $$"""
             <!doctype html><html>
             <meta http-equiv="Content-Security-Policy" content="default-src 'none'; media-src https://wallpaper-media.invalid; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
             <style>html,body,video{width:100%;height:100%;margin:0;display:block;background:#101112;object-fit:contain}</style>
             <video muted autoplay playsinline controls disablepictureinpicture controlslist="nodownload nofullscreen noremoteplayback"></video>
             <script>
               const video = document.querySelector('video'), id = {{_videoId}};
+              chrome.webview.postMessage({ id, playerReady:true });
               let start = 0, end = Infinity;
               video.onloadedmetadata = () => chrome.webview.postMessage({
                 id, width: video.videoWidth, height: video.videoHeight, duration: Number.isFinite(video.duration) ? video.duration : 0
@@ -214,12 +242,19 @@ internal partial class WallpaperImportWindow
         using var message = JsonDocument.Parse(e.WebMessageAsJson);
         var data = message.RootElement;
         if (data.GetProperty("id").GetInt32() != _videoId) return;
+        if (!data.TryGetProperty("error", out _))
+        {
+            Video.Visibility = Visibility.Visible;
+            PreviewHint.Text = "";
+            if (data.TryGetProperty("playerReady", out _)) return;
+        }
         if (Selected?.Compose == true)
         {
             if (data.TryGetProperty("error", out _))
             {
                 Video.Visibility = Visibility.Collapsed;
-                PreviewHint.Text = AppLocalization.Get("合成视频无法播放，请检查预览环境。");
+                PreviewHint.Text = AppLocalization.Get(Selected.Render is null && ComparePrevious.IsChecked != true
+                    ? "无法显示项目预览，可合成后查看实际画面。" : "合成视频无法播放，请检查预览环境。");
             }
             return;
         }
@@ -290,7 +325,7 @@ internal partial class WallpaperImportWindow
             throw new InvalidDataException(AppLocalization.Get("请在视频时长内设置有效的开始和结束时间。"));
         var (w, h) = Sizes[row.SizeIndex];
         return new WallpaperVideoOptions(start, end - start, w, h, Rates[row.FpsIndex],
-            row.IncludeAudio, row.IncludeAudio ? row.AudioPath : null);
+            row.IncludeAudio, row.IncludeAudio ? row.AudioPath : null, row.IncludeAudio && row.SeparateAudio);
     }
 
     private void UpdateClip(ProjectRow row)

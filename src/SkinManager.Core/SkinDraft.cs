@@ -13,11 +13,14 @@ public sealed record SkinCatalogEntry(
     double? FocusY)
 {
     public string? Author { get; init; }
+    public bool CanSubmitBackground { get; init; } = BackgroundImagePath is not null &&
+        !SkinPackageReader.IsSupportedVideoPath(BackgroundImagePath);
 }
 
 public sealed class SkinDraft
 {
     public const string VideoCoverSuffix = ".cover.jpg";
+    public const string VideoAudioSuffix = ".audio.m4a";
     private static readonly StringComparer PathComparer = StringComparer.OrdinalIgnoreCase;
     private readonly Dictionary<string, byte[]> _files;
     private readonly HashSet<string> _prunableFilePaths;
@@ -27,9 +30,10 @@ public sealed class SkinDraft
         Manifest = manifest;
         _files = files;
         _prunableFilePaths = files.Keys.Where(SkinPackageReader.IsSupportedVideoPath).ToHashSet(PathComparer);
-        _prunableFilePaths.UnionWith(files.Keys.Where(path =>
-            path.EndsWith(VideoCoverSuffix, StringComparison.OrdinalIgnoreCase) &&
-            _prunableFilePaths.Contains(path[..^VideoCoverSuffix.Length])));
+        foreach (var suffix in new[] { VideoCoverSuffix, VideoAudioSuffix })
+            _prunableFilePaths.UnionWith(files.Keys.Where(path =>
+                path.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) &&
+                _prunableFilePaths.Contains(path[..^suffix.Length])));
     }
 
     public JsonObject Manifest { get; private set; }
@@ -70,7 +74,7 @@ public sealed class SkinDraft
         return new SkinDraft(manifest, files);
     }
 
-    public void SetBackgroundImage(byte[] bytes, string originalName)
+    public void SetBackgroundImage(byte[] bytes, string originalName, byte[]? soundtrack = null)
     {
         ArgumentNullException.ThrowIfNull(bytes);
         ArgumentException.ThrowIfNullOrWhiteSpace(originalName);
@@ -87,12 +91,19 @@ public sealed class SkinDraft
         }
 
         SkinPackageReader.ValidateBackground(fileName, bytes, fileName);
+        if (soundtrack is not null && !SkinPackageReader.IsSupportedVideoPath(fileName))
+            throw new InvalidDataException(AppLocalization.Get("独立音轨必须与包内同名视频一起保存。"));
         var extension = Path.GetExtension(fileName).ToLowerInvariant();
+
+        // Reusing a video with different music must not alter another variant or the undo history.
+        bool SameMedia(string path, byte[] content) => content.AsSpan().SequenceEqual(bytes) &&
+            (_files.TryGetValue(path + VideoAudioSuffix, out var audio)
+                ? soundtrack is not null && audio.AsSpan().SequenceEqual(soundtrack) : soundtrack is null);
 
         if (Manifest["background"] is JsonObject currentBackground &&
             currentBackground["image"] is JsonValue currentImage &&
             currentImage.TryGetValue<string>(out var currentPath) &&
-            _files.TryGetValue(currentPath, out var currentBytes) && currentBytes.AsSpan().SequenceEqual(bytes))
+            _files.TryGetValue(currentPath, out var currentBytes) && SameMedia(currentPath, currentBytes))
         {
             return;
         }
@@ -110,13 +121,18 @@ public sealed class SkinDraft
 
         var resourcePath = _files
             .Where(pair => Path.GetExtension(pair.Key).Equals(extension, StringComparison.OrdinalIgnoreCase))
-            .FirstOrDefault(pair => pair.Value.AsSpan().SequenceEqual(bytes))
+            .FirstOrDefault(pair => SameMedia(pair.Key, pair.Value))
             .Key;
         if (resourcePath is null)
         {
             resourcePath = $"assets/{safeStem}-{Guid.NewGuid():N}{extension}";
             _files[resourcePath] = bytes.ToArray();
             _prunableFilePaths.Add(resourcePath);
+            if (soundtrack is not null)
+            {
+                _files[resourcePath + VideoAudioSuffix] = soundtrack.ToArray();
+                _prunableFilePaths.Add(resourcePath + VideoAudioSuffix);
+            }
         }
 
         var background = Manifest["background"] as JsonObject;
@@ -206,7 +222,10 @@ public sealed class SkinDraft
         {
             target.Add(imagePath);
             if (SkinPackageReader.IsSupportedVideoPath(imagePath))
+            {
                 target.Add(imagePath + VideoCoverSuffix);
+                target.Add(imagePath + VideoAudioSuffix);
+            }
         }
     }
 }

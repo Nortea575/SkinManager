@@ -91,7 +91,8 @@ internal static class CreationWorkflowChecks
             var row = Find<ListBox>(window, "SkinList").SelectedItem!;
             Check(row.GetType().GetProperty("ThumbnailPlaceholder")!.GetValue(row)?.ToString() == "MP4" &&
                 !Find<Border>(window, "LibraryWarning").IsVisible, "皮肤库显示视频格式徽标");
-            Check(Find<MenuItem>(window, "ExportMenuItem").IsEnabled && !Find<Button>(window, "SubmitSavedSkinButton").IsEnabled &&
+            Check(Find<MenuItem>(window, "ExportMenuItem").IsEnabled && !Find<MenuItem>(window, "SubmitSkinMenuItem").IsEnabled &&
+                !Find<Button>(window, "SubmitSavedSkinButton").IsEnabled &&
                 Find<TextBlock>(window, "SavedSkinMarketHint").Text.Contains("视频"), "视频皮肤可以导出，市场入口说明暂不接受视频");
             VerifySavedZip(store, package.Id, Path.Combine(testRoot, "video.zip"));
             await CaptureAsync(window, Find<WebView2>(window, "PreviewBrowser"), Path.Combine(screenshotDirectory, "视频皮肤.png"));
@@ -536,6 +537,8 @@ internal static class CreationWorkflowChecks
             "选中Saya深色样例");
         var menu = Find<Button>(window, "MoreActionsButton").ContextMenu
             ?? throw new InvalidOperationException("皮肤更多操作菜单未创建。");
+        Check(Find<MenuItem>(window, "SubmitSkinMenuItem").IsEnabled &&
+            !Find<Button>(window, "SubmitSavedSkinButton").IsVisible, "已有图片皮肤可从更多菜单投稿，无需重新保存");
         ((MenuItem)menu.Items[0]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         editor = Find<SkinEditorView>(window, "SkinEditor");
         Check(editor.IsNew && editor.IsCreationMode, "以Saya为基础创建进入简化创作页");

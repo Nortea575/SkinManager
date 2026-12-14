@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.1.0 · 2026-12-15
+
+- Wallpaper scans now show only projects explicitly rated Everyone by default. Include unrated or restricted projects separately for the current import window.
+- Preview local artwork and animations before rendering a scene or web wallpaper. Hide selected Scene layers, such as a clock or text, without editing the original project. Still backgrounds now fill larger windows by default.
+- Loop a full soundtrack independently when rendering or trimming a video. The music keeps playing when the video restarts. Skins with separate audio require SkinManager 3.1.0 or later.
+- Browse the library in a grid, filter skins and move multiple selections to a folder. Preview options are grouped by task. Video covers no longer have a play icon.
+- Use Submit local skin in Skin Market or open More on the current skin to attach its ZIP to the submission form. Review the form before submitting.
+
 ## 3.0.0 · 2026-12-14
 
 - Import Wallpaper Engine scenes, web wallpapers, and videos into the skin library. Rendering uses your running Wallpaper Engine instance first. You can also select WebWallGL. Only run scripts from projects you trust.

@@ -25,6 +25,8 @@ internal partial class WallpaperImportWindow : Window
     private readonly IReadOnlyList<SkinLibraryFolder> _folders;
     private IReadOnlyList<ProjectRow> _rows = [];
     private IReadOnlyList<string>? _lastRoots;
+    private bool _scanned;
+    private WallpaperScanScope _scope;
     private WallpaperAsset? _pendingAsset;
     private CancellationTokenSource? _operation;
     private bool _binding;
@@ -65,7 +67,12 @@ internal partial class WallpaperImportWindow : Window
             "video" => "视频",
             "application" => "应用程序",
             _ => "未知类型"
-        }), project.WorkshopId }.OfType<string>());
+        }), project.WorkshopId, project.Rating switch
+        {
+            WallpaperRating.Unrated => AppLocalization.Get("未分级"),
+            WallpaperRating.Restricted => AppLocalization.Get("非大众级"),
+            _ => null
+        } }.OfType<string>());
 
         public string? LegacyFolder { get; set; }
         public List<WallpaperAsset> Assets { get; } = [];
@@ -88,6 +95,7 @@ internal partial class WallpaperImportWindow : Window
         public bool Compose { get; set; } = project.Type is "scene" or "web";
         public WallpaperRenderEngine Engine { get; set; }
         public WallpaperSceneSource SceneSource { get; set; }
+        public string? HiddenLayers { get; set; }
         public bool Motion { get; set; }
         public string Warmup { get; set; } = "1.8";
         public string Offset { get; set; } = "0";
@@ -96,6 +104,7 @@ internal partial class WallpaperImportWindow : Window
         public int RateIndex { get; set; }
         public bool Trusted { get; set; } = true;
         public bool IncludeAudio { get; set; }
+        public bool SeparateAudio { get; set; }
         public string? AudioPath { get; set; }
         public bool Accepted { get; set; }
         public WallpaperRender? Render { get; set; }
@@ -125,6 +134,7 @@ internal partial class WallpaperImportWindow : Window
             SizeIndex = prior is null ? 0 : Math.Max(0, Array.IndexOf(Sizes, (prior.MaxWidth, prior.MaxHeight)));
             FpsIndex = prior is null ? 0 : Math.Max(0, Array.IndexOf(Rates, prior.FrameRate));
             IncludeAudio = prior?.IncludeAudio == true;
+            SeparateAudio = prior?.SeparateAudio == true;
             AudioPath = prior?.AudioPath;
             Failure = Issue = null;
             if (!CanImport) Marked = false;
@@ -208,6 +218,31 @@ internal partial class WallpaperImportWindow : Window
     private async void SteamScan_Click(object sender, RoutedEventArgs e) => await ScanAsync(null);
     private async void Rescan_Click(object sender, RoutedEventArgs e) => await ScanAsync(_lastRoots);
 
+    private async void RevealProject_Click(object sender, RoutedEventArgs e)
+    {
+        _scope = new(true, true);
+        await ReadCatalogAsync();
+    }
+
+    private async void Scope_Click(object sender, RoutedEventArgs e)
+    {
+        _scope = new(ScanUnrated.IsChecked == true, ScanRestricted.IsChecked == true);
+        if (((CheckBox)sender).IsChecked == true)
+        {
+            if (_scanned) await ScanAsync(_lastRoots);
+            else LocalizedUiText.SetText(StatusMessage, "请扫描 Steam 库或选择文件夹，仅本次使用所选分级。");
+            return;
+        }
+
+        // Remove previews and marked projects synchronously, even if a subsequent scan fails.
+        ProjectList.SelectedItem = null;
+        foreach (var hidden in _rows.Where(r => !_scope.Allows(r.Project.Rating))) DiscardRender(hidden);
+        _rows = _rows.Where(r => _scope.Allows(r.Project.Rating)).ToArray();
+        SearchBox.Clear();
+        RefreshFilter();
+        LocalizedUiText.SetText(StatusMessage, "已隐藏未选分级的壁纸。");
+    }
+
     private async void ChooseFolders_Click(object sender, RoutedEventArgs e)
     {
         var dialog = new OpenFolderDialog
@@ -250,20 +285,22 @@ internal partial class WallpaperImportWindow : Window
                 IReadOnlyList<WallpaperProject> projects;
                 WallpaperScanResult? found = null;
                 if (_initial is not null)
-                    projects = [_initial];
+                    projects = WallpaperScanner.LoadVisibleProject(_initial.ProjectPath, _scope) is { } original
+                        ? [original] : [];
                 else if (!scan)
-                    projects = _catalog.Load();
+                    projects = _catalog.Load(job.Token);
                 else
                 {
                     var locations = roots ?? WallpaperScanner.FindSteamRoots();
                     if (locations.Count == 0)
                         throw new InvalidDataException(AppLocalization.Get("没有找到 Wallpaper Engine 目录，请手动选择壁纸文件夹。"));
-                    found = WallpaperScanner.Scan(locations, job.Token);
+                    found = WallpaperScanner.Scan(locations, job.Token, _scope);
                     var prefixes = locations.Select(Path.GetFullPath)
                         .Select(dir => Path.EndsInDirectorySeparator(dir) ? dir : dir + Path.DirectorySeparatorChar).ToArray();
                     var retained = _rows.Select(r => r.Project).Where(project => found.SkippedCount != 0 ||
                         !prefixes.Any(prefix => project.ProjectPath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)));
-                    projects = found.Projects.Concat(retained).DistinctBy(p => p.Id, StringComparer.OrdinalIgnoreCase)
+                    projects = found.Projects.Concat(WallpaperScanner.RefreshVisible(retained, _scope, job.Token))
+                        .DistinctBy(p => p.Id, StringComparer.OrdinalIgnoreCase)
                         .OrderBy(p => p.Title, StringComparer.CurrentCultureIgnoreCase).ToArray();
                 }
 
@@ -292,6 +329,7 @@ internal partial class WallpaperImportWindow : Window
             }, job.Token);
             foreach (var old in _rows) DiscardRender(old);
             _rows = result.Rows;
+            _scanned |= scan;
             _lastRoots = scan ? roots : _rows.Select(r => Path.GetDirectoryName(r.Project.ProjectPath)!)
                 .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             if (_lastRoots?.Count == 0) _lastRoots = null;
@@ -321,8 +359,7 @@ internal partial class WallpaperImportWindow : Window
         var row = new ProjectRow(project);
         try
         {
-            var current = WallpaperScanner.LoadProject(project.ProjectPath);
-            row = new ProjectRow(current);
+            var current = project;
             var source = _originalSource ?? _sources.FindByProject(current.Id);
             if (source is not null)
             {
@@ -401,6 +438,12 @@ internal partial class WallpaperImportWindow : Window
         LocalizedUiText.SetText(EmptyDescription, _rows.Count == 0
             ? "自动查找 Steam 库，或选择包含 project.json 的项目文件夹或上级目录。扫描不会修改原文件。"
             : "请更换筛选条件或清空搜索。");
+        if (_initial is not null && _rows.Count == 0)
+        {
+            LocalizedUiText.SetText(EmptyHeading, "已隐藏此项目");
+            LocalizedUiText.SetText(EmptyDescription, "此项目未标明大众级，可能含成人内容。确认环境合适后再查看。");
+            RevealProject.Visibility = Visibility.Visible;
+        }
         UpdateCommands();
     }
 
@@ -471,6 +514,12 @@ internal partial class WallpaperImportWindow : Window
             OptionsScroll.ScrollToHome();
             UpdateCommands();
             await ShowAssetAsync(row);
+        }
+        else
+        {
+            ProjectTitle.Text = SourceLine.Text = Notice.Text = "";
+            ProjectTitle.ToolTip = SourceLine.ToolTip = null;
+            AssetPicker.ItemsSource = null;
         }
         UpdateCommands();
     }

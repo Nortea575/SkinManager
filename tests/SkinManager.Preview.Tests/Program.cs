@@ -222,6 +222,11 @@ internal static class Program
                     _cleanupRoot = Directory.CreateTempSubdirectory("SkinManagerSupport").FullName;
                     await CheckSupportSiteAsync(_cleanupRoot);
                 }
+                else if (args is ["--gallery-only"])
+                {
+                    _cleanupRoot = Directory.CreateTempSubdirectory("SkinManagerGallery").FullName;
+                    await GalleryChecks.RunAsync(_cleanupRoot);
+                }
                 else if (args is ["--quick-color-only"])
                 {
                     _cleanupRoot = Directory.CreateTempSubdirectory("SkinManagerQuickColor").FullName;
@@ -239,11 +244,12 @@ internal static class Program
                     if (files.Length == 0) throw new InvalidOperationException("No skin archives found.");
                     await PreviewParityChecks.RunAsync(_cleanupRoot, files.Order().Select(SkinPackageReader.ReadZipFile));
                 }
-                else if (args is ["--composition" or "--composition-audio" or "--composition-4k", var backend, var projectJson, var destination])
+                else if (args is ["--composition" or "--composition-audio" or "--composition-4k" or "--composition-song", var backend, var projectJson, var destination])
                 {
                     _cleanupRoot = Directory.CreateTempSubdirectory("SkinManagerComposition").FullName;
                     await WallpaperCompositionChecks.RunAsync(_cleanupRoot, backend, projectJson, destination,
-                        audio: args[0] != "--composition", highLoad: args[0] == "--composition-4k");
+                        audio: args[0] != "--composition", highLoad: args[0] == "--composition-4k",
+                        separateAudio: args[0] == "--composition-song");
                 }
                 else if (wallpaperOnly)
                 {
@@ -649,8 +655,8 @@ internal static class Program
     {
         var appAssembly = typeof(MainWindow).Assembly;
         var version = UpdateCoordinator.ReadCurrentVersion(appAssembly);
-        Check(version == new Version(3, 0, 0) && UpdateCoordinator.ReadCurrentVersionTag(appAssembly) == "3.0.0",
-            "更新比较读取正式版本 3.0.0");
+        Check(version == new Version(3, 1, 0) && UpdateCoordinator.ReadCurrentVersionTag(appAssembly) == "3.1.0",
+            "更新比较读取正式版本 3.1.0");
         var reviewRoot = Path.Combine(Path.GetTempPath(), "SkinManagerPreviewReview", Guid.NewGuid().ToString("N"));
         _cleanupRoot = reviewRoot;
         Directory.CreateDirectory(reviewRoot);

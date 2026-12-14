@@ -7,26 +7,31 @@ public sealed class WallpaperCatalogStore(string path)
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly string _path = Path.GetFullPath(path);
 
-    public IReadOnlyList<WallpaperProject> Load()
+    public IReadOnlyList<WallpaperProject> Load(CancellationToken cancellationToken = default)
     {
         if (!File.Exists(_path)) return [];
 
-        using var stream = File.OpenRead(_path);
+        WallpaperProject[] projects;
         try
         {
-            var projects = JsonSerializer.Deserialize<WallpaperProject[]>(stream, JsonOptions)
+            using var stream = File.OpenRead(_path);
+            projects = JsonSerializer.Deserialize<WallpaperProject[]>(stream, JsonOptions)
                 ?? throw new InvalidDataException(AppLocalization.Get("无法读取 Wallpaper Engine 壁纸索引。"));
-            return Validate(projects);
         }
         catch (JsonException error)
         {
             throw new InvalidDataException(AppLocalization.Get("无法读取 Wallpaper Engine 壁纸索引。"), error);
         }
+
+        // A 3.0 catalog contains no ratings. Do not use a cached title, rating or cover.
+        var visible = WallpaperScanner.RefreshVisible(Validate(projects), default, cancellationToken);
+        if (!projects.SequenceEqual(visible)) Save(visible);
+        return visible;
     }
 
     public void Save(IReadOnlyList<WallpaperProject> projects)
     {
-        var catalog = Validate(projects);
+        var catalog = Validate(projects).Where(p => p.Rating == WallpaperRating.Everyone).ToArray();
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
         var temporaryPath = $"{_path}.{Guid.NewGuid():N}.tmp";
         try
@@ -61,8 +66,7 @@ public sealed class WallpaperCatalogStore(string path)
                 throw new InvalidDataException(AppLocalization.Get("无法读取 Wallpaper Engine 壁纸索引。"));
             }
 
-            var preview = WallpaperScanner.GetSafePreviewPath(project);
-            result.Add(preview == project.PreviewPath ? project : project with { PreviewPath = preview });
+            result.Add(project);
         }
 
         return result;

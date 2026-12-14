@@ -759,7 +759,7 @@ public partial class MainWindow : Window
         if (_selectedPackage is { } package && SkinMarketClient.HasSubmissionBackground(package) &&
             OpenMarketWindow() is { } market)
         {
-            await market.OpenSubmissionAsync(path => _store.ExportZip(package.Id, path, overwriteExisting: false));
+            await market.OpenSubmissionAsync(package.Id);
         }
     }
 
@@ -768,6 +768,8 @@ public partial class MainWindow : Window
         SavedSkinActions.Visibility = string.Equals(_recentlySavedSkinId, package.Id, StringComparison.OrdinalIgnoreCase)
             ? Visibility.Visible : Visibility.Collapsed;
         var issue = SkinMarketClient.SubmissionBackgroundIssue(package);
+        SubmitSkinMenuItem.IsEnabled = issue is null;
+        SubmitSkinMenuItem.ToolTip = issue is null ? null : AppLocalization.Get(issue);
         SubmitSavedSkinButton.IsEnabled = issue is null;
         SavedSkinMarketHint.Visibility = issue is null ? Visibility.Collapsed : Visibility.Visible;
         if (issue is not null)
@@ -1748,6 +1750,14 @@ public partial class MainWindow : Window
 
     private string ReadDraftId() =>
         (SkinEditor.Draft.Manifest["id"] as System.Text.Json.Nodes.JsonValue)?.GetValue<string>() ?? string.Empty;
+
+    private void PreviewLayoutChanged(object sender, RoutedEventArgs e)
+    {
+        var compact = PreviewSettingsExpander.IsExpanded && DetailsScroll.ActualHeight < 435;
+        ColorItemsScrollViewer.MaxHeight = compact ? 39 : 78;
+        PreviewViewport.MinHeight = compact ? 48 : 108;
+        if (!_previewClosed) PreviewRow.MinHeight = PreviewViewport.MinHeight;
+    }
 
     private void PreviewPowerButton_Click(object sender, RoutedEventArgs e)
     {
@@ -3179,9 +3189,11 @@ public partial class MainWindow : Window
                MatchesQuery(card.Entry.Id, card.Entry.Name, card.Entry.Author, card.WorkshopId);
     }
 
-    private bool MatchesQuery(string id, string name, string? author, string? workshopId)
+    private bool MatchesQuery(string id, string name, string? author, string? workshopId) =>
+        MatchesQuery(SearchBox.Text.Trim(), id, name, author, workshopId);
+
+    internal static bool MatchesQuery(string search, string id, string name, string? author, string? workshopId)
     {
-        var search = SearchBox.Text.Trim();
         return search.Length == 0 ||
                name.Contains(search, StringComparison.CurrentCultureIgnoreCase) ||
                author?.Contains(search, StringComparison.CurrentCultureIgnoreCase) == true ||

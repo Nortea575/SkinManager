@@ -458,7 +458,9 @@ internal partial class DesktopMarketWindow : Window
         }
     }
 
-    internal async Task OpenSubmissionAsync(Action<string> exportSelectedSkin)
+    private async void LocalSubmissionButton_Click(object sender, RoutedEventArgs e) => await OpenSubmissionAsync();
+
+    internal async Task OpenSubmissionAsync(string? skinId = null)
     {
         if (_browserFailed)
             return;
@@ -474,6 +476,15 @@ internal partial class DesktopMarketWindow : Window
         DirectoryInfo? temporaryFolder = null;
         try
         {
+            skinId ??= SkinGalleryWindow.PickForSubmission(this, _store);
+            if (skinId is null) return;
+
+            var package = await Task.Run(() => _store.LoadSkin(skinId), cancellationToken);
+            if (SkinMarketClient.SubmissionBackgroundIssue(package) is { } issue)
+            {
+                SetStatus(issue, isError: true);
+                return;
+            }
             var core = await _browserReady.Task.WaitAsync(cancellationToken);
             var account = await _accountSession.RefreshAsync(cancellationToken);
             if (account is null)
@@ -485,8 +496,8 @@ internal partial class DesktopMarketWindow : Window
 
             SetStatus("正在准备本地皮肤 ZIP…");
             temporaryFolder = Directory.CreateTempSubdirectory("SkinManager-submission-");
-            var zipPath = Path.Combine(temporaryFolder.FullName, "skin.zip");
-            await Task.Run(() => exportSelectedSkin(zipPath), cancellationToken);
+            var zipPath = Path.Combine(temporaryFolder.FullName, package.Id + ".zip");
+            await Task.Run(() => SkinStore.ExportZip(package, zipPath), cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             if (new FileInfo(zipPath).Length > SkinMarketClient.MaxDownloadBytes)
                 throw new InvalidDataException(AppLocalization.Get("市场皮肤包大小无效或超过 64 MB 上限。"));
@@ -495,7 +506,7 @@ internal partial class DesktopMarketWindow : Window
             _submissionFolder?.Delete(recursive: true);
             _submissionFolder = temporaryFolder;
             temporaryFolder = null;
-            SetStatus("已选中本地皮肤 ZIP。请检查网站表单后提交。");
+            SetStatus("已为「{0}」打包，请核对表单后提交。", false, package.Name);
         }
         catch (OperationCanceledException) when (_closing || _browserFailed || _browserReady.Task.IsCanceled)
         {
@@ -533,10 +544,13 @@ internal partial class DesktopMarketWindow : Window
         core.NavigationCompleted += Completed;
         try
         {
-            core.Navigate(submissionUri.AbsoluteUri);
-            var navigation = await completion.Task.WaitAsync(cancellationToken);
-            if (!navigation.IsSuccess || core.Source != submissionUri.AbsoluteUri)
-                throw new InvalidOperationException(AppLocalization.Get("网站没有打开投稿表单。"));
+            if (core.Source != submissionUri.AbsoluteUri)
+            {
+                core.Navigate(submissionUri.AbsoluteUri);
+                var navigation = await completion.Task.WaitAsync(cancellationToken);
+                if (!navigation.IsSuccess || core.Source != submissionUri.AbsoluteUri)
+                    throw new InvalidOperationException(AppLocalization.Get("网站没有打开投稿表单。"));
+            }
 
             const string findFileInput = """
                 location.origin === 'https://ancimen.top' && location.pathname === '/market/submit'

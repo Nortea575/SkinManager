@@ -71,8 +71,42 @@ internal static class VideoRuntimeChecks
                 !window.lastVideo.isConnected && window.lastVideo.paused && !window.lastVideo.hasAttribute("src") &&
                   document.querySelector(".skin-manager-image").style.backgroundImage.includes("blob:")
                 """) == "true", "Switching to GIF stops the video and restores the image layer.");
+            if (WallpaperMediaService.CanTranscode)
+            {
+                var folder = Directory.CreateDirectory(Path.Combine(testRoot, "independent-song")).FullName;
+                File.WriteAllBytes(Path.Combine(folder, "loop.mp4"), mp4.ImageBytes!);
+                var manifest = Path.Combine(folder, "project.json");
+                File.WriteAllText(manifest, """{"type":"video","file":"loop.mp4","title":"Loop","contentrating":"Everyone"}""");
+                var project = WallpaperScanner.LoadProject(manifest);
+                var clip = new WallpaperVideoOptions(.1, .4, IncludeAudio: true, SeparateAudio: true);
+                var converted = await WallpaperMediaService.ConvertAsync(project, WallpaperConverter.Inspect(project).Single(),
+                    null, clip, null, default);
+                var withSong = converted.Draft.BuildPackage();
+                await core.ExecuteScriptAsync(SkinRuntimeCompiler.BuildRuntimeScript(withSong));
+                await WaitForPlaybackAsync(core.ExecuteScriptAsync);
+                Require(await core.ExecuteScriptAsync("""
+                    (() => {
+                      const runtime = window.__SKIN_MANAGER_RUNTIME__;
+                      const song = window.lastSong = document.querySelector("audio.skin-manager-soundtrack");
+                      runtime.setVideoVolume(37);
+                      const audible = document.hasFocus() && navigator.userActivation.hasBeenActive;
+                      const ok = song.loop && song.volume === .37 && song.muted === !audible &&
+                        document.querySelector("video.skin-manager-image").muted && runtime.blobUrls.size === 2;
+                      runtime.setVideoVolume(0);
+                      return ok && song.paused && song.muted;
+                    })()
+                    """) == "true", "Independent music uses the tray volume and leaves the visual stream muted.");
+                await core.ExecuteScriptAsync(SkinRuntimeCompiler.BuildRuntimeScript(withSong, userTransparency: 40));
+                Require(await core.ExecuteScriptAsync("window.lastSong === document.querySelector('audio.skin-manager-soundtrack')") == "true",
+                    "A style change preserves the independent audio player.");
+            }
             await core.ExecuteScriptAsync(SkinRuntimeCompiler.BuildRuntimeScript(mp4));
             await WaitForPlaybackAsync(core.ExecuteScriptAsync);
+            if (WallpaperMediaService.CanTranscode)
+                Require(await core.ExecuteScriptAsync("""
+                    !window.lastSong.isConnected && !window.lastSong.hasAttribute("src") && window.lastSong.paused &&
+                      window.__SKIN_MANAGER_RUNTIME__.blobUrls.size === 1
+                    """) == "true", "Switching back to an ordinary video releases the separate song.");
             browser.Visibility = Visibility.Hidden;
             const string hiddenAndPaused = "document.hidden && document.querySelector('video.skin-manager-image').paused";
             for (var attempt = 0; attempt < 40 && await core.ExecuteScriptAsync(hiddenAndPaused) != "true"; attempt++)

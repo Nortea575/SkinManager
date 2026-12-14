@@ -1,0 +1,16 @@
+{
+  "预览画面": "Preview",
+  "对照原版": "Compare",
+  "打开皮肤库面板": "Open skin library panel",
+  "网格浏览和批量分类": "Browse the grid and organize multiple skins",
+  "批量分类": "Organize multiple skins",
+  "移动所选": "Move selected",
+  "全选结果": "Select all results",
+  "清空选择": "Clear selection",
+  "已选择 {0} 款": "{0} selected",
+  "已将 {0} 款皮肤移至“{1}”。": "Moved {0} skins to “{1}”.",
+  "选择投稿皮肤": "Choose a skin to submit",
+  "选择并打包": "Select and package",
+  "仅支持含背景图片的皮肤，暂不接受视频。": "Choose a skin with a background image. Videos are not currently accepted.",
+  "无法读取“{0}”的封面。{1}": "Couldn't load the cover for “{0}”. {1}"
+}

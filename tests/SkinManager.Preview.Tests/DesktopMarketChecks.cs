@@ -63,6 +63,7 @@ internal static class DesktopMarketChecks
         });
         var view = (WebView2)window.FindName("MarketBrowser");
         var catalogLoads = 0;
+        var formPosts = 0;
         var firstDocument = new TaskCompletionSource<CoreWebView2>(TaskCreationOptions.RunContinuationsAsynchronously);
         view.CoreWebView2InitializationCompleted += (_, result) =>
         {
@@ -77,10 +78,11 @@ internal static class DesktopMarketChecks
             core.WebResourceRequested += (_, e) =>
             {
                 var uri = new Uri(e.Request.Uri);
+                if (uri.AbsolutePath == "/market/submit" && e.Request.Method == "POST") formPosts++;
                 var page = uri.PathAndQuery switch
                 {
                     "/market?desktop=1" => $"<main id='market'>Fixture Market</main><iframe src='/market/{package.Id}'></iframe>",
-                    "/market/submit" => "<form action='/market/submit' method='post'><input id='submission-zip' type='file' name='package'></form>",
+                    "/market/submit" => "<form action='/market/submit' method='post'><textarea id='description'></textarea><input id='submission-zip' type='file' name='package'></form>",
                     "/market/feedback" => "<main>Fixture Feedback</main>",
                     "/support" => "<main>Fixture Support</main>",
                     _ => "<main>Skin detail</main>"
@@ -209,14 +211,39 @@ internal static class DesktopMarketChecks
             core.CookieManager.AddOrUpdateCookie(accountCookie);
             await session.RefreshAsync();
 
-            await window.OpenSubmissionAsync(path =>
+            store.Save(package, replaceExisting: false);
+            var pick = window.Dispatcher.InvokeAsync(async () =>
             {
-                submittedPath = path;
-                File.WriteAllBytes(path, bytes);
-            });
-            Check(await core.ExecuteScriptAsync("document.querySelector('#submission-zip').files[0].name") == "\"skin.zip\"" &&
-                  status.Text == AppLocalization.Get("已选中本地皮肤 ZIP。请检查网站表单后提交。"),
-                "Local submission selects the exported ZIP in the original website form without submitting");
+                var gallery = window.OwnedWindows.OfType<SkinGalleryWindow>().Single();
+                try
+                {
+                    await WaitUntilAsync(() => gallery.OpenButton.IsEnabled && gallery.GalleryList.SelectedItem != null);
+                    await Task.Delay(300);
+                    await Program.SaveWindowScreenshotAsync(gallery, Path.Combine(Program.FindTestOutputDirectory(), "market-local-skin.png"));
+                    gallery.OpenButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                }
+                finally { if (gallery.IsVisible) gallery.Close(); }
+            }).Task.Unwrap();
+            window.LocalSubmissionButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await pick;
+            var selectedStatus = AppLocalization.Format("已为「{0}」打包，请核对表单后提交。", package.Name);
+            await WaitUntilAsync(() => status.Text == selectedStatus);
+            string SubmittedZip() => ((DirectoryInfo)typeof(DesktopMarketWindow)
+                .GetField("_submissionFolder", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(window)!)
+                .GetFiles("*.zip").Single().FullName;
+            var firstPath = SubmittedZip();
+            var exported = SkinPackageReader.ReadZipFile(firstPath);
+            Check(exported.Id == package.Id && exported.Files.Count == package.Files.Count &&
+                  exported.Files.All(pair => package.Files[pair.Key].SequenceEqual(pair.Value)) &&
+                  await core.ExecuteScriptAsync("document.querySelector('#submission-zip').files[0].name") == JsonSerializer.Serialize(package.Id + ".zip"),
+                "The market picker attaches exactly the selected local skin without library metadata");
+            await core.ExecuteScriptAsync("document.getElementById('description').value='draft'");
+            await window.OpenSubmissionAsync(package.Id);
+            submittedPath = SubmittedZip();
+            Check(status.Text == selectedStatus && formPosts == 0 && !File.Exists(firstPath) &&
+                  await core.ExecuteScriptAsync("document.getElementById('description').value") == "\"draft\"",
+                "Submitting the current skin replaces the ZIP without clearing the form or posting it");
+            store.Delete(package.Id);
 
             await window.OpenFeedbackAsync();
             await WaitUntilAsync(() => core.Source == "https://ancimen.top/market/feedback");

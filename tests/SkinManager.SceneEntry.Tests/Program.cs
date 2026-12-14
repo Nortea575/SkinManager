@@ -164,6 +164,37 @@ try
     Check(layers.SkippedSounds == 1 && layers.Soundtrack.Count == 2 &&
           layers.Soundtrack[0] is { Size: 3, Volume: .75 } && layers.Soundtrack[1] is { Size: 2, Volume: .5 } &&
           layers.Soundtrack.SequenceEqual(packedAudio.Soundtrack), "Looping audio differs between PKG and loose input.");
+    var clockRoot = test.CreateSubdirectory("clock").FullName;
+    var clockProject = Path.Combine(clockRoot, "project.json");
+    File.WriteAllText(clockProject, """{"type":"scene","file":"day.json","contentrating":"Everyone"}""");
+    File.WriteAllText(Path.Combine(clockRoot, "day.json"), """
+        {"objects":[{"id":7,"name":"Background","image":"base.png"},
+                    {"id":510,"name":"Time","text":{"script":"return new Date().getHours();"},"visible":{"value":true}},
+                    {"name":"Ambient","sound":["a.mp3"]}]}
+        """);
+    File.WriteAllBytes(Path.Combine(clockRoot, "a.mp3"), [1, 2, 3]);
+    var clock = WallpaperScanner.LoadProject(clockProject);
+    var choices = WallpaperSceneEntry.ReadLayers(clock, WallpaperSceneSource.Auto);
+    Check(choices.Count == 3 && choices.Single(item => item.Clock).Key == "510",
+        "Clock detection should inspect text scripts and keep stable source IDs.");
+    var clockBefore = Fingerprint(clockRoot);
+    var first = WallpaperSceneEntry.Prepare(clock, Path.Combine(test.FullName, "filtered-loose"),
+        includeAudio: true, hiddenLayers: "510," + choices[2].Key);
+    var filtered = WallpaperSceneEntry.ReadLayers(WallpaperScanner.LoadProject(first.ProjectPath), WallpaperSceneSource.Package);
+    Check(!filtered[1].Visible && filtered[0].Visible && !filtered[2].Visible &&
+        first.Soundtrack.Count == 0 && Fingerprint(clockRoot) == clockBefore,
+        "Exclusions should apply to the loose scene copy and soundtrack, with untouched sources.");
+    var clean = WallpaperSceneEntry.Prepare(clock, Path.Combine(test.FullName, "clean-clock"));
+    var cleanRoot = Path.GetDirectoryName(clean.ProjectPath)!;
+    var packedProject = WallpaperScanner.LoadProject(clean.ProjectPath);
+    var cleanBefore = Fingerprint(cleanRoot);
+    var second = WallpaperSceneEntry.Prepare(packedProject, Path.Combine(test.FullName, "filtered-pkg"),
+        includeAudio: true, hiddenLayers: "510");
+    var checkLayers = WallpaperSceneEntry.ReadLayers(WallpaperScanner.LoadProject(second.ProjectPath), WallpaperSceneSource.Auto);
+    Check(!checkLayers[1].Visible && checkLayers[0].Visible && checkLayers[2].Visible &&
+        second.Soundtrack.Count == 1 && Fingerprint(cleanRoot) == cleanBefore,
+        "PKG selection changed the source or hid an unrelated object.");
+    Reject<InvalidDataException>(() => WallpaperSceneEntry.Prepare(clock, rejected, hiddenLayers: "obsolete"));
     Console.WriteLine("Scene entry checks passed.");
 }
 finally

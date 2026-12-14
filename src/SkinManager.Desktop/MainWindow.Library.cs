@@ -19,6 +19,27 @@ public partial class MainWindow
     private bool CanReorderSkins =>
         !_isBusy && !_isEditing && string.IsNullOrWhiteSpace(SearchBox?.Text);
 
+    private async void OpenGallery_Click(object sender, RoutedEventArgs e)
+    {
+        var gallery = new SkinGalleryWindow(_store, _skinFolders, _sources,
+            _skins.Select(c => c.Entry), _selectedPackage?.Id) { Owner = this };
+        var opened = gallery.ShowDialog() == true;
+        if (gallery.FoldersChanged)
+        {
+            UpdateLibraryFolderChoices(_activeLibraryFolderId);
+            RefreshLibraryFilter();
+        }
+        if (!opened) return;
+        var card = _skins.Single(c => c.Entry.Id == gallery.SelectedId);
+        if (!MatchesLibraryFolder(card.Entry.Id)) LibraryFolderBox.SelectedIndex = 0;
+        if (_activeSource is not null && _activeSource != card.Kind) LibrarySourceBox.SelectedIndex = 0;
+        if (!MatchesSearch(card)) SearchBox.Clear();
+        SkinList.SelectedItem = card;
+        SkinList.ScrollIntoView(card);
+        if (_showingOriginal) OriginalButton_Click(sender, e);
+        if (_previewClosed) await OpenPreviewAsync();
+    }
+
     private void UpdateSortStatus()
     {
         if (SortStatusText is null || SkinList is null)

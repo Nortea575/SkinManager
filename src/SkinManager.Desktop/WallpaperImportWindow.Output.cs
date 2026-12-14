@@ -31,14 +31,25 @@ internal partial class WallpaperImportWindow
         AudioOptions.Visibility = (row.Compose ? row.Motion : row.IsVideo && row.Compress)
             ? Visibility.Visible : Visibility.Collapsed;
         IncludeSound.IsChecked = row.IncludeAudio;
+        SeparateSound.IsChecked = row.SeparateAudio;
+        SeparateSound.Visibility = row.IncludeAudio ? Visibility.Visible : Visibility.Collapsed;
         ClearMusic.Visibility = row.AudioPath is null ? Visibility.Collapsed : Visibility.Visible;
         Soundtrack.Text = !row.IncludeAudio ? AppLocalization.Get("静音")
             : row.AudioPath is null ? AppLocalization.Get("项目原声") : Path.GetFileName(row.AudioPath);
         Soundtrack.ToolTip = row.IncludeAudio ? row.AudioPath : null;
         SoundNote.Visibility = row.IncludeAudio ? Visibility.Visible : Visibility.Collapsed;
-        SoundNote.Text = AppLocalization.Get(row.AudioPath is null
+        SoundNote.Text = AppLocalization.Get(row.SeparateAudio
+            ? "视频静音，皮肤另存完整音轨（最多 32 MiB）。应用后音乐独立循环，需 SkinManager 3.1.0 或更高版本。"
+            : row.AudioPath is null
             ? "读取本地音轨，不录制桌面声音。脚本或随机触发的声音可能缺失。"
             : "配乐从头循环播放至片段结束，替代项目原声。");
+    }
+
+    private void SeparateSound_Click(object sender, RoutedEventArgs e)
+    {
+        var row = Selected!;
+        row.SeparateAudio = SeparateSound.IsChecked == true;
+        AudioChanged(row);
     }
 
     private void IncludeSound_Click(object sender, RoutedEventArgs e)

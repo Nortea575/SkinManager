@@ -7,7 +7,8 @@ using SkiaSharp;
 
 namespace SkinManager.Desktop;
 
-internal sealed record WallpaperRender(string Path, WallpaperComposition Settings, string MediaHash, int Samples, int OutputFrames);
+internal sealed record WallpaperRender(string Path, WallpaperComposition Settings, string MediaHash, int Samples,
+    int OutputFrames, string? SoundtrackHash = null);
 
 internal static partial class WallpaperMediaService
 {
@@ -29,7 +30,7 @@ internal static partial class WallpaperMediaService
         var clip = request.Clip;
         if (clip.MaxWidth is < 2 or > 3840 || clip.MaxHeight is < 2 or > 2160 ||
             (clip.MaxWidth | clip.MaxHeight) % 2 != 0 || clip.FrameRate is < 1 or > 120 ||
-            (!request.Video && clip.IncludeAudio) || (!clip.IncludeAudio && clip.AudioPath != null) ||
+            (!request.Video && clip.IncludeAudio) || (!clip.IncludeAudio && (clip.AudioPath != null || clip.SeparateAudio)) ||
             !double.IsFinite(clip.StartSeconds) || clip.StartSeconds is < 0 or > 3600 ||
             !double.IsFinite(clip.DurationSeconds) || (request.Video ? clip.DurationSeconds is <= 0 or > 600 : clip.DurationSeconds != 0) ||
             request.WarmupMs is < 400 or > 30000)
@@ -67,7 +68,7 @@ internal static partial class WallpaperMediaService
             if (current.Type == "scene")
             {
                 scene = WallpaperSceneEntry.Prepare(current, dir, token, request.SceneSource,
-                    includeAudio: clip.IncludeAudio && clip.AudioPath is null);
+                    includeAudio: clip.IncludeAudio && clip.AudioPath is null, hiddenLayers: request.HiddenLayers);
                 if (scene.ObjectCount == 0)
                     throw new InvalidDataException(AppLocalization.Get("此场景没有对象，无法生成有效背景。"));
                 source = scene.Source;
@@ -83,7 +84,7 @@ internal static partial class WallpaperMediaService
             if (request.Video)
             {
                 var rate = VideoBitRate(clip).ToString(CultureInfo.InvariantCulture);
-                var audio = await AudioArgumentsAsync(clip, manifest, token, request.WarmupMs, scene);
+                var audio = await PrepareAudioAsync(clip, manifest, output, token, request.WarmupMs, scene);
                 var info = new ProcessStartInfo(Path.Combine(ToolsDirectory!, "ffmpeg.exe"))
                 {
                     UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardError = true
@@ -157,7 +158,7 @@ internal static partial class WallpaperMediaService
                 if (encoder.ExitCode != 0)
                     throw new InvalidDataException(AppLocalization.Format("视频处理失败。{0}", detail[..Math.Min(detail.Length, 450)]));
                 var video = await ProbeAsync(output, token);
-                if (video.HasAudio != clip.IncludeAudio)
+                if (video.HasAudio != clip.EmbedAudio)
                     throw new InvalidDataException(AppLocalization.Get("合成视频的音轨与所选声音设置不符。"));
                 if (video.Width != width || video.Height != height ||
                     Math.Abs(video.DurationSeconds - (double)total / clip.FrameRate) > .05)
@@ -187,9 +188,17 @@ internal static partial class WallpaperMediaService
             token.ThrowIfCancellationRequested();
             Directory.CreateDirectory(cache);
             var fileName = Path.Combine(cache, $"{Guid.NewGuid():N}{Path.GetExtension(output)}");
+            string? soundtrackHash = null;
+            if (clip.SeparateAudio)
+            {
+                var song = output + SkinDraft.VideoAudioSuffix;
+                using (var stream = File.OpenRead(song))
+                    soundtrackHash = Convert.ToHexString(await SHA256.HashDataAsync(stream, token));
+                File.Move(song, fileName + SkinDraft.VideoAudioSuffix);
+            }
             File.Move(output, fileName);
             progress?.Report(1);
-            return new WallpaperRender(fileName, settings, Convert.ToHexString(SHA256.HashData(media)), samples, sent);
+            return new WallpaperRender(fileName, settings, Convert.ToHexString(SHA256.HashData(media)), samples, sent, soundtrackHash);
         }
         finally
         {
@@ -231,7 +240,14 @@ internal static partial class WallpaperMediaService
             if (Convert.ToHexString(SHA256.HashData(data)) != rendered.MediaHash)
                 throw new InvalidDataException(AppLocalization.Get("预览文件已变化，请重新合成。"));
             var mode = appearance ?? Recommend(rendered.Settings.Video ? null : data, project.SchemeColor);
-            var result = WallpaperConverter.CreateComposition(project, rendered.Settings, data, mode, token);
+            byte[]? song = null;
+            if (rendered.SoundtrackHash is not null)
+            {
+                song = await File.ReadAllBytesAsync(rendered.Path + SkinDraft.VideoAudioSuffix, token);
+                if (Convert.ToHexString(SHA256.HashData(song)) != rendered.SoundtrackHash)
+                    throw new InvalidDataException(AppLocalization.Get("预览文件已变化，请重新合成。"));
+            }
+            var result = WallpaperConverter.CreateComposition(project, rendered.Settings, data, mode, token, song);
             await DressWallpaperAsync(result.Draft, data, project.SchemeColor, token).ConfigureAwait(false);
             return result;
         }, token);

@@ -19,7 +19,7 @@ public sealed record PreparedWallpaperScene(
     public int SkippedSounds { get; init; }
 }
 
-public static class WallpaperSceneEntry
+public static partial class WallpaperSceneEntry
 {
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
 
@@ -38,7 +38,7 @@ public static class WallpaperSceneEntry
     // Write a single input in a new job directory. Its owner keeps it alive through rendering.
     public static PreparedWallpaperScene Prepare(WallpaperProject project, string outputDirectory,
         CancellationToken cancellationToken = default, WallpaperSceneSource source = WallpaperSceneSource.Auto,
-        bool includeAudio = false)
+        bool includeAudio = false, string? hiddenLayers = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var manifestSource = WallpaperScanner.GetSafeAssetPath(project, Path.GetFileName(project.ProjectPath))
@@ -137,6 +137,8 @@ public static class WallpaperSceneEntry
                 }
             }
 
+            if (!string.IsNullOrEmpty(hiddenLayers))
+                HideLayers(packagePath, sceneName, hiddenLayers, cancellationToken);
             var result = Inspect(packagePath, "scene.json", manifestPath, source, cancellationToken, includeAudio);
             cancellationToken.ThrowIfCancellationRequested();
             Directory.Move(scratch, target);
@@ -215,12 +217,8 @@ public static class WallpaperSceneEntry
         }
     }
 
-    private static PreparedWallpaperScene Inspect(string packagePath, string sceneName, string projectPath,
-        WallpaperSceneSource source, CancellationToken cancellationToken, bool includeAudio)
+    private static JsonElement ReadScene(FileStream package, (long Offset, long Size) scene)
     {
-        using var package = File.OpenRead(packagePath);
-        var index = WallpaperPackageReader.ReadIndex(package, cancellationToken);
-        var scene = index[sceneName];
         if (scene.Size > 8 * 1024 * 1024) throw new InvalidDataException(AppLocalization.Get("场景描述文件过大。"));
         package.Position = scene.Offset;
         var bytes = new byte[(int)scene.Size];
@@ -240,6 +238,15 @@ public static class WallpaperSceneEntry
             objects.ValueKind != JsonValueKind.Array)
             throw new InvalidDataException(AppLocalization.Get("无法解析场景或材质的 JSON 描述。"));
 
+        return root;
+    }
+
+    private static PreparedWallpaperScene Inspect(string packagePath, string sceneName, string projectPath,
+        WallpaperSceneSource source, CancellationToken cancellationToken, bool includeAudio)
+    {
+        using var package = File.OpenRead(packagePath);
+        var index = WallpaperPackageReader.ReadIndex(package, cancellationToken);
+        var objects = ReadScene(package, index[sceneName]).GetProperty("objects");
         var sounds = 0;
         var autoPlay = 0;
         var muted = 0;

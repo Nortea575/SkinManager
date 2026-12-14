@@ -16,11 +16,13 @@ public sealed record WallpaperComposition(
     int WarmupMs = 1800,
     string? EngineVersion = null,
     string? ContentHash = null,
-    string? Diagnostics = null)
+    string? Diagnostics = null,
+    string? HiddenLayers = null)
 {
     internal string Mode => Video ? "compose-video" : "compose-image";
 
     internal bool IsValid(string type) =>
+        (HiddenLayers is null || type == "scene" && HiddenLayers.Length > 0) &&
         Engine is WallpaperRenderEngine.Native or WallpaperRenderEngine.WebWallGL &&
         !string.IsNullOrWhiteSpace(EngineVersion) && ContentHash is { Length: 64 } && ContentHash.All(char.IsAsciiHexDigit) &&
         (type == "scene" ? SceneSource is WallpaperSceneSource.Loose or WallpaperSceneSource.Package :
@@ -79,13 +81,16 @@ public static partial class WallpaperConverter
     }
 
     public static (SkinDraft Draft, SkinSource Source) CreateComposition(WallpaperProject project,
-        WallpaperComposition composition, byte[] bytes, SkinAppearance appearance, CancellationToken cancellationToken = default)
+        WallpaperComposition composition, byte[] bytes, SkinAppearance appearance, CancellationToken cancellationToken = default,
+        byte[]? soundtrack = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (!composition.IsValid(project.Type))
             throw new InvalidDataException(AppLocalization.Get("请核对合成引擎和版本、入口、内容指纹、画布与时长设置。"));
         var current = CompositionProject(project, composition.SceneSource);
-        var (draft, id) = CreateDraft(current, bytes, composition.Video ? "background.mp4" : "background.png", appearance);
+        if (composition.Clip.SeparateAudio != (soundtrack is not null))
+            throw new InvalidDataException(AppLocalization.Get("合成视频的音轨与所选声音设置不符。"));
+        var (draft, id) = CreateDraft(current, bytes, composition.Video ? "background.mp4" : "background.png", appearance, soundtrack);
         var (width, height) = composition.Video
             ? SkinPackageReader.ReadCompositionVideo(bytes, composition.Clip)
             : (BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(16)), BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(20)));

@@ -102,28 +102,28 @@ internal static partial class WallpaperMediaService
 
     private static int VideoBitRate(WallpaperVideoOptions options)
     {
-        var rate = MaxBitRate(options.DurationSeconds) - (options.IncludeAudio ? AudioBitRate : 0);
+        var rate = MaxBitRate(options.DurationSeconds) - (options.EmbedAudio ? AudioBitRate : 0);
         if (rate <= 0)
             throw new InvalidDataException(AppLocalization.Get("音频已超过视频体积预算，请缩短视频或关闭声音。"));
         return rate;
     }
 
-    private static async Task<byte[]> TranscodeAsync(string input, WallpaperVideoOptions options,
+    private static async Task<(byte[] Video, byte[]? Soundtrack)> TranscodeAsync(string input, WallpaperVideoOptions options,
         IProgress<double>? progress, CancellationToken token)
     {
         if (!double.IsFinite(options.StartSeconds) || options.StartSeconds < 0 ||
             !double.IsFinite(options.DurationSeconds) || options.DurationSeconds <= 0 ||
             options.MaxWidth is < 2 or > 3840 || options.MaxHeight is < 2 or > 2160 || options.FrameRate is < 1 or > 120 ||
-            (!options.IncludeAudio && options.AudioPath != null))
+            (!options.IncludeAudio && (options.AudioPath != null || options.SeparateAudio)))
             throw new InvalidDataException(AppLocalization.Get("请检查截取区间、分辨率和帧率。"));
 
         var output = Path.Combine(Path.GetTempPath(), $"SkinManager-{Guid.NewGuid():N}.mp4");
         var rate = VideoBitRate(options);
-        var audio = await AudioArgumentsAsync(options, input, token).ConfigureAwait(false);
         var filter = $"fps=fps={options.FrameRate}:start_time=0,scale='min(iw,{options.MaxWidth})':'min(ih,{options.MaxHeight})'" +
             ":force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1";
         try
         {
+            var audio = await PrepareAudioAsync(options, input, output, token).ConfigureAwait(false);
             await RunAsync("ffmpeg.exe", [
                 "-nostdin", "-hide_banner", "-loglevel", "error", "-xerror", "-nostats", "-progress", "pipe:1",
                 "-filter_threads", "2",
@@ -139,13 +139,16 @@ internal static partial class WallpaperMediaService
                 .ConfigureAwait(false);
             if (new FileInfo(output).Length > SkinPackageReader.MaxSingleFileBytes)
                 throw new InvalidDataException(AppLocalization.Get("转码结果超过 32 MiB，请缩短视频或降低分辨率。"));
-            if (options.IncludeAudio && !(await ProbeAsync(output, token).ConfigureAwait(false)).HasAudio)
+            if (options.IncludeAudio && (await ProbeAsync(output, token).ConfigureAwait(false)).HasAudio != options.EmbedAudio)
                 throw new InvalidDataException(AppLocalization.Get("合成视频的音轨与所选声音设置不符。"));
-            return await File.ReadAllBytesAsync(output, token).ConfigureAwait(false);
+            var song = options.SeparateAudio
+                ? await File.ReadAllBytesAsync(output + SkinDraft.VideoAudioSuffix, token).ConfigureAwait(false) : null;
+            return (await File.ReadAllBytesAsync(output, token).ConfigureAwait(false), song);
         }
         finally
         {
             File.Delete(output);
+            if (options.SeparateAudio) File.Delete(output + SkinDraft.VideoAudioSuffix);
         }
     }
 
@@ -207,10 +210,11 @@ internal static partial class WallpaperMediaService
         var path = WallpaperConverter.CheckedPath(current, asset.FilePath);
         var video = WallpaperConverter.IsVideo(asset.Name);
         byte[] bytes;
+        byte[]? soundtrack = null;
         string name = asset.Name;
         if (options is not null)
         {
-            bytes = await TranscodeAsync(path, options, progress, token).ConfigureAwait(false);
+            (bytes, soundtrack) = await TranscodeAsync(path, options, progress, token).ConfigureAwait(false);
             name = "background.mp4";
         }
         else if (video)
@@ -224,7 +228,7 @@ internal static partial class WallpaperMediaService
         }
         token.ThrowIfCancellationRequested();
         var mode = appearance ?? Recommend(video ? null : bytes, current.SchemeColor);
-        var result = WallpaperConverter.Create(current, asset, bytes, name, mode, options is not null);
+        var result = WallpaperConverter.Create(current, asset, bytes, name, mode, options is not null, soundtrack);
         await DressWallpaperAsync(result.Draft, bytes, current.SchemeColor, token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         progress?.Report(1);

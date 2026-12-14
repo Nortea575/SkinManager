@@ -19,6 +19,8 @@
             <Button x:Name="BackButton" Content="{local:Loc '返回'}" Margin="0,0,6,0" Padding="10,5"
                     IsEnabled="False" Click="BackButton_Click" />
             <Button Content="{local:Loc '皮肤市场'}" Padding="10,5" Click="CatalogButton_Click" />
+            <Button x:Name="LocalSubmissionButton" Content="{local:Loc '从本地投稿'}" Margin="6,0,0,0" Padding="10,5"
+                    ToolTip="{local:Loc '从皮肤库选择皮肤，打包后填入投稿表单'}" Click="LocalSubmissionButton_Click" />
             <Button DockPanel.Dock="Right" Content="{local:Loc '反馈'}" Padding="10,5" Click="FeedbackButton_Click" />
             <Button DockPanel.Dock="Right" Content="{local:Loc '个人中心'}" Margin="0,0,6,0" Padding="10,5"
                     Click="AccountButton_Click" />

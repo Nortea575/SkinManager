@@ -257,7 +257,11 @@ internal static class SharedFillEngineTests
         assert.equal(image.nextSibling, overlay, "a new image stays underneath an existing overlay");
         assert.equal(image.style.backgroundImage, 'url("blob:gif")');
         assert.equal(image.style.backgroundPosition, "20% 80%");
+        backdrop.sync({ ...backgroundConfig, imageUrl: "gif" });
+        assert.equal(image.style.backgroundSize, "cover", "legacy stills fill a viewport larger than their native size");
+        assert.equal(image.style.backgroundPosition, "center", "a previous focal point does not leak into a new still");
         backdrop.sync({ ...backgroundConfig, imageUrl: "gif", fit: "contain", opacity: 0.7 });
+        assert.equal(image.style.backgroundSize, "contain", "an explicit fit is respected");
         assert.equal(body.children[0], background, "background reuses the same DOM node");
         assert.equal(background.children[0], image, "updating opacity and fit retains the animated image node");
         assert.equal(image.style.opacity, 0.7);

@@ -119,10 +119,11 @@ public static partial class WallpaperConverter
     }
 
     public static (SkinDraft Draft, SkinSource Source) Create(
-        WallpaperProject project, WallpaperAsset asset, byte[] bytes, string fileName, SkinAppearance appearance, bool transcoded)
+        WallpaperProject project, WallpaperAsset asset, byte[] bytes, string fileName, SkinAppearance appearance,
+        bool transcoded, byte[]? soundtrack = null)
     {
         var path = CheckedPath(project, asset.FilePath);
-        var (draft, id) = CreateDraft(project, bytes, fileName, appearance);
+        var (draft, id) = CreateDraft(project, bytes, fileName, appearance, soundtrack);
         var mode = asset.IsCover ? "cover" : transcoded ? "transcode" :
             project.Type == "scene" ? "static" : project.Type == "web" ? "web" : "direct";
         var source = new SkinSource(id, SkinSourceKind.WallpaperEngine, project, mode,
@@ -131,7 +132,7 @@ public static partial class WallpaperConverter
     }
 
     private static (SkinDraft Draft, string Id) CreateDraft(
-        WallpaperProject project, byte[] bytes, string fileName, SkinAppearance appearance)
+        WallpaperProject project, byte[] bytes, string fileName, SkinAppearance appearance, byte[]? soundtrack)
     {
         var title = string.Concat(project.Title.Select(c => char.IsControl(c) ? ' ' : c)).Trim();
         if (title.Length > 120) title = title[..(char.IsHighSurrogate(title[119]) ? 119 : 120)].TrimEnd();
@@ -139,7 +140,8 @@ public static partial class WallpaperConverter
         var draft = SkinCreation.Create(id, title, appearance);
         if (project.Author is not null) draft.Manifest["author"] = project.Author;
         if (project.SchemeColor is not null) draft.Manifest["tokens"]!["color.accent"] = project.SchemeColor;
-        draft.SetBackgroundImage(bytes, "background" + Path.GetExtension(fileName));
+        draft.SetBackgroundImage(bytes, "background" + Path.GetExtension(fileName), soundtrack);
+        draft.Manifest["background"]!["fit"] = "cover";
         _ = draft.BuildPackage();
         return (draft, id);
     }
@@ -147,7 +149,8 @@ public static partial class WallpaperConverter
     public static void ReplaceBackground(SkinDraft draft, SkinPackage replacement)
     {
         var original = draft.Manifest["background"]?["image"]?.GetValue<string>();
-        draft.SetBackgroundImage(replacement.ImageBytes!, Path.GetFileName(replacement.ImagePath!));
+        replacement.Files.TryGetValue(replacement.ImagePath + SkinDraft.VideoAudioSuffix, out var soundtrack);
+        draft.SetBackgroundImage(replacement.ImageBytes!, Path.GetFileName(replacement.ImagePath!), soundtrack);
         if (SkinPackageReader.IsSupportedVideoPath(replacement.ImagePath) &&
             replacement.Files.TryGetValue(replacement.ImagePath + SkinDraft.VideoCoverSuffix, out var cover))
             draft.SetVideoCover(cover);
