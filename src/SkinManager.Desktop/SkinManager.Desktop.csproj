@@ -25,7 +25,8 @@
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35" />
     <PackageReference Include="SkiaSharp" Version="3.119.4" />
     <InternalsVisibleTo Include="SkinManager.Preview.Tests" />
-    <EmbeddedResource Include="..\..\assets\CodexBase-26.1027.3384.0.zip" LogicalName="SkinManager.Desktop.Resources.CodexBase-26.1027.3384.0.zip" />
+    <EmbeddedResource Include="..\..\assets\CodexBase-26.1027.3384.0.zip;..\..\assets\CodexBase-26.1209.5187.0.zip"
+                      LogicalName="SkinManager.Desktop.Resources.%(Filename)%(Extension)" />
     <EmbeddedResource Include="..\..\CHANGELOG.md" LogicalName="SkinManager.Desktop.Resources.CHANGELOG.md" />
     <EmbeddedResource Include="..\..\CHANGELOG.en.md" LogicalName="SkinManager.Desktop.Resources.CHANGELOG.en.md" WithCulture="false" Condition="Exists('..\..\CHANGELOG.en.md')" />
     <Resource Include="..\..\assets\icons\SkinManager.ico" Link="SkinManager.ico" />

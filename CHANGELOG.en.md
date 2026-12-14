@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.5.0 · 2026-12-14
+
+- Updated the home and conversation layouts in the library, editor, and full-screen preview. Skins now target the title bar, project list, composer, and messages in the updated Codex desktop app for Windows.
+- Fixed conversations picking up home screen styles when multiple pages were open. Backgrounds, corner radii, opacity, and blur now apply to the intended areas in the composer and messages.
+- Market previews support both the current and previous layouts. Reapply your skin once after upgrading. No conversion is needed.
+
 ## 2.4.0 · 2026-12-14
 
 - Create local skins with MP4 (H.264) or WebM (VP8 or VP9) videos. Backgrounds loop silently and support position, brightness, and opacity adjustments. The limit is 32 MB per file. The skin market does not yet accept video packages.

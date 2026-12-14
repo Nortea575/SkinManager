@@ -11,7 +11,8 @@ namespace SkinManager.Desktop;
 
 public partial class App : Application
 {
-    internal const string PreviewBaseVersion = "26.1027.3384.0";
+    internal const string PreviewBaseVersion = "26.1209.5187.0";
+    internal const string LegacyPreviewBaseVersion = "26.1027.3384.0";
     protected override void OnStartup(StartupEventArgs e)
     {
         AppLocalization.Initialize();
@@ -57,9 +58,9 @@ public partial class App : Application
     internal static bool IsAutostartInvocation(IEnumerable<string> arguments) =>
         arguments.Any(argument => string.Equals(argument, "--autostart", StringComparison.OrdinalIgnoreCase));
 
-    internal static BasePackage ReadEmbeddedBasePackage()
+    internal static BasePackage ReadEmbeddedBasePackage(string sourceVersion = PreviewBaseVersion)
     {
-        const string resourceName = "SkinManager.Desktop.Resources.CodexBase-" + PreviewBaseVersion + ".zip";
+        var resourceName = "SkinManager.Desktop.Resources.CodexBase-" + sourceVersion + ".zip";
         using var source = Assembly.GetExecutingAssembly().GetManifestResourceStream(resourceName)
             ?? throw new InvalidOperationException(AppLocalization.Format("内置原生预览资源不可用：{0}", resourceName));
         using var destination = new MemoryStream();

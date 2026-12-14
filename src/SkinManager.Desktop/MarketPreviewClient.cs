@@ -43,9 +43,9 @@ internal sealed partial class MarketPreviewClient(HttpClient httpClient)
         AutomaticDecompression = DecompressionMethods.All
     }));
 
-    internal async Task<MarketPreviewManifest?> ReadManifestAsync(string slug, string sourceVersion, CancellationToken cancellationToken)
+    internal async Task<MarketPreviewManifest?> ReadManifestAsync(string slug, CancellationToken cancellationToken)
     {
-        var uri = PreviewUri(slug, "preview.json");
+        var uri = PreviewUri(slug, $"preview.json?base={App.PreviewBaseVersion}");
         var resource = await ReadAsync(uri, MaxManifestBytes, ManifestLifetime, cancellationToken).ConfigureAwait(false);
         if (resource is null)
         {
@@ -58,8 +58,9 @@ internal sealed partial class MarketPreviewClient(HttpClient httpClient)
         }
 
         var manifest = JsonSerializer.Deserialize<MarketPreviewManifest>(resource.Bytes, JsonOptions);
-        if (manifest is not { FormatVersion: 1, RendererVersion: "1.0.0" or "1.2.0", Skin: { } skin, Runtime: { } runtime } ||
-            manifest.BaseVersion != sourceVersion ||
+        if (manifest is not { FormatVersion: 1, Skin: { } skin, Runtime: { } runtime } ||
+            (manifest.BaseVersion, manifest.RendererVersion) is not
+                ((App.PreviewBaseVersion, "1.3.0") or (App.LegacyPreviewBaseVersion, "1.0.0" or "1.2.0")) ||
             string.IsNullOrWhiteSpace(skin.Name) ||
             skin.Appearance is not ("light" or "dark" or "system") ||
             runtime.Styles is null || runtime.Images is null)

@@ -17,11 +17,12 @@ internal static class SharedFillEngineTests
         Require(runtimeScript.Contains("const getStyle = (element) => getComputedStyle(element)", StringComparison.Ordinal) &&
                 previewScript.Contains("const getStyle = (element) => getComputedStyle(element)", StringComparison.Ordinal),
             "Both hosts preserve the window receiver when supplying getComputedStyle.");
-        Require(runtimeScript.Contains("owner.firstElementChild", StringComparison.Ordinal) &&
-                previewScript.Contains("owner.querySelector(\":scope > div\")", StringComparison.Ordinal),
-            "Runtime and preview retain their distinct native message surface targets.");
+        Require(runtimeScript.Contains("surfaceFor: createSkinSurfaceResolver(codex)", StringComparison.Ordinal) &&
+                previewScript.Contains("const surfaceFor = createSkinSurfaceResolver(codex)", StringComparison.Ordinal),
+            "Runtime and preview share the same surface rules as the generated CSS.");
 
-        var harness = engineSource + "\n" + Harness;
+        var contract = runtimeScript.Split("const codex = ", 2)[1].Split('\n', 2)[0].TrimEnd('\r', ';');
+        var harness = engineSource + "\nconst codex = " + contract + ";\n" + Harness;
         var path = Path.Combine(Path.GetTempPath(), $"skin-manager-fill-engine-{Guid.NewGuid():N}.js");
         File.WriteAllText(path, harness);
         try
@@ -52,6 +53,17 @@ internal static class SharedFillEngineTests
 
     private const string Harness = """
         const assert = require("node:assert/strict");
+        const resolveSurface = createSkinSurfaceResolver(codex);
+        const message = { matches: () => false };
+        assert.equal(resolveSurface(message, "message.user"), message, "Native user bubble is its own fill surface.");
+        assert.equal(resolveSurface(message, "message.assistant"), message, "Final response prose is its own surface.");
+        const child = {};
+        const oldArticle = { matches: s => s === ":is(article)", querySelector: s => s === ":scope > div:first-of-type" ? child : null };
+        assert.equal(resolveSurface(oldArticle, "message.user"), child, "Legacy articles fill only their message body.");
+        const homeComposer = { matches: s => s.includes('data-composer-placement="home"'), querySelector: s => s === ":scope [data-composer-body]" ? child : null };
+        assert.equal(resolveSurface(homeComposer, "composer"), child, "Home input fills the body.");
+        homeComposer.matches = () => false;
+        assert.equal(resolveSurface(homeComposer, "composer"), homeComposer, "Thread input fills the outer surface.");
         class FakeStyle {
           constructor(element) { this.element = element; this.values = new Map(); this.priorities = new Map(); }
           get backgroundColor() { return this.getPropertyValue("background-color"); }

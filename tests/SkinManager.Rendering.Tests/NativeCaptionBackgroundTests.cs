@@ -205,16 +205,37 @@ internal static class NativeCaptionBackgroundTests
         let oldRuntimeWasRemoved = false;
         app.window.__SKIN_MANAGER_RUNTIME__ = {
           appearanceVersion: 4,
-          injectionVersion: 1,
+          injectionVersion: 2,
           apply() { assert.fail("The previous injection implementation must be removed before applying the skin."); },
           remove() { oldRuntimeWasRemoved = true; },
         };
         vm.runInContext(runtimeSource, app.context);
         assert.equal(oldRuntimeWasRemoved, true, "The new runtime removes the previous injection implementation before starting.");
         assert.equal(app.window.__SKIN_MANAGER_RUNTIME__.appearanceVersion, 4);
-        assert.equal(app.window.__SKIN_MANAGER_RUNTIME__.injectionVersion, 2);
+        assert.equal(app.window.__SKIN_MANAGER_RUNTIME__.injectionVersion, 3);
         assert.equal(app.document.documentElement.getAttribute("data-theme"), "light", "A v2 light-only skin pins the host to its authored appearance.");
         const manager = app.window.__SKIN_MANAGER_RUNTIME__;
+        const threads = Array.from({length: 4}, () => new FakeElement("div"));
+        const activePage = new FakeElement("section");
+        activePage.setAttribute("data-app-shell-active-page", "true");
+        for (const [index, thread] of threads.entries()) {
+          thread.getClientRects = () => index === 1 ? [{}] : [];
+          thread.closest = (selector) => selector === "[data-app-shell-active-page]" ? activePage : null;
+          manager.parts.set(thread, "conversation");
+        }
+        assert.equal(manager.scene(), "conversation", "A cached invisible thread cannot mask the visible second thread.");
+        activePage.setAttribute("data-app-shell-active-page", "false");
+        assert.equal(manager.scene(), "home", "Inactive pages do not win a scene switch while still animating.");
+        activePage.setAttribute("data-app-shell-active-page", "true");
+        const home = new FakeElement("div");
+        home.closest = threads[1].closest;
+        home.matches = (selector) => selector.includes('data-composer-placement="home"');
+        manager.parts.set(home, "composer");
+        assert.equal(manager.scene(), "home", "A visible home composer takes precedence over a retained transcript.");
+        home.getClientRects = () => [];
+        assert.equal(manager.scene(), "conversation", "The same mounted controls can switch scenes without new nodes.");
+        manager.parts.delete(home);
+        for (const thread of threads) manager.parts.delete(thread);
         const styleElement = manager.styleElement;
         assert.ok(styleElement?.isConnected, "A runtime with active CSS inserts its style element in the document head.");
         const activeKey = manager.activeKey;

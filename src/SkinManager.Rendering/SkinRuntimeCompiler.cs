@@ -132,7 +132,7 @@ public static class SkinRuntimeCompiler
             return;
           }
           if (existing) {
-            if (existing.appearanceVersion === 4 && existing.injectionVersion === 2 && typeof existing.apply === "function") {
+            if (existing.appearanceVersion === 4 && existing.injectionVersion === 3 && typeof existing.apply === "function") {
               existing.apply(runtimePackage);
               return;
             }
@@ -155,8 +155,6 @@ public static class SkinRuntimeCompiler
             reconcileFrame: null,
             pendingDiscoverRoots: new Set(),
             pendingReleaseRoots: new Set(),
-            pendingReleaseOwners: new Set(),
-            pendingRebindOwners: new Set(),
             pendingNeedsRefresh: false,
             activeKey: null,
             active: null,
@@ -171,7 +169,8 @@ public static class SkinRuntimeCompiler
             partOriginals: new Map(),
             blobUrls: new Map(),
             appearanceVersion: 4,
-            injectionVersion: 2,
+            injectionVersion: 3,
+            surfaceFor: createSkinSurfaceResolver(codex),
           };
 
           const getStyle = (element) => getComputedStyle(element);
@@ -182,14 +181,13 @@ public static class SkinRuntimeCompiler
           });
           const fills = createSkinFillBindings({
             document, codex, getComputedStyle: getStyle,
-            surfaceFor: (owner, part) => manager.surfaceFor(owner, part),
+            surfaceFor: manager.surfaceFor,
             isBackgroundActive: background.isActive,
           });
 
           const partSelectors = codex.partSelectors;
 
           const isElement = (value) => value && value.nodeType === 1;
-          const includesScope = (scope, element) => scope === element || (scope?.contains && scope.contains(element));
           const collect = (scope, selector) => {
             const found = [];
             if (isElement(scope) && scope.matches(selector)) found.push(scope);
@@ -344,31 +342,38 @@ public static class SkinRuntimeCompiler
 
           manager.installObserver = () => {
             if (manager.observer || !document.documentElement) return;
+            // A change to a :has() witness can also change its existing ancestor's role.
+            const checkAncestor = (target, selector) => {
+              const ancestor = target.closest(selector);
+              if (ancestor) manager.pendingDiscoverRoots.add(ancestor);
+            };
+            const stateAttributes = new Set(["hidden", "aria-hidden", "data-app-shell-active-page",
+              "data-selected", "aria-selected", "aria-current", "aria-disabled", "disabled"]);
             manager.observer = new MutationObserver((mutations) => {
               for (const mutation of mutations) {
+                const target = mutation.target;
                 if (mutation.type === "childList") {
-                  for (const removed of mutation.removedNodes) {
-                    if (isElement(removed) && !isManagerOwned(removed)) manager.pendingReleaseRoots.add(removed);
-                  }
-                  for (const added of mutation.addedNodes) {
-                    if (isElement(added) && !isManagerOwned(added)) {
-                      manager.pendingDiscoverRoots.add(added);
+                  for (const node of [...mutation.removedNodes, ...mutation.addedNodes]) {
+                    if (!isElement(node)) continue;
+                    manager.pendingNeedsRefresh = true;
+                    if (isManagerOwned(node)) continue;
+                    if (node.isConnected) manager.pendingDiscoverRoots.add(node);
+                    else manager.pendingReleaseRoots.add(node);
+                    if (node.matches(codex.homeSentinelSelector) || node.querySelector(codex.homeSentinelSelector)) {
+                      checkAncestor(target, codex.homeRootSelector);
                     }
+                    if (node.matches(codex.composerBody) || node.querySelector(codex.composerBody)) {
+                      checkAncestor(target, codex.composerSurface);
+                    }
+                    if (codex.nestedSurfaces[manager.parts.get(target)]) manager.pendingDiscoverRoots.add(target);
                   }
-                  const targetPart = isElement(mutation.target) ? manager.parts.get(mutation.target) : null;
-                  if (targetPart === "composer" || targetPart === "message.user" || targetPart === "message.assistant") {
-                    manager.pendingRebindOwners.add(mutation.target);
-                  }
-                  manager.pendingNeedsRefresh = true;
                   continue;
                 }
 
-                const target = mutation.target;
                 if (!isElement(target) || isManagerOwned(target)) continue;
                 if (mutation.attributeName === "style") {
-                  const binding = fills.bindings.get(target);
                   if (!fills.isAppliedFill(target)) {
-                    if (binding) fills.scheduleOwnerFill(binding.owner);
+                    fills.scheduleOwnerFill(fills.bindings.get(target)?.owner ?? target);
                     manager.pendingNeedsRefresh = true;
                   }
                   continue;
@@ -380,20 +385,13 @@ public static class SkinRuntimeCompiler
                   continue;
                 }
 
-                const currentPart = manager.parts.get(target);
-                if (currentPart && !manager.matchesPart(target, currentPart)) {
-                  manager.pendingReleaseOwners.add(target);
-                  manager.pendingDiscoverRoots.add(target);
-                } else if (!currentPart) {
-                  manager.pendingDiscoverRoots.add(target);
-                }
-                if (mutation.attributeName === codex.composerVariantAttribute
-                  && currentPart === "composer") manager.pendingRebindOwners.add(target);
-                const binding = fills.bindings.get(target);
-                if (binding) fills.scheduleOwnerFill(binding.owner);
+                if (!stateAttributes.has(mutation.attributeName)) manager.pendingDiscoverRoots.add(target);
+                if (mutation.attributeName === "data-testid") checkAncestor(target, codex.homeRootSelector);
+                if (mutation.attributeName === "data-composer-body") checkAncestor(target, codex.composerSurface);
+                fills.scheduleOwnerFill(fills.bindings.get(target)?.owner ?? target);
                 manager.pendingNeedsRefresh = true;
               }
-              manager.scheduleReconcile();
+              if (manager.pendingNeedsRefresh) manager.scheduleReconcile();
             });
             manager.observer.observe(document.documentElement, {
               childList: true,
@@ -411,8 +409,6 @@ public static class SkinRuntimeCompiler
                 if (!root.isConnected && !isManagerOwned(root)) manager.releaseSubtree(root);
               }
               manager.pendingReleaseRoots.clear();
-              for (const owner of manager.pendingReleaseOwners) manager.releaseOwner(owner);
-              manager.pendingReleaseOwners.clear();
 
               const roots = Array.from(manager.pendingDiscoverRoots);
               manager.pendingDiscoverRoots.clear();
@@ -422,8 +418,6 @@ public static class SkinRuntimeCompiler
                 }
               }
 
-              for (const owner of manager.pendingRebindOwners) manager.rebindOwner(owner);
-              manager.pendingRebindOwners.clear();
               if (manager.pendingNeedsRefresh) manager.refreshActive(false);
               manager.pendingNeedsRefresh = false;
               if (manager.active?.background) background.sync(manager.active.background);
@@ -530,77 +524,40 @@ public static class SkinRuntimeCompiler
           };
 
           manager.scene = () => {
-            const visibleComposers = collect(document.documentElement, partSelectors.composer).filter(isVisible);
-            if (visibleComposers.some((composer) => composer.getAttribute(codex.composerVariantAttribute) !== codex.composerHomeVariant)) return "conversation";
-            if (visibleComposers.length > 0) return "home";
-            const thread = document.querySelector(partSelectors.conversation);
-            if (isVisible(thread)) return "conversation";
-            const visibleMessage = Array.from(document.querySelectorAll(codex.messageRoleSelector))
-              .some((message) => isVisible(message));
-            if (visibleMessage) return "conversation";
-            return "home";
+            // Cached pages can retain their own active flag. Only the rendered controls have useful rects.
+            let unscopedScene = null;
+            for (const candidate of ["composer", "conversation", "home", "message.user", "message.assistant"]) {
+              for (const [owner, part] of manager.parts) {
+                if (part !== candidate) continue;
+                const page = owner.closest("[data-app-shell-active-page]");
+                if (page ? page.getAttribute("data-app-shell-active-page") !== "true" : unscopedScene) continue;
+                if (!isVisible(owner)) continue;
+                const home = part === "home" || (part === "composer" && owner.matches(codex.nestedSurfaces.composer.when));
+                const scene = home ? "home" : "conversation";
+                if (page) return scene;
+                unscopedScene = scene;
+              }
+            }
+            return unscopedScene ?? "home";
           };
 
           manager.discover = (scope) => {
-            if (!scope?.querySelectorAll) return;
-            const candidates = new Map();
-            const add = (part, elements) => {
-              for (const element of elements) {
-                if (isElement(element)) candidates.set(element, part);
-              }
-            };
-            add("window", collect(scope, partSelectors.window));
-            add("content", collect(scope, partSelectors.content));
-            add("sidebar", collect(scope, partSelectors.sidebar));
-            add("header", collect(scope, partSelectors.header));
-            const homeAreas = collect(scope, codex.homeRootSelector)
-              .filter((element) => element.querySelector(codex.homeSentinelSelector));
-            if (isElement(scope)) {
-              const activeHome = scope.closest(codex.homeRootSelector);
-              if (activeHome?.querySelector(codex.homeSentinelSelector)) homeAreas.push(activeHome);
+            // A virtualized turn can change roles without replacing its child elements.
+            for (const element of collect(scope, "[data-skin-part]")) {
+              const part = manager.parts.get(element);
+              if (part && !element.matches(partSelectors[part])) manager.releaseOwner(element);
             }
-            add("home", homeAreas);
-            add("home.hero", collect(scope, partSelectors["home.hero"]));
-            add("projectList", collect(scope, partSelectors.projectList));
-            add("conversation", collect(scope, partSelectors.conversation));
-            const userMessages = collect(scope, partSelectors["message.user"]);
-            const assistantMessages = collect(scope, partSelectors["message.assistant"]);
-            add("message.user", userMessages);
-            add("message.assistant", assistantMessages);
-            add("codeBlock", collect(scope, codex.codeBlockSelector).filter((pre) => !!pre.closest(codex.messageArticleSelector)));
-
-            const composerOwners = collect(scope, partSelectors.composer);
-            add("composer", composerOwners);
-            add("composer.editor", collect(scope, partSelectors["composer.editor"])
-              .filter((editor) => !!editor.closest(partSelectors.composer)));
-            add("composer.toolbar", collect(scope, partSelectors["composer.toolbar"])
-              .filter((toolbar) => !!toolbar.closest(partSelectors.composer)));
-            add("button.primary", collect(scope, partSelectors["button.primary"]));
-            add("button.secondary", collect(scope, partSelectors["button.secondary"]));
-            add("dialog", collect(scope, partSelectors.dialog));
-
-            for (const [element, part] of candidates) manager.mark(element, part);
-          };
-
-          manager.matchesPart = (element, part) => {
-            if (!isElement(element)) return false;
-            if (part === "home") return element.matches(codex.homeRootSelector) && !!element.querySelector(codex.homeSentinelSelector);
-            if (part === "composer") return element.matches(partSelectors.composer);
-            if (part === "composer.editor" || part === "composer.toolbar" || part === "codeBlock" || part === "dialog") {
-              const selector = partSelectors[part];
-              if (!element.matches(selector)) return false;
-              if (part === "codeBlock") return !!element.closest(codex.messageArticleSelector);
-              if (part === "composer.editor" || part === "composer.toolbar") return !!element.closest(partSelectors.composer);
-              return true;
+            for (const [part, selector] of Object.entries(partSelectors)) {
+              for (const element of collect(scope, selector)) manager.mark(element, part);
             }
-            const selector = partSelectors[part];
-            return !!selector && element.matches(selector);
           };
 
           manager.mark = (element, part) => {
             const oldPart = manager.parts.get(element);
             if (oldPart === part && element.getAttribute("data-skin-part") === part) {
-              manager.rebindOwner(element);
+              if (codex.nestedSurfaces[part] && fills.bindings.get(manager.surfaceFor(element, part))?.owner !== element) {
+                manager.bindOwner(element, part);
+              }
               return;
             }
             if (oldPart && oldPart !== part) manager.releaseOwner(element);
@@ -612,24 +569,8 @@ public static class SkinRuntimeCompiler
             manager.bindOwner(element, part);
           };
 
-          manager.surfaceFor = (owner, part) => {
-            if (part === "composer") {
-              if (owner.matches(codex.composerHomeVariantSelector)) return owner.querySelector(codex.composerBodySelector);
-              return owner;
-            }
-            if (part === "message.user" || part === "message.assistant") return owner.firstElementChild;
-            return owner;
-          };
-
           manager.bindOwner = (owner, part) =>
             fills.bind(owner, part, manager.active?.fillOpacity?.[part]);
-
-          manager.rebindOwner = (owner) => {
-            const part = manager.parts.get(owner);
-            if (!part) return;
-            if (owner.isConnected) manager.bindOwner(owner, part);
-            else fills.unbind(owner);
-          };
 
           manager.rebindAll = () => {
             fills.reset();

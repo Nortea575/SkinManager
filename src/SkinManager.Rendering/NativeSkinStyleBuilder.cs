@@ -250,15 +250,7 @@ public static class NativeSkinStyleBuilder
               const managerKey = "__SKIN_MANAGER_NATIVE_FILL__";
               let manager = window[managerKey];
               if (!manager) {
-                const surfaceFor = (owner, part) => {
-                  if (part === "composer" && owner.matches(codex.composerHomeVariantSelector)) {
-                    return owner.querySelector(":scope " + codex.composerBodySelector);
-                  }
-                  if (part === "message.user" || part === "message.assistant") {
-                    return owner.querySelector(":scope > div");
-                  }
-                  return owner;
-                };
+                const surfaceFor = createSkinSurfaceResolver(codex);
                 const getStyle = (element) => getComputedStyle(element);
                 const background = createSkinBackground({
                   document, codex, getComputedStyle: getStyle,
@@ -686,7 +678,7 @@ public static class NativeSkinStyleBuilder
     {
         var groups = properties
             .Where(pair => CssProperties.ContainsKey(pair.Key) && TryBuildComponentValue(pair.Key, pair.Value, out _))
-            .GroupBy(pair => (componentId == "composer" || CodexAdapter.SurfaceTargetSuffixes.ContainsKey(componentId)) && SurfaceProperties.Contains(pair.Key));
+            .GroupBy(pair => CodexAdapter.NestedSurfaces.ContainsKey(componentId) && SurfaceProperties.Contains(pair.Key));
         foreach (var group in groups)
         {
             var targetSelectors = stateSuffixes.SelectMany(suffix => group.Key
@@ -723,18 +715,12 @@ public static class NativeSkinStyleBuilder
 
     private static IReadOnlyList<string> SurfaceSelectors(string componentId, string ownerSelector)
     {
-        if (componentId == "composer")
-        {
-            return
-            [
-                ownerSelector + CodexAdapter.ComposerHomeSurfaceSelector,
-                ownerSelector + CodexAdapter.ComposerThreadSurfaceSelector
-            ];
-        }
+        if (!CodexAdapter.NestedSurfaces.TryGetValue(componentId, out var rule)) return [ownerSelector];
 
         return
         [
-            ownerSelector + (CodexAdapter.SurfaceTargetSuffixes.TryGetValue(componentId, out var suffix) ? suffix : string.Empty)
+            $"{ownerSelector}{rule.When} {rule.Target}",
+            $"{ownerSelector}:not({rule.When})"
         ];
     }
 

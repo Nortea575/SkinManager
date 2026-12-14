@@ -10,15 +10,15 @@ namespace SkinManager.Desktop;
 
 internal partial class MarketPreviewWindow : Window
 {
-    private readonly BasePackage _basePackage;
+    private readonly Lazy<BasePackage> _currentBase;
     private readonly string _slug;
     private ThemePreviewRenderer? _renderer;
     private MarketPreviewManifest? _manifest;
     private CancellationTokenSource? _selection;
 
-    internal MarketPreviewWindow(BasePackage basePackage, string slug)
+    internal MarketPreviewWindow(Lazy<BasePackage> currentBase, string slug)
     {
-        _basePackage = basePackage;
+        _currentBase = currentBase;
         _slug = slug;
         InitializeComponent();
         Icon = App.ReadApplicationIcon();
@@ -69,7 +69,7 @@ internal partial class MarketPreviewWindow : Window
         {
             if (_manifest is null)
             {
-                var manifest = await MarketPreviewClient.Shared.ReadManifestAsync(_slug, _basePackage.SourceVersion, cancellationToken);
+                var manifest = await MarketPreviewClient.Shared.ReadManifestAsync(_slug, cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();
                 if (manifest is null)
                 {
@@ -77,6 +77,12 @@ internal partial class MarketPreviewWindow : Window
                     return;
                 }
 
+                var package = await Task.Run(() => manifest.BaseVersion == App.PreviewBaseVersion
+                    ? _currentBase.Value
+                    : App.ReadEmbeddedBasePackage(manifest.BaseVersion), cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+                _renderer = new ThemePreviewRenderer(PreviewBrowser,
+                    Path.Combine(SkinManagerPaths.UserDataDirectory, "PreviewBrowser"), package);
                 SkinTitle.Text = manifest.Skin.Name;
                 LightAppearance.Visibility = manifest.Appearances.Contains("light") ? Visibility.Visible : Visibility.Collapsed;
                 DarkAppearance.Visibility = manifest.Appearances.Contains("dark") ? Visibility.Visible : Visibility.Collapsed;
@@ -91,8 +97,7 @@ internal partial class MarketPreviewWindow : Window
             var appearance = (string)AppearanceSelector.SelectedValue;
             var scene = (string)SceneSelector.SelectedValue;
             var style = _manifest.Runtime.Styles[appearance][scene];
-            var renderer = _renderer ??= new ThemePreviewRenderer(PreviewBrowser,
-                Path.Combine(SkinManagerPaths.UserDataDirectory, "PreviewBrowser"), _basePackage);
+            var renderer = _renderer!;
             if (!await renderer.DisplayMarketAsync(style, new PreviewOptions(scene, appearance), cancellationToken))
             {
                 cancellationToken.ThrowIfCancellationRequested();

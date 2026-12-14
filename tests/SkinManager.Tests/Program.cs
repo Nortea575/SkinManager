@@ -24,11 +24,32 @@ try
     var ayanamiDirectory = Path.Combine(AppContext.BaseDirectory, "skin", "ayanami");
     var sayaDirectory = Path.Combine(AppContext.BaseDirectory, "skin", "saya");
     var nativeDirectory = Path.Combine(AppContext.BaseDirectory, "skin", "native");
-    using var basePackageStream = Assembly.GetExecutingAssembly().GetManifestResourceStream("SkinManager.Tests.Resources.CodexBase-26.1027.3384.0.zip")
-        ?? throw new InvalidOperationException("缺少测试程序集中的原生预览资源。");
-    using var basePackageBytes = new MemoryStream();
-    basePackageStream.CopyTo(basePackageBytes);
-    var basePackage = BasePackageReader.ReadZipBytes(basePackageBytes.ToArray());
+    var nativeVariables = new HashSet<string>(StringComparer.Ordinal);
+    foreach (var (version, sourceHash) in new[]
+    {
+        ("26.1027.3384.0", "6fbedf054a8d8cafaf5c745b40aa59176512e106e0bd6308275ae123b60fd074"),
+        ("26.1209.5187.0", "89bee22fac860b7a7787efc288bfec858d3caf77169564dd3026c7862768825d")
+    })
+    {
+        using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream($"SkinManager.Tests.Resources.CodexBase-{version}.zip")
+            ?? throw new InvalidOperationException($"缺少测试程序集中的原生预览资源 {version}。");
+        using var bytes = new MemoryStream();
+        stream.CopyTo(bytes);
+        var package = BasePackageReader.ReadZipBytes(bytes.ToArray());
+        var html = Encoding.UTF8.GetString(package.EntryBytes);
+        Assert(package.SourceVersion == version && package.SourceAsarSha256 == sourceHash, $"{version} 基础包记录对应桌面端来源");
+        Assert(package.Parts.ToHashSet(StringComparer.Ordinal).SetEquals(SkinDefinitionCatalog.Components.Select(component => component.Id)) &&
+               package.Parts.All(part => html.Contains($"data-skin-part=\"{part}\"", StringComparison.Ordinal)) &&
+               !html.Contains("data-ds-part", StringComparison.Ordinal), $"{version} 基础包登记并标记全部皮肤组件");
+        var css = string.Join('\n', package.Styles.Select(path => Encoding.UTF8.GetString(package.Files[path])));
+        Assert(css.Contains("--app-color-background-shell:", StringComparison.Ordinal) &&
+               css.Contains("--app-color-text-foreground:", StringComparison.Ordinal) &&
+               css.Contains("--user-message-background-color:", StringComparison.Ordinal) &&
+               css.Contains("--app-color-background-button-primary-hover:", StringComparison.Ordinal),
+            $"{version} 原生 CSS 保留窗口、文本、气泡和按钮的主题变量");
+        nativeVariables.UnionWith(Regex.Matches(css, @"--[a-zA-Z0-9_-]+").Select(match => match.Value));
+        Pass($"{version} 原生基础包自有 parts 标记与 manifest 校验");
+    }
     var ayanami = SkinPackageReader.ReadFolder(ayanamiDirectory);
     var native = SkinPackageReader.ReadFolder(nativeDirectory);
     using var ayanamiZipStream = Assembly.GetExecutingAssembly().GetManifestResourceStream("SkinManager.Tests.Resources.Ayanami.zip")
@@ -48,13 +69,6 @@ try
     var sayaImagePath = Path.Combine(sayaDirectory, "assets", "saya-background.png");
     var sayaImageBytes = File.ReadAllBytes(sayaImagePath);
     const string originalSayaImageSha256 = "5454DA6C93F3F26E3732B4F2C86871363FF4FA68EFBE3676287B9B7ACAFDFECD";
-
-    var requiredParts = new[] { "window", "content", "sidebar", "composer", "composer.editor", "composer.toolbar", "dialog" };
-    Assert(requiredParts.All(basePackage.Parts.Contains), "原生基础包登记全部必需的自有部件");
-    var baseHtml = Encoding.UTF8.GetString(basePackage.EntryBytes);
-    Assert(baseHtml.Contains("data-skin-part=", StringComparison.Ordinal) && !baseHtml.Contains("data-ds-part", StringComparison.Ordinal),
-        "原生基础HTML使用独立 data-skin-part 标记");
-    Pass("原生基础包自有 parts 标记与 manifest 校验");
 
     Assert(ayanami.Id == "ayanami" && ayanami.Version == "1.0.3" && ayanamiZip.Version == "1.0.3" &&
            ayanami.Appearance == SkinAppearance.Light && ayanamiZip.Appearance == SkinAppearance.Light,
@@ -385,10 +399,6 @@ try
     using (var paletteRuntime = ReadRuntimePackage(paletteRuntimeScript))
     {
         var styles = paletteRuntime.RootElement.GetProperty("styles");
-        var nativeCss = string.Join('\n', basePackage.Styles.Select(path => Encoding.UTF8.GetString(basePackage.Files[path])));
-        var nativeVariables = Regex.Matches(nativeCss, @"--[a-zA-Z0-9_-]+")
-            .Select(match => match.Value)
-            .ToHashSet(StringComparer.Ordinal);
         foreach (var (appearanceName, appearance) in new[]
         {
             ("light", SkinAppearance.Light),
@@ -414,7 +424,7 @@ try
                        runtimeCss.Contains("--codex-theme-accent-color", StringComparison.Ordinal) &&
                        runtimeCss.Contains("--app-color-background-button-primary-hover", StringComparison.Ordinal) &&
                        unmappedVariables.Length == 0,
-                    $"{appearanceName}/{sceneName} runtime CSS 与预览一致，且映射变量均存在于原生 CSS");
+                    $"{appearanceName}/{sceneName} runtime CSS 与预览一致，且映射变量均有对应版本的原生 CSS 来源");
             }
         }
 

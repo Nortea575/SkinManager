@@ -11,17 +11,17 @@ public static class CodexAdapter
     public static string AppFrameSelector => CodexHostContract.AppFrameSelector;
     public static string MainSurfaceSelector => CodexHostContract.MainSurfaceSelector;
 
-    internal const string HomeRootSelector = "[role=\"main\"]";
-    internal const string HomeSentinelSelector = "[data-testid=\"home-icon\"]";
-    internal const string MessageRoleSelector = "[data-message-author-role]";
-    internal const string MessageArticleSelector = "article[data-message-author-role]";
-    internal const string CodeBlockSelector = "pre";
-    internal const string ComposerHomeVariantSelector = "[data-composer-utility-bar-variant=\"home\"]";
-    internal const string ComposerVariantAttribute = "data-composer-utility-bar-variant";
-    internal const string ComposerHomeVariant = "home";
-    internal const string ComposerBodySelector = "[data-composer-body]";
-    internal const string ComposerHomeSurfaceSelector = "[data-composer-utility-bar-variant=\"home\"] [data-composer-body]";
-    internal const string ComposerThreadSurfaceSelector = ":not([data-composer-utility-bar-variant=\"home\"])";
+    private const string HomeRootSelector = "[role=\"main\"]";
+    private const string HomeSentinelSelector = "[data-testid=\"home-icon\"]";
+    private const string ComposerRoot = "[data-codex-composer-root]:is([data-composer-placement=\"home\"],[data-composer-placement=\"thread\"])";
+    private const string ComposerSurface = "[data-composer-surface-variant]";
+    private const string ComposerBody = "[data-composer-body]";
+    private const string ComposerSelector = ":is([class*=\"_ComposerLayoutRoot_\"]," + ComposerRoot + " " + ComposerSurface + ":has(" + ComposerBody + "))";
+    private const string ComposerFooter = ComposerSelector + " [data-composer-footer-responsive]";
+    private const string ComposerSendButton = ".size-token-button-composer.bg-composer-primary";
+    private const string UserMessage = "article[data-message-author-role=\"user\"], [data-local-conversation-user-anchor] [data-user-message-bubble]";
+    private const string AssistantMarkdown = ":not([data-turn-activity-window] *)[data-markdown-text-style=\"assistant-message\"]";
+    private const string AssistantMessage = "article[data-message-author-role=\"assistant\"], :is([data-local-conversation-final-assistant],[data-final-response]) " + AssistantMarkdown;
     internal const string SkinLinkSelector = "[data-skin-part] a, [data-skin-part] [role=\"link\"]";
     internal const string SelectedElementSelector = "[data-selected], [aria-selected=\"true\"], [aria-current=\"page\"]";
 
@@ -49,19 +49,19 @@ public static class CodexAdapter
             ["window"] = AppFrameSelector,
             ["content"] = MainSurfaceSelector,
             ["sidebar"] = "aside.app-shell-left-panel",
-            ["header"] = "header[data-app-shell-header-edge-scroll]",
-            ["home"] = HomeRootSelector,
+            ["header"] = "header[data-app-shell-titlebar], header[data-app-shell-header-edge-scroll]",
+            ["home"] = HomeRootSelector + ":has(" + HomeSentinelSelector + ")",
             ["home.hero"] = "[data-home-ambient-suggestions=\"true\"]",
-            ["projectList"] = "[class~=\"group/project-selector\"]",
+            ["projectList"] = "[data-app-action-sidebar-project-row], [class~=\"group/project-selector\"]",
             ["conversation"] = ".thread-scroll-container",
-            ["message.user"] = "article[data-message-author-role=\"user\"]",
-            ["message.assistant"] = "article[data-message-author-role=\"assistant\"]",
-            ["codeBlock"] = "pre",
-            ["composer"] = "[class*=\"_ComposerLayoutRoot_\"]",
-            ["composer.editor"] = ".ProseMirror[contenteditable=\"true\"]",
-            ["composer.toolbar"] = "[data-composer-footer-responsive]",
-            ["button.primary"] = "button[data-variant=\"solid\"]",
-            ["button.secondary"] = "button[data-color=\"secondary\"]:not([data-variant=\"solid\"])",
+            ["message.user"] = UserMessage,
+            ["message.assistant"] = AssistantMessage,
+            ["codeBlock"] = ":is(" + UserMessage + ", " + AssistantMessage + ") pre",
+            ["composer"] = ComposerSelector,
+            ["composer.editor"] = ComposerSelector + " .ProseMirror[contenteditable=\"true\"]",
+            ["composer.toolbar"] = ComposerFooter,
+            ["button.primary"] = "button[data-variant=\"solid\"], " + ComposerFooter + " button" + ComposerSendButton + ":not([data-composer-voice-start])",
+            ["button.secondary"] = ":is(button[data-color=\"secondary\"], " + ComposerFooter + " button:is([data-composer-navigation-target],[data-dictation-button])):not([data-variant=\"solid\"]," + ComposerSendButton + ")",
             ["dialog"] = "[role=\"dialog\"]"
         };
 
@@ -94,11 +94,14 @@ public static class CodexAdapter
         "window", "content"
     };
 
-    internal static readonly IReadOnlyDictionary<string, string> SurfaceTargetSuffixes =
-        new Dictionary<string, string>(StringComparer.Ordinal)
+    internal sealed record NestedSurface(string When, string Target);
+
+    internal static readonly IReadOnlyDictionary<string, NestedSurface> NestedSurfaces =
+        new Dictionary<string, NestedSurface>(StringComparer.Ordinal)
         {
-            ["message.user"] = " > div",
-            ["message.assistant"] = " > div"
+            ["composer"] = new(":is([data-codex-composer-root][data-composer-placement=\"home\"] *, [data-composer-utility-bar-variant=\"home\"]:not(" + ComposerRoot + " *))", ComposerBody),
+            ["message.user"] = new(":is(article)", "> div:first-of-type"),
+            ["message.assistant"] = new(":is(article)", "> div:first-of-type")
         };
 
     internal static readonly IReadOnlyDictionary<string, string> PanelBackgroundVariables =
@@ -147,7 +150,7 @@ public static class CodexAdapter
             ["color.accent"] = ["--app-color-accent-blue", "--app-color-text-accent", "--app-color-icon-accent", "--codex-theme-accent-color", "--codex-theme-accent-text", "--codex-theme-accent-icon"]
         };
 
-    internal const string ChatAssistantMarkdownSelector = ":root[data-theme] [data-markdown-text-style=\"assistant-message\"]";
+    internal const string ChatAssistantMarkdownSelector = ":root[data-theme] :where(:not([data-turn-transcript] *), [data-skin-part=\"message.assistant\"], [data-skin-part=\"message.assistant\"] *)" + AssistantMarkdown;
 
     internal static readonly string[] ChatAssistantTextScopeSelectors =
     [
@@ -256,10 +259,14 @@ public static class CodexAdapter
     internal static readonly string[] RuntimeObservedAttributes =
     [
         "data-theme", "class", "data-app-shell-left-panel-appearance", "data-app-shell-sidebar-open",
-        "data-app-shell-header-edge-scroll", "data-composer-layout", "data-composer-surface-variant",
-        ComposerVariantAttribute, "data-composer-footer-responsive", "data-message-author-role", "data-color",
-        "data-composer-submit", "data-testid", "data-selected", "aria-selected", "aria-current",
-        "aria-disabled", "aria-label", "disabled", "role", "hidden", "style"
+        "data-app-shell-active-page", "data-app-shell-titlebar", "data-app-shell-header-edge-scroll",
+        "data-app-action-sidebar-project-row", "data-home-ambient-suggestions", "data-codex-composer-root",
+        "data-composer-placement", "data-composer-body", "data-composer-surface-variant", "data-composer-utility-bar-variant",
+        "data-composer-footer-responsive", "data-composer-navigation-target", "data-dictation-button", "data-composer-voice-start",
+        "data-message-author-role", "data-local-conversation-user-anchor", "data-user-message-bubble",
+        "data-local-conversation-final-assistant", "data-final-response", "data-turn-activity-window", "data-markdown-text-style",
+        "data-color", "data-variant", "data-testid", "data-selected", "aria-selected", "aria-current",
+        "aria-disabled", "aria-hidden", "disabled", "role", "hidden", "style", "contenteditable"
     ];
 
     internal static readonly IReadOnlyDictionary<string, string> NativeThemeCaptionBackgroundProperty =
@@ -276,15 +283,9 @@ public static class CodexAdapter
         statePriority = StatePriority,
         homeRootSelector = HomeRootSelector,
         homeSentinelSelector = HomeSentinelSelector,
-        messageRoleSelector = MessageRoleSelector,
-        messageArticleSelector = MessageArticleSelector,
-        codeBlockSelector = CodeBlockSelector,
-        composerHomeVariantSelector = ComposerHomeVariantSelector,
-        composerVariantAttribute = ComposerVariantAttribute,
-        composerHomeVariant = ComposerHomeVariant,
-        composerBodySelector = ComposerBodySelector,
-        composerHomeSurfaceSelector = ComposerHomeSurfaceSelector,
-        composerThreadSurfaceSelector = ComposerThreadSurfaceSelector,
+        composerSurface = ComposerSurface,
+        composerBody = ComposerBody,
+        nestedSurfaces = NestedSurfaces,
         selectedElementSelector = SelectedElementSelector,
         nativeThemeCaptionBackgroundProperty = NativeThemeCaptionBackgroundProperty,
         nativeBackgroundFallbackVariables = NativeBackgroundFallbackVariables,

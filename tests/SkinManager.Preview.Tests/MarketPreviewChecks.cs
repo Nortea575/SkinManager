@@ -26,19 +26,22 @@ internal static class MarketPreviewChecks
         using var http = new HttpClient(handler);
         var client = new MarketPreviewClient(http);
 
-        var manifest = await client.ReadManifestAsync("current", basePackage.SourceVersion, default)
+        var manifest = await client.ReadManifestAsync("current", default)
             ?? throw new InvalidOperationException("Expected public current preview.");
         Require(manifest.Appearances.SequenceEqual(new[] { "dark" }), "新清单仅提供已发布的深色外观。");
         var homeStyle = manifest.Runtime.Styles["dark"]["home"];
         var gifPath = manifest.GetBackgroundPath(homeStyle)!;
-        Require(handler.Requests.Count == 1, "读取清单不会预取背景素材。");
+        Require(handler.Requests.SequenceEqual([$"/market/current/preview/preview.json?base={App.PreviewBaseVersion}"]),
+            "只协商当前预览基础版本，不预取背景素材。");
+        Require(manifest.BaseVersion == basePackage.SourceVersion && manifest.RendererVersion == "1.3.0",
+            "新清单对应已内嵌的新版静态样板。");
         var poster = await client.ReadImageAsync("current", gifPath, poster: true, default)
             ?? throw new InvalidOperationException("Expected a GIF poster.");
         var animation = await client.ReadImageAsync("current", gifPath, poster: false, default)
             ?? throw new InvalidOperationException("Expected a GIF display variant.");
         Require(handler.Requests.Count == 3 && handler.Requests[1].EndsWith("?display=poster") &&
             handler.Requests[2].EndsWith("?display=1"), "冷缓存按清单、首帧、动画顺序获取所选素材。");
-        await client.ReadManifestAsync("current", basePackage.SourceVersion, default);
+        await client.ReadManifestAsync("current", default);
         await client.ReadImageAsync("current", gifPath, poster: true, default);
         await client.ReadImageAsync("current", gifPath, poster: false, default);
         Require(handler.Requests.Count == 3, "热缓存复用清单、首帧和动画数据，无额外请求。");
@@ -48,7 +51,7 @@ internal static class MarketPreviewChecks
         Require(conversation?.MediaType == "image/png" && handler.Requests.Count == 4,
             "切换到对话只请求该场景使用的背景。");
 
-        var legacy = await client.ReadManifestAsync("legacy", basePackage.SourceVersion, default);
+        var legacy = await client.ReadManifestAsync("legacy", default);
         Require(legacy?.Appearances.SequenceEqual(new[] { "light", "dark" }) == true,
             "旧清单缺少 availableAppearances 时兼容浅色、深色两种外观。");
         Require(await client.ReadImageAsync("legacy", gifPath, poster: true, default) is null,
@@ -56,10 +59,30 @@ internal static class MarketPreviewChecks
         var original = await client.ReadImageAsync("legacy", gifPath, poster: false, default);
         Require(original?.MediaType == "image/gif" && handler.Requests[^1].EndsWith(".gif"),
             "显示变体 404 后使用原始 GIF。");
-        Require(await client.ReadManifestAsync("missing", basePackage.SourceVersion, default) is null,
+        Require(await client.ReadManifestAsync("missing", default) is null,
             "预览资格由公开清单决定。");
 
+        var previous = await client.ReadManifestAsync("previous", default)
+            ?? throw new InvalidOperationException("Expected the previous renderer.");
+        var oldBase = App.ReadEmbeddedBasePackage(previous.BaseVersion);
+        Require(previous.RendererVersion == "1.2.0" && legacy!.BaseVersion == oldBase.SourceVersion &&
+            oldBase.SourceVersion == App.LegacyPreviewBaseVersion, "旧站点返回的清单仍能选择对应的历史样板。");
+        foreach (var slug in new[] { "wrong-base", "wrong-renderer", "unknown" })
+        {
+            try
+            {
+                await client.ReadManifestAsync(slug, default);
+                throw new InvalidOperationException($"Unexpected manifest accepted for {slug}.");
+            }
+            catch (InvalidDataException ex) when (ex.Message == "Unsupported market preview manifest.")
+            {
+                Console.WriteLine($"通过：拒绝不支持的市场预览组合 {slug}");
+            }
+        }
+
         await VerifyNativeCanvasAsync(testRoot, basePackage, homeStyle, conversationStyle, poster, animation);
+        await VerifyNativeCanvasAsync(testRoot, oldBase, previous.Runtime.Styles["dark"]["home"],
+            previous.Runtime.Styles["dark"]["conversation"], poster, animation);
         Console.WriteLine("通过：市场原生预览，冷缓存 3 次 GET，热缓存 0 次 GET，场景切换 1 次 GET；旧版 GIF 回退和本地画布。");
     }
 
@@ -146,7 +169,7 @@ internal static class MarketPreviewChecks
                 uri.AbsolutePath.Contains("/preview/") && !uri.AbsolutePath.Contains(".zip"), "市场预览只读取同源公开资源。");
             Requests.Add(uri.PathAndQuery);
             var legacy = uri.AbsolutePath.StartsWith("/market/legacy/");
-            if (uri.AbsolutePath.StartsWith("/market/missing/") || (legacy && uri.Query.Length > 0))
+            if (uri.AbsolutePath.StartsWith("/market/missing/") || (legacy && uri.Query.StartsWith("?display=")))
             {
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
             }
@@ -168,7 +191,16 @@ internal static class MarketPreviewChecks
                 var runtime = new PreviewRuntimePackage(true, legacy ? "system" : "dark", scenes,
                     new Dictionary<string, string> { [GifKey] = $"images/{GifKey}.gif", [PngKey] = $"images/{PngKey}.png" },
                     new Dictionary<string, IReadOnlyDictionary<string, IReadOnlyDictionary<string, NativeFillOpacity>>>());
-                var manifest = new MarketPreviewManifest(1, baseVersion, legacy ? "1.0.0" : "1.2.0",
+                var (source, renderer) = uri.Segments[2] switch
+                {
+                    "legacy/" => (App.LegacyPreviewBaseVersion, "1.0.0"),
+                    "previous/" => (App.LegacyPreviewBaseVersion, "1.2.0"),
+                    "wrong-base/" => (App.LegacyPreviewBaseVersion, "1.3.0"),
+                    "wrong-renderer/" => (baseVersion, "1.2.0"),
+                    "unknown/" => ("99.1.0.0", "1.3.0"),
+                    _ => (baseVersion, "1.3.0")
+                };
+                var manifest = new MarketPreviewManifest(1, source, renderer,
                     new MarketPreviewSkin("Preview test", runtime.Appearance, legacy ? null : ["dark"]), runtime);
                 var options = new JsonSerializerOptions(JsonSerializerDefaults.Web)
                 {

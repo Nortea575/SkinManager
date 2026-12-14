@@ -786,12 +786,12 @@ internal static class CreationWorkflowChecks
         await WaitUntilAsync(() => Task.FromResult(renderer.CurrentResolvedSkin?.Appearance == SkinAppearance.Dark), "对话组件检查恢复Saya深色");
         Check(await renderer.ExecuteScriptAsync("""
             (() => {
-              const surface = document.querySelector('[data-skin-part="message.user"] > div');
+              const surface = document.querySelector('[data-user-message-bubble]');
               surface.style.setProperty('background-color', 'color(srgb 1 0 0 / 0.5)', 'important');
               return getComputedStyle(surface).backgroundColor.startsWith('color(srgb');
             })()
             """) == "true", "WebView2 原生消息表面返回 CSS Color 4 计算值");
-        await ClickCanvasElementAsync(browser, renderer, "document.querySelector('[data-skin-part=\"message.user\"] > div')");
+        await ClickCanvasElementAsync(browser, renderer, "document.querySelector('[data-user-message-bubble]')");
         await WaitUntilAsync(() => Task.FromResult(editor.SelectedCanvasComponent == "message.user" && Find<Button>(editor, "CanvasColorButton").IsEnabled),
             "点选真实消息气泡打开对应检查器");
         var swatch = Find<Border>(editor, "CanvasColorSwatch");
@@ -799,7 +799,7 @@ internal static class CreationWorkflowChecks
             Math.Abs(slider.Value - 50) < 0.5 && !editor.IsDirty,
             "原生 CSS Color 4 色样保留 sRGB 色彩与半透明度，草稿无写入");
         await renderer.ExecuteScriptAsync("""
-            document.querySelector('[data-skin-part="message.user"] > div').style.removeProperty('background-color');
+            document.querySelector('[data-user-message-bubble]').style.removeProperty('background-color');
             """);
         var radius = Find<Slider>(editor, "CanvasRadiusSlider");
         ChangeSliderInOneGesture(radius, 18, 20);
@@ -808,7 +808,7 @@ internal static class CreationWorkflowChecks
         Find<Button>(editor, "PaletteConfirmButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await WaitUntilAsync(async () => await renderer.ExecuteScriptAsync("""
             (() => {
-              const surface = document.querySelector('[data-skin-part="message.user"] > div');
+              const surface = document.querySelector('[data-user-message-bubble]');
               const style = getComputedStyle(surface);
               return surface.dataset.skinEditorPicked === 'true' && style.borderTopLeftRadius === '20px' &&
                 /^rgba?\(43, 104, 92(?:,|\))/.test(style.backgroundColor);
@@ -830,7 +830,7 @@ internal static class CreationWorkflowChecks
         undo.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await WaitUntilAsync(async () => !editor.IsDirty && editor.IsCanvasComponentMode &&
             await renderer.ExecuteScriptAsync("""
-                !/^rgba?\(43, 104, 92(?:,|\))/.test(getComputedStyle(document.querySelector('[data-skin-part="message.user"] > div')).backgroundColor)
+                !/^rgba?\(43, 104, 92(?:,|\))/.test(getComputedStyle(document.querySelector('[data-user-message-bubble]')).backgroundColor)
                 """) == "true", "撤销气泡颜色和圆角并返回对应检查器");
     }
 
@@ -865,8 +865,7 @@ internal static class CreationWorkflowChecks
         var result = await renderer.ExecuteScriptAsync("""
             (() => {
               const owner = document.querySelector('[data-skin-part="composer"]');
-              const surface = owner.matches('[data-composer-utility-bar-variant="home"]')
-                ? owner.querySelector('[data-composer-body]') : owner;
+              const surface = window.__SKIN_MANAGER_NATIVE_FILL__.surfaceFor(owner, "composer");
               const style = getComputedStyle(surface);
               const color = style.backgroundColor.match(/[\d.]+/g);
               const outline = style.outlineStyle === 'solid' && parseFloat(style.outlineWidth) > 0;

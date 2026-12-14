@@ -194,39 +194,63 @@ internal static class PreviewViewportChecks
 
     private static async Task VerifyComponentClickAsync(WebView2 browser, ThemePreviewRenderer renderer)
     {
-        await renderer.SetComponentSelectionModeAsync(true);
         var geometry = await ReadGeometryAsync(browser);
-        var center = JsonSerializer.Deserialize<double[]>(await renderer.ExecuteScriptAsync("""
+        const string buttonState = """
             (() => {
-              const rect = document.querySelector('[data-skin-part="composer.editor"]').getBoundingClientRect();
-              return [rect.x + rect.width / 2, rect.y + rect.height / 2];
+              const button = document.querySelector('[data-skin-part="button.primary"]:disabled');
+              if (!button) return null;
+              const style = getComputedStyle(button);
+              return [style.backgroundColor, style.color, style.opacity, style.borderRadius];
             })()
-            """))!;
-        var point = geometry.ToHostPoint(center[0], center[1]);
-        var picked = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        renderer.ComponentSelected += OnComponentSelected;
-        try
+            """;
+        var disabled = await renderer.ExecuteScriptAsync(buttonState);
+        Require(disabled != "null", "空输入框的发送按钮处于禁用状态");
+        await renderer.SetComponentSelectionModeAsync(true);
+        await ClickAsync("composer.editor", "composer");
+        await ClickAsync("button.primary", "button.primary");
+        await ClickAsync("button.primary", "button.primary", -11);
+        Require(await renderer.ExecuteScriptAsync(buttonState) == disabled &&
+                await renderer.ExecuteScriptAsync("""!!document.querySelector('button:disabled[data-skin-editor-picked="true"]')""") == "true",
+            "点选发送图标与按钮边缘都能高亮主按钮并保留原有禁用外观");
+        await renderer.SetComponentSelectionModeAsync(false);
+        Require(await renderer.ExecuteScriptAsync(buttonState) == disabled &&
+                await renderer.ExecuteScriptAsync("!document.querySelector('[data-skin-editor-picked]')") == "true",
+            "退出点选后清除高亮，不改变发送按钮状态");
+
+        async Task ClickAsync(string part, string expected, int xOffset = 0)
         {
-            foreach (var type in new[] { "mousePressed", "mouseReleased" })
+            var center = JsonSerializer.Deserialize<double[]>(await renderer.ExecuteScriptAsync($$"""
+                (() => {
+                  const rect = document.querySelector('[data-skin-part="{{part}}"]').getBoundingClientRect();
+                  return [rect.x + rect.width / 2, rect.y + rect.height / 2];
+                })()
+                """))!;
+            var point = geometry.ToHostPoint(center[0] + xOffset, center[1]);
+            var picked = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            renderer.ComponentSelected += OnComponentSelected;
+            try
             {
-                await browser.CoreWebView2.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent", JsonSerializer.Serialize(new
+                foreach (var type in new[] { "mousePressed", "mouseReleased" })
                 {
-                    type,
-                    x = point.X,
-                    y = point.Y,
-                    button = "left",
-                    clickCount = 1
-                }));
+                    await browser.CoreWebView2.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent", JsonSerializer.Serialize(new
+                    {
+                        type,
+                        x = point.X,
+                        y = point.Y,
+                        button = "left",
+                        clickCount = 1
+                    }));
+                }
+
+                Require(await picked.Task.WaitAsync(TimeSpan.FromSeconds(5)) == expected, $"缩放后命中 {part} 并向宿主报告 {expected}");
+            }
+            finally
+            {
+                renderer.ComponentSelected -= OnComponentSelected;
             }
 
-            Require(await picked.Task.WaitAsync(TimeSpan.FromSeconds(5)) == "composer", "缩放后命中输入面板并向宿主报告组件");
+            void OnComponentSelected(object? sender, PreviewComponentSelectedEventArgs args) => picked.TrySetResult(args.ComponentId);
         }
-        finally
-        {
-            renderer.ComponentSelected -= OnComponentSelected;
-        }
-
-        void OnComponentSelected(object? sender, PreviewComponentSelectedEventArgs args) => picked.TrySetResult(args.ComponentId);
     }
 
     private static async Task VerifyEmulatedDpiAsync(WebView2 browser, CanvasGeometry available)

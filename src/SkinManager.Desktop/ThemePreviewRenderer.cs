@@ -810,23 +810,24 @@ public sealed class ThemePreviewRenderer : IDisposable
                   surface?.setAttribute("data-skin-editor-picked", "true");
                 };
                 const findPart = (event) => event.target instanceof Element ? event.target.closest("[data-skin-part]") : null;
-                document.addEventListener("pointerdown", (event) => {
-                  if (picker.enabled && event.button === 0 && findPart(event)) event.preventDefault();
-                }, true);
                 const handler = (event) => {
-                  if (!picker.enabled) return;
+                  if (!picker.enabled || event.button !== 0) return;
                   let target = findPart(event);
-                  let part = target?.getAttribute("data-skin-part");
+                  if (!target) return;
+                  event.preventDefault();
+                  // 禁用的发送按钮不触发 click，点选时直接在按下阶段命中，保留原生禁用状态。
+                  if (event.type === "pointerdown" && !target.matches(":disabled")) return;
+                  let part = target.getAttribute("data-skin-part");
                   if (part === "composer.editor" || part === "composer.toolbar") {
                     target = target.closest('[data-skin-part="composer"]');
                     part = "composer";
                   }
                   if (!target || !part) return;
-                  event.preventDefault();
                   event.stopImmediatePropagation();
                   mark(target);
                   window.chrome?.webview?.postMessage(`skin-manager-component|${picker.generation}|${part}`);
                 };
+                document.addEventListener("pointerdown", handler, true);
                 document.addEventListener("click", handler, true);
                 picker = window[key] = { enabled: false, generation: "", mark };
               }

@@ -289,8 +289,8 @@ NativeFooterBackdropTests.VerifyRuntimeUpgrade(runtimeScript);
 var chatTextCss = NativeSkinStyleBuilder.Build(
     SkinResolver.Resolve(package, SkinAppearance.Light, SkinScene.Conversation),
     imageUrl: null).Css;
-Require(chatTextCss.Contains(":root[data-theme] [data-markdown-text-style=\"assistant-message\"] {color:#202b3e !important;}", StringComparison.Ordinal),
-    "Assistant Markdown prose inherits the skin ink from the native assistant-message root.");
+Require(chatTextCss.Contains(":not([data-turn-activity-window] *)[data-markdown-text-style=\"assistant-message\"] {color:#202b3e !important;}", StringComparison.Ordinal),
+    "Assistant Markdown prose inherits the skin ink without recoloring activity messages.");
 Require(chatTextCss.Contains("--color-text-prose:#202b3e !important", StringComparison.Ordinal) &&
         chatTextCss.Contains("--color-text-emphasis:#202b3e !important", StringComparison.Ordinal),
     "Primary skin ink feeds the native prose and emphasis variables used by TextBase.");

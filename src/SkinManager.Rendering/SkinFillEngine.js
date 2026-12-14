@@ -1,3 +1,8 @@
+const createSkinSurfaceResolver = (codex) => (owner, part) => {
+  const nested = codex.nestedSurfaces[part];
+  return nested && owner.matches(nested.when) ? owner.querySelector(":scope " + nested.target) : owner;
+};
+
 const createSkinFillEngine = (host) => {
   const readInlineFill = (element) => ({
     value: element.style.getPropertyValue("background-color"),

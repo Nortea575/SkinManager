@@ -181,6 +181,7 @@ internal static class Program
         var marketUiOnly = args.Contains("--market-ui-only", StringComparer.OrdinalIgnoreCase);
         var marketCommunityOnly = args.Contains("--market-community-only", StringComparer.OrdinalIgnoreCase);
         var marketPreviewOnly = args.Contains("--market-preview-only", StringComparer.OrdinalIgnoreCase);
+        var matrixDirectory = args is ["--skin-matrix", var directory] ? directory : null;
         var desktopShellOnly = args.Contains("--desktop-shell-only", StringComparer.OrdinalIgnoreCase);
         var localizationUiOnly = args.Contains("--localization-ui-only", StringComparer.OrdinalIgnoreCase);
         var settingsLanguageOnly = args.Contains("--settings-language-only", StringComparer.OrdinalIgnoreCase);
@@ -216,7 +217,19 @@ internal static class Program
         {
             try
             {
-                if (wallpaperOnly)
+                if (args is ["--desktop-dom-only"])
+                {
+                    _cleanupRoot = Directory.CreateTempSubdirectory("SkinManagerDom").FullName;
+                    await DesktopDomChecks.RunAsync(_cleanupRoot);
+                }
+                else if (matrixDirectory is not null)
+                {
+                    _cleanupRoot = Directory.CreateTempSubdirectory("SkinManagerMatrix").FullName;
+                    var files = Directory.GetFiles(matrixDirectory, "*.zip");
+                    if (files.Length == 0) throw new InvalidOperationException("No skin archives found.");
+                    await PreviewParityChecks.RunAsync(_cleanupRoot, files.Order().Select(SkinPackageReader.ReadZipFile));
+                }
+                else if (wallpaperOnly)
                 {
                     _cleanupRoot = Path.Combine(Path.GetTempPath(), "SkinManagerWallpaper", Guid.NewGuid().ToString("N"));
                     await WallpaperEngineChecks.RunAsync(_cleanupRoot);
@@ -619,9 +632,9 @@ internal static class Program
     private static async Task RunReviewUiAsync(bool captureScreenshots)
     {
         var appAssembly = typeof(MainWindow).Assembly;
-        Check(UpdateCoordinator.ReadCurrentVersion(appAssembly) == new Version(1, 1, 6) &&
-              UpdateCoordinator.ReadCurrentVersionTag(appAssembly) == "1.1.6",
-            "更新比较读取正式版本 1.1.6");
+        var version = UpdateCoordinator.ReadCurrentVersion(appAssembly);
+        Check(version == new Version(2, 5, 0) && UpdateCoordinator.ReadCurrentVersionTag(appAssembly) == "2.5.0",
+            "更新比较读取正式版本 2.5.0");
         var reviewRoot = Path.Combine(Path.GetTempPath(), "SkinManagerPreviewReview", Guid.NewGuid().ToString("N"));
         _cleanupRoot = reviewRoot;
         Directory.CreateDirectory(reviewRoot);
@@ -631,11 +644,11 @@ internal static class Program
         store.Save(SkinPackageReader.ReadZipBytes(ayanamiBytes), replaceExisting: false);
         store.Save(SkinPackageReader.ReadZipBytes(ReadEmbeddedPackage("Saya")), replaceExisting: false);
 
-        var updateClient = new FakeUpdateClient(Path.Combine(reviewRoot, "downloads"), new Version(1, 1, 2));
+        var updateClient = new FakeUpdateClient(Path.Combine(reviewRoot, "downloads"), version);
         var updateCoordinator = new UpdateCoordinator(
             updateClient,
             Path.Combine(reviewRoot, "updates"),
-            new Version(1, 1, 2));
+            version);
         updateCoordinator.AutomaticCheckAndDownload = false;
         var fakeInstances = new FakeCodexInstanceService(
         [
@@ -670,7 +683,7 @@ internal static class Program
         {
             try
             {
-                await CaptureReviewScreenshotsAsync(window, ayanamiBytes);
+                await CaptureReviewScreenshotsAsync(window);
             }
             finally
             {
@@ -926,7 +939,7 @@ internal static class Program
         return delay;
     }
 
-    private static async Task CaptureReviewScreenshotsAsync(MainWindow window, byte[] ayanamiBytes)
+    private static async Task CaptureReviewScreenshotsAsync(MainWindow window)
     {
         var screenshots = FindTestOutputDirectory();
         Directory.CreateDirectory(screenshots);
@@ -938,9 +951,13 @@ internal static class Program
         await WaitUntilAsync(() => Task.FromResult(list.Items.Count >= 2), "离线审阅皮肤列表完成加载");
         VerifyWindowUsesPackagedTypeface(window);
         list.SelectedItem = list.Items.Cast<object>().Single(row => GetRowId(row) == "ayanami");
-        var renderer = GetWindowRenderer(window);
-        await WaitUntilAsync(async () => browser.CoreWebView2 is not null && renderer.CurrentResolvedSkin is not null &&
+        FindNamed<ComboBox>(window, "PreviewAppearanceBox").SelectedIndex = 1;
+        await WaitUntilAsync(async () => browser.CoreWebView2 is not null &&
+            FindNamed<TextBlock>(window, "SelectedId").Text.Contains("ID  ayanami", StringComparison.Ordinal) &&
+            FindNamed<TextBlock>(window, "PreviewStatus").Visibility == Visibility.Collapsed &&
+            GetWindowRenderer(window).CurrentResolvedSkin?.Appearance == SkinAppearance.Light &&
             await ReadWindowPageAsync(browser) == "package:home", "离线审阅预览显示 Ayanami 首页");
+        var renderer = GetWindowRenderer(window);
         await PrepareNeutralCaptureAsync(renderer, browser);
 
         window.Width = 1240;
@@ -1003,6 +1020,25 @@ internal static class Program
             assistantColor: "#8d2b9d");
         var declaredDark = CreateDeclaredDarkFixture(Path.Combine(testRoot, "declared-dark"));
         var systemFixture = CreateSystemAppearanceFixture(Path.Combine(testRoot, "system-appearance"));
+        if (!chatReplyOnly)
+        {
+            await DesktopDomChecks.RunAsync(testRoot);
+            var singleDark = SkinPackageReader.ReadFiles(new Dictionary<string, byte[]>
+            {
+                ["skin.json"] = """
+                    {
+                      "formatVersion":2, "id":"single-dark", "name":"Single Dark", "version":"1",
+                      "variants":{"dark":{"tokens":{"color.text.primary":"#efefef"}}},
+                      "components":{"composer":{"fillOpacity":0.6,"radius":18,"blur":26}},
+                      "scenes":{
+                        "home":{"components":{"composer":{"background":"#ffaa44"}}},
+                        "conversation":{"components":{"composer":{"background":"#1155bb"}}}
+                      }
+                    }
+                    """u8.ToArray()
+            });
+            await PreviewParityChecks.RunAsync(testRoot, [ayanami, stateFixture, singleDark]);
+        }
 
         Check(ayanami.Id == "ayanami" && ayanami.Definition.FormatVersion == 1, "Ayanami 样例使用 skin.json 格式 v1");
         Check(ayanami.ImageBytes is { Length: > 0 }, "Ayanami 样例包含可读的背景资源");
@@ -1237,7 +1273,7 @@ internal static class Program
             await WaitForPageAsync(renderer, "package", "conversation");
             var noneProbe = await ReadObjectAsync(renderer, """
                 (() => {
-                  const surface = document.querySelector('[data-skin-part="message.assistant"] > div');
+                  const surface = document.querySelector('[data-final-response] [data-markdown-text-style="assistant-message"]');
                   const style = getComputedStyle(surface);
                   return { background: style.backgroundColor, backgroundImage: style.backgroundImage, shadow: style.boxShadow };
                 })()
@@ -2565,7 +2601,8 @@ internal static class Program
         {
             Width = 960,
             Height = 640,
-            Left = -2_000,
+            WindowStartupLocation = WindowStartupLocation.Manual,
+            Left = 0,
             Top = -2_000,
             ShowActivated = false,
             ShowInTaskbar = false,
@@ -2662,7 +2699,9 @@ internal static class Program
         {
             Width = 960,
             Height = 640,
-            Left = -2_000,
+            // Keep the offscreen resize check on the primary monitor, independent of the cursor's display and DPI.
+            WindowStartupLocation = WindowStartupLocation.Manual,
+            Left = 0,
             Top = -2_000,
             ShowActivated = false,
             ShowInTaskbar = false,
@@ -3558,7 +3597,7 @@ internal static class Program
         ReadObjectAsync(renderer, """
             (() => {
               const windowSurface = document.querySelector('[data-skin-part="window"]');
-              const assistantSurface = document.querySelector('[data-skin-part="message.assistant"] > div');
+              const assistantSurface = document.querySelector('[data-final-response] [data-markdown-text-style="assistant-message"]');
               return {
                 window: windowSurface ? getComputedStyle(windowSurface).backgroundColor : '',
                 assistant: assistantSurface ? getComputedStyle(assistantSurface).backgroundColor : ''
@@ -3585,8 +3624,8 @@ internal static class Program
                 ['home.hero', '[data-skin-part="home.hero"]'],
                 ['projectList', '[data-skin-part="projectList"]'],
                 ['composer', '[data-skin-part="composer"]'],
-                ['message.user > div', '[data-skin-part="message.user"] > div'],
-                ['message.assistant > div', '[data-skin-part="message.assistant"] > div'],
+                ['message.user', '[data-user-message-bubble]'],
+                ['message.assistant', '[data-final-response] [data-markdown-text-style="assistant-message"]'],
                 ['codeBlock', '[data-skin-part="codeBlock"]'],
                 ['header', '[data-skin-part="header"]'],
                 ['conversation', '[data-skin-part="conversation"]'],

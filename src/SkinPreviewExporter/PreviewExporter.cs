@@ -7,48 +7,68 @@ namespace SkinPreviewExporter;
 
 internal static class PreviewExporter
 {
-    private const int FormatVersion = 1;
-    private const string BaseVersion = "26.1027.3384.0";
-    private const string RendererVersion = "1.2.0";
+    internal const int FormatVersion = 1;
+    internal const string BaseVersion = "26.1209.5187.0";
+    internal const string RendererVersion = "1.3.0";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
     internal static PreviewSkin Export(string packageZip, string outputDirectory) =>
         WriteNewDirectory(outputDirectory, staging =>
         {
-            var package = SkinPackageReader.ReadZipFile(packageZip);
-            var runtime = SkinRuntimeCompiler.BuildPreviewRuntimePackage(package, (imageKey, imagePath, bytes) =>
+            var manifest = Compile(packageZip, (filename, bytes) =>
             {
-                var filename = imageKey + Path.GetExtension(imagePath).ToLowerInvariant();
                 var imagesDirectory = Path.Combine(staging, "images");
                 Directory.CreateDirectory(imagesDirectory);
                 File.WriteAllBytes(Path.Combine(imagesDirectory, filename), bytes);
-                return $"images/{filename}";
             });
-            string[]? available = package.Definition.FormatVersion == 2
-                ? new[] { SkinAppearance.Light, SkinAppearance.Dark }
-                    .Where(package.SupportsAppearance)
-                    .Select(mode => mode.ToString().ToLowerInvariant()).ToArray()
-                : null;
-            if (available is { Length: 1 })
-            {
-                var mode = available[0];
-                runtime = runtime with
-                {
-                    Styles = runtime.Styles.Where(pair => pair.Key == mode).ToDictionary(pair => pair.Key, pair => pair.Value),
-                    PanelFillTargets = runtime.PanelFillTargets.Where(pair => pair.Key == mode)
-                        .ToDictionary(pair => pair.Key, pair => pair.Value)
-                };
-            }
-            else if (available is { Length: 2 })
-            {
-                runtime = runtime with { Appearance = "system" };
-            }
-
-            var skin = new PreviewSkin(package.Id, package.Name, package.Version, runtime.Appearance, available);
-            var manifest = new PreviewManifest(FormatVersion, BaseVersion, RendererVersion, skin, runtime);
             WriteJson(Path.Combine(staging, "preview.json"), manifest);
-            return skin;
+            return manifest.Skin;
         });
+
+    internal static string CompileForExistingImages(string packageZip, string imageDirectory)
+    {
+        var manifest = Compile(packageZip, (filename, _) =>
+        {
+            if (!File.Exists(Path.Combine(imageDirectory, filename)))
+            {
+                throw new InvalidDataException($"Missing preview image: {filename}.");
+            }
+        });
+        return JsonSerializer.Serialize(manifest, JsonOptions) + "\n";
+    }
+
+    private static PreviewManifest Compile(string packageZip, Action<string, byte[]> useImage)
+    {
+        var package = SkinPackageReader.ReadZipFile(packageZip);
+        var runtime = SkinRuntimeCompiler.BuildPreviewRuntimePackage(package, (imageKey, imagePath, bytes) =>
+        {
+            var filename = imageKey + Path.GetExtension(imagePath).ToLowerInvariant();
+            useImage(filename, bytes);
+            return $"images/{filename}";
+        });
+        string[]? available = package.Definition.FormatVersion == 2
+            ? new[] { SkinAppearance.Light, SkinAppearance.Dark }
+                .Where(package.SupportsAppearance)
+                .Select(mode => mode.ToString().ToLowerInvariant()).ToArray()
+            : null;
+        if (available is { Length: 1 })
+        {
+            var mode = available[0];
+            runtime = runtime with
+            {
+                Styles = runtime.Styles.Where(pair => pair.Key == mode).ToDictionary(pair => pair.Key, pair => pair.Value),
+                PanelFillTargets = runtime.PanelFillTargets.Where(pair => pair.Key == mode)
+                    .ToDictionary(pair => pair.Key, pair => pair.Value)
+            };
+        }
+        else if (available is { Length: 2 })
+        {
+            runtime = runtime with { Appearance = "system" };
+        }
+
+        var skin = new PreviewSkin(package.Id, package.Name, package.Version, runtime.Appearance, available);
+        return new PreviewManifest(FormatVersion, BaseVersion, RendererVersion, skin, runtime);
+    }
 
     internal static string EmitRuntimeAssets(string outputDirectory) =>
         WriteNewDirectory(outputDirectory, staging =>
@@ -57,7 +77,7 @@ internal static class PreviewExporter
             Directory.CreateDirectory(runtimeDirectory);
             WriteRuntimeTemplate(Path.Combine(runtimeDirectory, "runtime.js"));
             var metadata = new PreviewRenderer(FormatVersion, BaseVersion, RendererVersion);
-            WriteJson(Path.Combine(staging, "renderer.json"), metadata);
+            WriteJson(Path.Combine(runtimeDirectory, "renderer.json"), metadata);
             return RendererVersion;
         });
 
