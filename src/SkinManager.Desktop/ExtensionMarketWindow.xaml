@@ -17,7 +17,7 @@
             <TextBlock Text="{local:Loc '拓展市场'}" Style="{StaticResource PageTitle}" FontSize="24"
                        VerticalAlignment="Center" />
         </DockPanel>
-        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <ScrollViewer x:Name="MarketScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <Border Background="{DynamicResource PanelSurface}" BorderBrush="{DynamicResource Line}"
                     BorderThickness="1" CornerRadius="12" Padding="16" VerticalAlignment="Top">
                 <StackPanel>
@@ -60,11 +60,48 @@
                     </Grid>
                     <Border Background="{DynamicResource SoftSurface}" Padding="11,9" CornerRadius="8">
                         <StackPanel>
+                            <StackPanel x:Name="ProgressPanel" Visibility="Collapsed">
+                                <DockPanel Margin="0,0,0,7">
+                                    <TextBlock x:Name="DownloadPercentage" DockPanel.Dock="Right" FontSize="13"
+                                               FontWeight="SemiBold" Foreground="{DynamicResource Accent}" />
+                                    <TextBlock x:Name="ProgressStage" FontSize="13" FontWeight="SemiBold"
+                                               TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                                </DockPanel>
+                                <ProgressBar x:Name="InstallProgress" Height="8" Maximum="1"
+                                             Background="{DynamicResource ControlLine}" Foreground="{DynamicResource Accent}"
+                                             AutomationProperties.Name="{local:Loc '拓展安装进度'}"
+                                             AutomationProperties.LabeledBy="{Binding ElementName=ProgressStage}">
+                                    <ProgressBar.Template>
+                                        <ControlTemplate TargetType="ProgressBar">
+                                            <Grid>
+                                                <Border x:Name="PART_Track" Background="{TemplateBinding Background}" CornerRadius="4" />
+                                                <Border x:Name="PART_Indicator" HorizontalAlignment="Left" CornerRadius="4"
+                                                        Background="{TemplateBinding Foreground}" />
+                                                <Grid x:Name="Activity" Visibility="Collapsed">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition />
+                                                        <ColumnDefinition />
+                                                        <ColumnDefinition />
+                                                    </Grid.ColumnDefinitions>
+                                                    <Border x:Name="ActivityMarker" Grid.Column="1" CornerRadius="4"
+                                                            Background="{TemplateBinding Foreground}"
+                                                            IsVisibleChanged="ActivityMarker_IsVisibleChanged"
+                                                            SizeChanged="ActivityMarker_SizeChanged" />
+                                                </Grid>
+                                            </Grid>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsIndeterminate" Value="True">
+                                                    <Setter TargetName="PART_Indicator" Property="Visibility" Value="Collapsed" />
+                                                    <Setter TargetName="Activity" Property="Visibility" Value="Visible" />
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </ProgressBar.Template>
+                                </ProgressBar>
+                            </StackPanel>
                             <TextBlock x:Name="Guidance" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource SecondaryText}" />
                             <TextBlock x:Name="ResultText" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0"
                                        Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" />
-                            <ProgressBar x:Name="InstallProgress" Visibility="Collapsed" Height="5" Maximum="1"
-                                         Margin="0,8,0,1" AutomationProperties.Name="{local:Loc '拓展安装进度'}" />
                         </StackPanel>
                     </Border>
                     <WrapPanel Margin="0,10,0,0">

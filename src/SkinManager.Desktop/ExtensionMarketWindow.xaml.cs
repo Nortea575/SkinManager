@@ -2,6 +2,9 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Threading;
 using SkinManager.Extensions;
 
 namespace SkinManager.Desktop;
@@ -55,6 +58,8 @@ internal partial class ExtensionMarketWindow : Window
             ? AppLocalization.Get(_status is null ? "检测失败" : "未检测到")
             : AppLocalization.Format(_status.Running ? "{0} · 运行中" : "{0} · 已退出", _status.ClientVersion);
         ClientStatus.ToolTip = _status?.ExecutablePath;
+        Guidance.Visibility = Visibility.Visible;
+        Guidance.Margin = default;
         Guidance.Text = AppLocalization.Get(_status switch
         {
             null => "请检查客户端和插件配置，再重新检测。",
@@ -78,7 +83,7 @@ internal partial class ExtensionMarketWindow : Window
         CheckButton.Visibility = Visibility.Visible;
         UninstallButton.Visibility = version is null ? Visibility.Collapsed : Visibility.Visible;
         UninstallButton.IsEnabled = usable;
-        CancelButton.Visibility = InstallProgress.Visibility = Visibility.Collapsed;
+        CancelButton.Visibility = Visibility.Collapsed;
     }
 
     private void DetectButton_Click(object sender, RoutedEventArgs e)
@@ -116,6 +121,41 @@ internal partial class ExtensionMarketWindow : Window
 
     internal enum Operation { Check, Install, Uninstall }
 
+    private void ActivityMarker_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e) =>
+        AnimateMarker((Border)sender);
+
+    private void ActivityMarker_SizeChanged(object sender, SizeChangedEventArgs e) => AnimateMarker((Border)sender);
+
+    private static void AnimateMarker(Border marker)
+    {
+        if (!marker.IsVisible || !WindowMotion.AnimationsEnabled)
+        {
+            marker.RenderTransform = Transform.Identity;
+            return;
+        }
+
+        var offset = new TranslateTransform();
+        marker.RenderTransform = offset;
+        offset.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(
+            -marker.ActualWidth, marker.ActualWidth, TimeSpan.FromSeconds(1.25))
+        {
+            AutoReverse = true,
+            RepeatBehavior = RepeatBehavior.Forever,
+            EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+        });
+    }
+
+    private void ShowStage(string stage)
+    {
+        ProgressStage.Text = AppLocalization.Get(stage);
+        DownloadPercentage.Text = "";
+        InstallProgress.Value = 0;
+        InstallProgress.IsIndeterminate = true;
+        ProgressPanel.Visibility = Visibility.Visible;
+        Guidance.Visibility = Visibility.Collapsed;
+        MarketScroll.ScrollToEnd();
+    }
+
     internal async Task RunAsync(Operation operation)
     {
         using var cancellation = new CancellationTokenSource();
@@ -128,9 +168,11 @@ internal partial class ExtensionMarketWindow : Window
         CancelButton.Visibility = Visibility.Visible;
         try
         {
+            ShowStage(operation == Operation.Check ? "正在从 GitHub 检查拓展更新…" : "正在检查 Harness 状态…");
+            await Dispatcher.Yield(DispatcherPriority.Background);
+            token.ThrowIfCancellationRequested();
             if (operation == Operation.Check)
             {
-                Guidance.Text = AppLocalization.Get("正在从 GitHub 检查拓展更新…");
                 _release = await _installation.CheckUpdateAsync(token);
                 if (_release is not null && Version.Parse(_release.Version) <= Version.Parse(HarnessInstallation.BundledVersion))
                     _release = null;
@@ -142,6 +184,9 @@ internal partial class ExtensionMarketWindow : Window
             var status = _installation.Inspect();
             if (status.Running)
             {
+                ShowStage("等待 Harness 退出");
+                Guidance.Margin = new Thickness(0, 8, 0, 0);
+                Guidance.Visibility = Visibility.Visible;
                 Guidance.Text = AppLocalization.Get("请保留拓展市场窗口，任务完成后从系统托盘退出 Harness。退出后将自动继续，关闭本窗口会取消等待。");
                 do
                 {
@@ -153,30 +198,42 @@ internal partial class ExtensionMarketWindow : Window
             if (status.InstalledVersion != _status!.InstalledVersion || status.ExecutablePath != _status.ExecutablePath)
                 throw new InvalidOperationException(AppLocalization.Get("客户端或拓展已变化，请重新检测后再操作。"));
 
+            ClientStatus.Text = AppLocalization.Format("{0} · 已退出", status.ClientVersion);
             _writing = operation == Operation.Uninstall || _release is null;
             CancelButton.Visibility = _writing ? Visibility.Collapsed : Visibility.Visible;
-            InstallProgress.Visibility = Visibility.Visible;
-            InstallProgress.IsIndeterminate = true;
             if (operation == Operation.Uninstall)
             {
-                Guidance.Text = AppLocalization.Get("正在卸载拓展并恢复原生外观…");
+                ShowStage("正在卸载拓展并恢复原生外观…");
+                await Dispatcher.Yield(DispatcherPriority.Background);
                 await _installation.UninstallAsync(token);
                 await _bridge.ClearAsync(token);
                 ShowResult(AppLocalization.Get("已卸载拓展，皮肤库已保留。"));
             }
             else
             {
-                Guidance.Text = AppLocalization.Get(_release is null ? "正在安装内置拓展…" : "正在下载并验证拓展…");
+                ShowStage(_release is null ? "正在准备内置拓展…" : "正在连接 GitHub…");
+                await Dispatcher.Yield(DispatcherPriority.Background);
+                token.ThrowIfCancellationRequested();
                 var progress = new Progress<double>(value =>
                 {
                     if (_operation != cancellation) return;
-                    InstallProgress.IsIndeterminate = value >= .9;
-                    InstallProgress.Value = value;
                     if (value >= .9)
                     {
                         _writing = true;
                         CancelButton.Visibility = Visibility.Collapsed;
-                        Guidance.Text = AppLocalization.Get("正在通过 Harness 安装拓展…");
+                        ShowStage("正在通过 Harness 安装拓展…");
+                    }
+                    else if (value >= .8)
+                    {
+                        ShowStage("正在验证拓展包…");
+                    }
+                    else if (value > 0)
+                    {
+                        // The installer reports downloaded bytes in the 0–0.8 range.
+                        ProgressStage.Text = AppLocalization.Get("正在下载拓展…");
+                        InstallProgress.IsIndeterminate = false;
+                        InstallProgress.Value = value / .8;
+                        DownloadPercentage.Text = $"{Math.Floor((decimal)InstallProgress.Value * 100)}%";
                     }
                 });
                 await _installation.InstallAsync(_release, progress, token);
@@ -198,6 +255,9 @@ internal partial class ExtensionMarketWindow : Window
         {
             _writing = false;
             _operation = null;
+            ProgressPanel.Visibility = Visibility.Collapsed;
+            InstallProgress.Value = 0;
+            DownloadPercentage.Text = "";
             if (IsLoaded) Detect();
         }
     }

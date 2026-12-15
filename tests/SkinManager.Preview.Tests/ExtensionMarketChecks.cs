@@ -39,6 +39,7 @@ internal static class ExtensionMarketChecks
         var clientVersion = "0.3.0-rc.2";
         var commands = 0;
         var cli = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var uninstall = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releases = new FakeReleases();
         using var http = new HttpClient(releases);
         var bridge = new HarnessBridge(home);
@@ -50,7 +51,7 @@ internal static class ExtensionMarketChecks
                 {
                     File.WriteAllText(manifest, """{"dsh":{"profile":{"bundles":[]}}}""");
                     File.Delete(Path.Combine(packages, "package.json"));
-                    return Task.CompletedTask;
+                    return uninstall.Task;
                 }
                 Require(!running && start.ArgumentList.Contains("add"), "安装只在模拟的 Harness 完全退出后进行");
                 commands++;
@@ -80,24 +81,41 @@ internal static class ExtensionMarketChecks
             Require(market.InstallButton.IsEnabled, "初始化后可安装");
             await Program.SaveWindowScreenshotAsync(market, Path.Combine(output, "extension-market.png"));
             Click(market.InstallButton);
-            Require(market.CancelButton.IsVisible && commands == 0, "等待用户主动退出时可取消");
+            Require(market.InstallProgress.IsVisible && market.InstallProgress.IsIndeterminate,
+                "点击安装时立即显示进度");
+            await WaitUntilAsync(() => market.ProgressStage.Text == "等待 Harness 退出");
+            market.UpdateLayout();
+            var marker = (Border)market.InstallProgress.Template.FindName("ActivityMarker", market.InstallProgress);
+            Require(marker.IsVisible && marker.ActualWidth > 0 && !marker.RenderTransform.HasAnimatedProperties &&
+                market.CancelButton.IsVisible && commands == 0, "减少动画时等待标记始终可见并允许取消");
             await Program.SaveWindowScreenshotAsync(market, Path.Combine(output, "extension-market-wait.png"));
             Click(market.CancelButton);
             await WaitUntilAsync(() => market.DetectButton.IsEnabled);
-            Require(commands == 0, "取消后不调用安装命令");
+            Require(commands == 0 && !market.InstallProgress.IsVisible && market.ResultText.Text == "操作已取消。",
+                "取消等待后收起进度，不调用安装命令");
+            WindowMotion.AnimationEnabledOverrideForTests = true;
             Click(market.InstallButton);
+            await WaitUntilAsync(() => market.ProgressStage.Text == "等待 Harness 退出");
             running = false;
-            await WaitUntilAsync(() => commands == 1);
+            await WaitUntilAsync(() => commands == 1 && market.ProgressStage.Text == "正在通过 Harness 安装拓展…");
+            Require(market.ClientStatus.Text == "0.3.0-rc.2 · 已退出" && market.InstallProgress.IsIndeterminate &&
+                marker.IsVisible && marker.RenderTransform.HasAnimatedProperties && market.DownloadPercentage.Text == "",
+                "命令行安装时客户端显示已退出，动态指示持续显示且不虚构百分比");
+            await Program.SaveWindowScreenshotAsync(market, Path.Combine(output, "extension-market-install.png"));
             market.Close();
             Require(market.IsVisible && !market.CancelButton.IsVisible && !market.DetectButton.IsEnabled,
                 "命令行写入期间阻止取消和关闭");
             cli.SetResult();
             await WaitUntilAsync(() => market.DetectButton.IsEnabled);
-            Require(commands == 1 && market.SelectTargetButton.IsVisible && market.UninstallButton.IsVisible,
-                "退出后续装并提供目标切换与卸载");
+            Require(commands == 1 && market.SelectTargetButton.IsVisible && market.UninstallButton.IsVisible &&
+                !market.InstallProgress.IsVisible && !marker.RenderTransform.HasAnimatedProperties &&
+                market.ResultText.Text.StartsWith("安装完成"), "退出后续装，完成时停止动画并提供目标切换与卸载");
             Click(market.CheckButton);
+            Require(market.InstallProgress.IsVisible && market.InstallProgress.IsIndeterminate &&
+                market.ProgressStage.Text.Contains("GitHub"), "检查更新时显示当前步骤与进度");
             await WaitUntilAsync(() => market.DetectButton.IsEnabled);
-            Require(market.ResultText.Text.Contains("没有更新"), "本地模拟 GitHub 返回空列表时显示无更新");
+            Require(market.ResultText.Text.Contains("没有更新") && !market.InstallProgress.IsVisible,
+                "本地模拟 GitHub 返回空列表时收起进度并显示无更新");
             AppThemeService.SetMode(AppThemeMode.Day);
             AppLocalization.SetLanguage(AppLanguage.English);
             Click(market.DetectButton);
@@ -108,11 +126,26 @@ internal static class ExtensionMarketChecks
             await WaitUntilAsync(() => market.DetectButton.IsEnabled);
             Require(market.ExtensionVersion.Text.Contains("1.1.0") && market.InstallButton.IsVisible, "显示新版拓展");
             Click(market.InstallButton);
-            await WaitUntilAsync(() => releases.Downloading);
-            Require(market.CancelButton.IsVisible, "远程更新下载阶段可以取消");
+            await WaitUntilAsync(() => market.DownloadPercentage.Text == "43%");
+            market.UpdateLayout();
+            var fill = (Border)market.InstallProgress.Template.FindName("PART_Indicator", market.InstallProgress);
+            Require(market.CancelButton.IsVisible && !market.InstallProgress.IsIndeterminate && !marker.IsVisible &&
+                market.ProgressStage.Text == "Downloading the extension…" && fill.IsVisible &&
+                Math.Abs(fill.ActualWidth / market.InstallProgress.ActualWidth - .43) < .005,
+                "模拟收到 43/100 字节时显示 43% 和等比例进度，可取消下载");
+            await Program.SaveWindowScreenshotAsync(market, Path.Combine(output, "extension-market-download-en.png"));
             Click(market.CancelButton);
             await WaitUntilAsync(() => market.DetectButton.IsEnabled);
-            Require(commands == 1 && install.Inspect().InstalledVersion == "1.0.0", "取消下载后保留原版本");
+            Require(commands == 1 && install.Inspect().InstalledVersion == "1.0.0" && !market.InstallProgress.IsVisible &&
+                market.ResultText.Text == "Action canceled.", "取消下载后收起进度并保留原版本");
+            Click(market.InstallButton);
+            Require(market.InstallProgress.IsIndeterminate && market.InstallProgress.Value == 0 &&
+                market.DownloadPercentage.Text == "" && !market.ResultText.IsVisible, "再次安装时清除上次进度与结果");
+            await WaitUntilAsync(() => market.DownloadPercentage.Text == "43%");
+            releases.CompleteDownload.SetResult();
+            await WaitUntilAsync(() => market.DetectButton.IsEnabled);
+            Require(!market.InstallProgress.IsVisible && market.ResultText.IsVisible && market.ResultText.Text.Length > 0 &&
+                commands == 1, "下载校验失败时收起进度并保留错误，不调用安装命令");
             File.WriteAllText(manifest, """{"dsh":{"profile":{"bundles":[]}}}""");
             Click(market.DetectButton);
             Require(!market.SelectTargetButton.IsVisible && market.InstalledStatus.Text == "Installed · Disabled",
@@ -121,6 +154,7 @@ internal static class ExtensionMarketChecks
         }
         finally
         {
+            WindowMotion.AnimationEnabledOverrideForTests = false;
             cli.TrySetResult();
             market.Close();
         }
@@ -232,13 +266,21 @@ internal static class ExtensionMarketChecks
         ShowOffline(removal);
         try
         {
-            await removal.RunAsync(ExtensionMarketWindow.Operation.Uninstall);
+            var removing = removal.RunAsync(ExtensionMarketWindow.Operation.Uninstall);
+            await WaitUntilAsync(() => removal.ProgressStage.Text.StartsWith("正在卸载"));
+            Require(removal.InstallProgress.IsVisible && removal.InstallProgress.IsIndeterminate &&
+                !removal.CancelButton.IsVisible, "卸载时显示进度并保护命令行写入");
+            await Program.SaveWindowScreenshotAsync(removal, Path.Combine(output, "extension-market-uninstall.png"));
+            uninstall.SetResult();
+            await removing;
             Require(install.Inspect().InstalledVersion is null && bridge.Inspect().Revision is null &&
-                File.ReadAllText(keep) == "keep" && store.GetCatalog().Count == 2 && removal.InstallButton.IsVisible,
+                File.ReadAllText(keep) == "keep" && store.GetCatalog().Count == 2 && removal.InstallButton.IsVisible &&
+                !removal.InstallProgress.IsVisible && removal.ResultText.Text.StartsWith("已卸载"),
                 "卸载后清理拓展配置，保留无关文件和皮肤库");
         }
         finally
         {
+            uninstall.TrySetResult();
             removal.Close();
         }
     }
@@ -268,14 +310,14 @@ internal static class ExtensionMarketChecks
     private sealed class FakeReleases : HttpMessageHandler
     {
         internal bool HasUpdate { get; set; }
-        internal bool Downloading { get; private set; }
+        internal TaskCompletionSource CompleteDownload { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             if (request.RequestUri!.Host == "github.com")
             {
-                Downloading = true;
-                await Task.Delay(Timeout.Infinite, token);
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                    { Content = new StreamContent(new PausedDownload(CompleteDownload.Task)) });
             }
             var release = """
               [{"tag_name":"harness-v1.1.0","draft":false,"prerelease":false,"assets":[{
@@ -284,7 +326,18 @@ internal static class ExtensionMarketChecks
                 "browser_download_url":"https://github.com/Nortea575/SkinManager/releases/download/harness-v1.1.0/ancimen-skinmanager-harness-1.1.0.tgz"
               }]}]
               """;
-            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(HasUpdate ? release : "[]") };
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                { Content = new StringContent(HasUpdate ? release : "[]") });
+        }
+    }
+
+    private sealed class PausedDownload(Task resume) : MemoryStream(new byte[100])
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (Position == 0) return await base.ReadAsync(buffer[..43], cancellationToken);
+            await resume.WaitAsync(cancellationToken);
+            return await base.ReadAsync(buffer, cancellationToken);
         }
     }
 }
