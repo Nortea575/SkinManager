@@ -204,7 +204,7 @@ public static class NativeSkinStyleBuilder
     private static string FormatCssColor(CssRgba color) =>
         $"#{color.Red:X2}{color.Green:X2}{color.Blue:X2}";
 
-    private static NativeBackgroundStyle? BuildBackgroundStyle(ResolvedBackground? background, string? imageUrl)
+    public static NativeBackgroundStyle? BuildBackgroundStyle(ResolvedBackground? background, string? imageUrl)
     {
         if (background is null)
         {

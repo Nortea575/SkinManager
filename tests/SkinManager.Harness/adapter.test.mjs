@@ -9,6 +9,9 @@ import { setImmediate } from 'node:timers/promises'
 import { runInNewContext } from 'node:vm'
 import { apply } from '../../src/SkinManager.Harness/host.js'
 
+const pkg = JSON.parse(readFileSync(new URL('../../src/SkinManager.Harness/package.json', import.meta.url)))
+const client = readFileSync(new URL('../../src/SkinManager.Harness/client.js', import.meta.url), 'utf8')
+
 test('Host requires the local owner, restricts media to the current selection, and acknowledges applied revisions only', async t => {
   const root = mkdtempSync(join(tmpdir(), 'skinmanager-harness-'))
   const original = process.env.DSH_HOME
@@ -65,7 +68,7 @@ test('Host requires the local owner, restricts media to the current selection, a
   const receipt = JSON.parse(readFileSync(status))
   assert.equal(receipt.revision, skin.revision)
   assert.equal(receipt.pid, process.pid)
-  assert.equal(receipt.version, '1.0.0')
+  assert.equal(receipt.version, pkg.version)
   const restore = { schema: 1, revision: 'c'.repeat(32) }
   writeFileSync(manifest + '.tmp', JSON.stringify(restore))
   renameSync(manifest + '.tmp', manifest)
@@ -79,7 +82,6 @@ test('Host requires the local owner, restricts media to the current selection, a
 })
 
 test('Client switches scenes through the hero frame slot and removes overrides on disposal', async () => {
-  const client = readFileSync(new URL('../../src/SkinManager.Harness/client.js', import.meta.url), 'utf8')
   const element = () => ({ style: {}, dataset: {}, setAttribute() {}, append() {}, replaceChildren() {}, remove() {} })
   let plugin, heroFrame, unmount, dispose, accent
   const view = value => ({ tokens: { 'color.accent': value }, components: {} })
@@ -123,4 +125,48 @@ test('Client switches scenes through the hero frame slot and removes overrides o
   assert.equal(accent, '#456789')
   dispose()
   assert.equal(accent, undefined)
+})
+
+test('Preview API renders offline, preserves the host background and reuses live panel styles', () => {
+  assert.equal(pkg.skinManager.previewApi, 1)
+  const styles = []
+  let renders = 0, content
+  const root = {
+    dataset: {},
+    set innerHTML(value) { renders++; content = value }
+  }
+  const document = {
+    body: { dataset: {} },
+    head: { append(...items) { styles.push(...items) } },
+    documentElement: { dataset: {} },
+    createElement(name) { assert.equal(name, 'style'); return {} },
+    getElementById(id) { assert.equal(id, 'root'); return root }
+  }
+  const preview = { api: 1 }
+  runInNewContext(client, { document, window: { __SKIN_MANAGER_PREVIEW__: preview }, CSS: { supports: () => true } })
+  const style = {
+    tokens: { 'color.accent': '#1973ef' }, background: { image: 'cover.png' }, panelOpacity: .6,
+    components: { composer: { properties: { radius: 13, background: '#eeeeee', fillOpacity: .2 } } }
+  }
+  const options = { scene: 'home', appearance: 'light', sidebarVisible: true, language: 'zh', style }
+  preview.render(options)
+  assert.equal(document.body.dataset.skinPart, 'window')
+  assert.match(content, /data-slot="sidebar"/)
+  assert.match(content, /data-skin-part="home.hero"/)
+  assert.match(content, /选择工作区/)
+  assert.doesNotMatch(content, /(?:src|href)=/)
+  const overrides = styles.at(-1)
+  assert.match(overrides.textContent, /--dsw-alias-state-business-primary:#1973ef/)
+  assert.match(overrides.textContent, /\[data-composer-card\]\{background-color:rgb\(from #eeeeee r g b \/ 0.6\)!important;border-radius:13px/)
+  preview.render({ ...options, appearance: 'dark', style: null })
+  assert.equal(document.documentElement.dataset.theme, 'dark')
+  assert.equal(overrides.textContent, '')
+  assert.equal(renders, 1, 'theme changes preserve the selected component')
+  preview.render({ ...options, language: 'en', scene: 'conversation', sidebarVisible: false })
+  assert.equal(renders, 2)
+  assert.equal(document.documentElement.lang, 'en')
+  assert.doesNotMatch(content, /data-slot="sidebar"|data-skin-part="home.hero"/)
+  for (const part of ['message.user', 'message.assistant', 'codeBlock', 'composer']) {
+    assert(content.includes('data-skin-part="' + part + '"'))
+  }
 })

@@ -38,6 +38,23 @@ internal static class MotionBehaviorChecks
         Check(accepted == true && rejected == false && titleBarClosed == false,
             $"模态关闭动效保留ShowDialog结果：true={accepted?.ToString() ?? "null"}, " +
             $"false={rejected?.ToString() ?? "null"}, x={titleBarClosed?.ToString() ?? "null"}");
+
+        var warning = new WallpaperPerformanceWindow
+        {
+            WindowStartupLocation = WindowStartupLocation.Manual, Left = -2000, Top = -2000
+        };
+        var inspect = warning.Dispatcher.InvokeAsync(async () =>
+        {
+            try
+            {
+                await WaitUntilAsync(() => warning.IsLoaded && !warning.HasAnimatedProperties, "性能提醒首次呈现");
+                Check(warning.Opacity >= .99 && warning.ProceedButton.IsVisible,
+                    $"自动高度的性能提醒窗口应可见，当前透明度为 {warning.Opacity}");
+            }
+            finally { warning.DialogResult = false; }
+        }, DispatcherPriority.ContextIdle).Task.Unwrap();
+        warning.ShowDialog();
+        await inspect;
     }
 
     private static async Task<bool?> RunModalScenarioAsync(Action<Window> close, string scenario)

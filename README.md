@@ -17,7 +17,7 @@
 
 SkinManager 可以为 Codex 和 DeepSeek Harness 更换背景、颜色与透明度。你可以从皮肤市场下载现成主题，也可以用图片、视频或纯色背景制作自己的皮肤。
 
-**3.3.0** 新增「拓展市场」。Codex 与 DeepSeek Harness 可以共用一个皮肤库，分别选择皮肤、外观和透明度。[使用 DeepSeek Harness 拓展](#deepseek-harness) · [更新日志](CHANGELOG.md)
+**3.3.2** 支持在同一个皮肤库切换 Codex 和 DeepSeek Harness 预览。选中皮肤后，点击「皮肤信息」中的色块就能实时查看配色变化。[使用 DeepSeek Harness 拓展](#deepseek-harness) · [更新日志](CHANGELOG.md)
 
 ## 效果展示
 
@@ -107,12 +107,18 @@ SkinManager 可导入 Skin v1 和 v2 皮肤，并在市场中显示每款作品�
 <a id="deepseek-harness"></a>
 ### DeepSeek Harness 拓展
 
-适用于 Windows 桌面版 0.3 系列，从 0.3.0-rc.2 开始。应用范围是主工作区，独立的登录窗口保留原生外观。SkinManager 里的预览使用 Codex 布局，Harness 中的消息、侧栏和输入区按其实际界面显示。
+适用于 Windows 桌面版 0.3 系列，从 0.3.0-rc.2 开始。皮肤应用于主工作区，独立的登录窗口保留原生外观。
 
 1. 首次使用先打开一次 [DeepSeek Harness](https://deepseek.com/download/)，让客户端初始化桌面配置。
 2. 在 SkinManager 的「拓展市场」中找到 DeepSeek Harness，点击安装。若 Harness 正在运行，等任务结束后从系统托盘退出。关掉主窗口会让应用留在后台。等待期间保留拓展窗口，退出后安装自动继续。
-3. 选择 DeepSeek Harness 作为应用目标，选中皮肤并应用。若工作区尚未打开，下次启动后会自动同步。切换到 Codex 可单独设置其外观。
+3. 选择 DeepSeek Harness 作为应用目标，选中皮肤，在「预览选项」切换首页和对话。确认效果后点击「应用皮肤」。若工作区尚未打开，下次启动后会自动同步。切换到 Codex 可单独设置其外观。
 4. 要撤销换肤，先选中对应的应用目标，再恢复原生外观。要更新或移除插件，请回到「拓展市场」并完全退出 Harness。
+
+**已安装拓展 1.0.0 的用户**请从系统托盘退出 Harness，在「拓展市场」点击「更新拓展」。SkinManager 3.3.2 内置拓展 1.1.0，更新后预览会自动切换。旧拓展仍可换肤，预览区会显示 Codex 示意图和更新提示。
+
+![SkinManager 中的 DeepSeek Harness 深色首页预览与配色面板](docs/images/harness-preview.png)
+
+预览使用拓展提供的离线示例，无需启动 Harness，也不会读取聊天内容。预览布局可以随拓展更新，实际窗口的排版会随客户端版本、窗口大小和会话内容变化。
 
 | 在 SkinManager 中安装拓展 | 在 Harness 主工作区应用 DeepSeek 深色皮肤 |
 | --- | --- |
@@ -282,7 +288,7 @@ dotnet build .\SkinManager.sln -c Release --no-restore
 dotnet publish .\src\SkinManager.Desktop\SkinManager.Desktop.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o .\artifacts\publish\desktop
 dotnet publish .\src\SkinManager.Agent\SkinManager.Agent.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o .\artifacts\publish\agent
 .\build\Build-Installer.ps1
-.\build\Build-Harness.ps1 -OutputPath .\artifacts\release\ancimen-skinmanager-harness-1.0.0.tgz
+.\build\Build-Harness.ps1 -OutputPath .\artifacts\release\ancimen-skinmanager-harness-1.1.0.tgz
 ```
 
 Setup 安装包、Windows x64 便携 ZIP 和独立拓展包输出到 `artifacts/release`。如果编译器未加入 `PATH`，可给[构建脚本](build/Build-Installer.ps1)传入 `-CompilerPath` 指定 `ISCC.exe`。最后一条命令仅在单独分发拓展时需要。

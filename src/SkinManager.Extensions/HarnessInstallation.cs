@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Microsoft.Win32;
 using SkinManager.Core;
@@ -10,9 +11,11 @@ public sealed record HarnessStatus(
     string? ExecutablePath, string? ClientVersion, string? InstalledVersion,
     bool Running, bool Initialized, bool Compatible, bool Enabled);
 
+public sealed record HarnessPreview(string Version, string Script);
+
 public sealed class HarnessInstallation
 {
-    public const string BundledVersion = "1.0.0";
+    public const string BundledVersion = "1.1.0";
     internal const string PackageName = "@ancimen/skinmanager-harness";
     internal const string ClientRange = ">=0.3.0-rc.2 <0.4.0";
     private const string ClientName = "DeepSeek Harness";
@@ -71,6 +74,41 @@ public sealed class HarnessInstallation
         }
         return new(path, version, installedVersion, running, true, compatible, enabled);
     }
+
+    public HarnessPreview? LoadPreview(string installedVersion)
+    {
+        if (Version.Parse(installedVersion) < new Version(1, 1, 0)) return null;
+
+        // Use the published bytes, never execute a script directly from node_modules.
+        byte[] package;
+        if (installedVersion == BundledVersion)
+        {
+            package = ExtensionRelease.ReadBundled();
+        }
+        else
+        {
+            var archive = Path.Combine(_home, "skinmanager-packages", ExtensionRelease.FileName(installedVersion));
+            using var file = File.OpenRead(archive);
+            if (file.Length > ExtensionRelease.MaxPackageBytes) throw PreviewMismatch();
+            package = new byte[file.Length];
+            file.ReadExactly(package);
+            using var stamp = File.OpenRead(archive + ".sha256");
+            Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
+            stamp.ReadExactly(hash);
+            if (!SHA256.HashData(package).AsSpan().SequenceEqual(hash)) throw PreviewMismatch();
+        }
+
+        var client = ExtensionRelease.VerifyPackage(package, installedVersion);
+        if (client is null) return null;
+        var path = Path.Combine(_home, "profiles", "desktop", "node_modules", PackageName, "client.js");
+        using var script = File.OpenRead(path);
+        if (script.Length != client.Length || !SHA256.HashData(script).AsSpan().SequenceEqual(SHA256.HashData(client)))
+            throw PreviewMismatch();
+        return new HarnessPreview(installedVersion, Encoding.UTF8.GetString(client));
+    }
+
+    private static InvalidDataException PreviewMismatch() =>
+        new(AppLocalization.Get("Harness 预览加载失败，请在拓展市场更新或重装拓展。"));
 
     public Task<ExtensionRelease?> CheckUpdateAsync(CancellationToken token) =>
         ExtensionRelease.CheckAsync(_http, Inspect().InstalledVersion, token);
@@ -168,12 +206,16 @@ public sealed class HarnessInstallation
                 var after = Inspect();
                 if (after.InstalledVersion != version || after.Enabled != (before.InstalledVersion is null || before.Enabled))
                     throw new InvalidOperationException(AppLocalization.Get("Harness 的拓展版本或启用状态与预期不符，请检查插件管理器。"));
+                if (release is not null && version != BundledVersion)
+                    File.WriteAllBytes(archive + ".sha256", SHA256.HashData(data));
             }
 
             if (before.InstalledVersion is { } previous && (remove || previous != version) && Directory.Exists(directory))
             {
-                File.Delete(Path.Combine(directory, ExtensionRelease.FileName(previous)));
-                if (remove && !Directory.EnumerateFileSystemEntries(directory).Any()) Directory.Delete(directory);
+                var previousArchive = Path.Combine(directory, ExtensionRelease.FileName(previous));
+                File.Delete(previousArchive);
+                File.Delete(previousArchive + ".sha256");
+                if (remove) HarnessBridge.DeleteIfEmpty(directory);
             }
             progress?.Report(1);
         }

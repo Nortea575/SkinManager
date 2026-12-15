@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.3.2 · 2026-12-16
+
+- Select DeepSeek Harness to preview its home and conversation views offline. The preview follows light and dark mode, sidebar visibility, transparency and color edits.
+- SkinManager includes DeepSeek Harness extension 1.1.0. If you have 1.0.0, quit Harness from the system tray and choose **Update extension** in **Extensions**. Future extension updates can refresh the layout. Existing skins work without conversion.
+- Fixed blank color pickers in the skin information panel and blank wallpaper performance prompts. The progress indicator now consistently shows the verification step after downloading an extension.
+
 ## 3.3.0 · 2026-12-15
 
 - Open Extensions to install, update or remove the DeepSeek Harness desktop extension. The initial package ships with SkinManager. You can check for extension updates separately.

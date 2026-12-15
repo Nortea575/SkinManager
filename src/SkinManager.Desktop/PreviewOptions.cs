@@ -1,3 +1,5 @@
+using SkinManager.Extensions;
+
 namespace SkinManager.Desktop;
 
 public sealed record PreviewOptions(
@@ -5,4 +7,5 @@ public sealed record PreviewOptions(
     string Appearance = "system",
     bool SidebarVisible = true,
     double? UserTransparency = null,
-    bool ShowOriginalBase = false);
+    bool ShowOriginalBase = false,
+    HarnessPreview? Harness = null);

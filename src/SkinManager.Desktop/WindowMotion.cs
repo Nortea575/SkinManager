@@ -231,7 +231,8 @@ internal static class WindowMotion
         private void OnSourceInitialized(object? sender, EventArgs e)
         {
             ApplyDarkCaption(window);
-            if (animateWindow && AnimationsEnabled)
+            // SizeToContent can raise Loaded before SourceInitialized, leaving no fade-in callback.
+            if (animateWindow && AnimationsEnabled && !window.IsLoaded)
             {
                 window.Opacity = 0;
                 _fadeOnLoad = true;

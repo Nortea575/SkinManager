@@ -660,8 +660,8 @@ internal static class Program
     {
         var appAssembly = typeof(MainWindow).Assembly;
         var version = UpdateCoordinator.ReadCurrentVersion(appAssembly);
-        Check(version == new Version(3, 3, 0) && UpdateCoordinator.ReadCurrentVersionTag(appAssembly) == "3.3.0",
-            "更新比较读取正式版本 3.3.0");
+        Check(version == new Version(3, 3, 2) && UpdateCoordinator.ReadCurrentVersionTag(appAssembly) == "3.3.2",
+            "更新比较读取正式版本 3.3.2");
         var reviewRoot = Path.Combine(Path.GetTempPath(), "SkinManagerPreviewReview", Guid.NewGuid().ToString("N"));
         _cleanupRoot = reviewRoot;
         Directory.CreateDirectory(reviewRoot);
@@ -5120,7 +5120,7 @@ internal static class Program
         return null;
     }
 
-    private static IEnumerable<T> FindVisualChildren<T>(DependencyObject root) where T : DependencyObject
+    internal static IEnumerable<T> FindVisualChildren<T>(DependencyObject root) where T : DependencyObject
     {
         if (root is T match)
         {
@@ -5210,11 +5210,11 @@ internal static class Program
         return 0.2126 * Linearize(color.Red) + 0.7152 * Linearize(color.Green) + 0.0722 * Linearize(color.Blue);
     }
 
-    private static ThemePreviewRenderer GetWindowRenderer(MainWindow window) =>
+    internal static ThemePreviewRenderer GetWindowRenderer(MainWindow window) =>
         typeof(MainWindow).GetField("_previewRenderer", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(window) as ThemePreviewRenderer
         ?? throw new InvalidOperationException("管理器窗口没有暴露预览渲染器。");
 
-    private static async Task WaitUntilAsync(Func<Task<bool>> predicate, string label)
+    internal static async Task WaitUntilAsync(Func<Task<bool>> predicate, string label)
     {
         var limit = DateTime.UtcNow.AddSeconds(15);
         while (DateTime.UtcNow < limit)

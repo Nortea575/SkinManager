@@ -12,7 +12,7 @@ public sealed class ExtensionRelease
 {
     private const string Repository = "Nortea575/SkinManager";
     private const string TagPrefix = "harness-v";
-    private const int MaxPackageBytes = 8 * 1024 * 1024;
+    internal const int MaxPackageBytes = 8 * 1024 * 1024;
     private readonly int _size;
     private readonly byte[] _sha256;
 
@@ -104,7 +104,7 @@ public sealed class ExtensionRelease
                 var count = await stream.ReadAsync(data.AsMemory(offset, Math.Min(65536, data.Length - offset)), timeout.Token).ConfigureAwait(false);
                 if (count == 0) throw InvalidPackage();
                 offset += count;
-                progress?.Report(0.8 * offset / data.Length);
+                progress?.Report(0.8 * ((double)offset / data.Length));
             }
             if (await stream.ReadAsync(new byte[1], timeout.Token).ConfigureAwait(false) != 0 ||
                 !CryptographicOperations.FixedTimeEquals(SHA256.HashData(data), _sha256))
@@ -122,12 +122,14 @@ public sealed class ExtensionRelease
         return data;
     }
 
-    internal static void VerifyPackage(byte[] package, string version)
+    internal static byte[]? VerifyPackage(byte[] package, string version)
     {
         var required = new HashSet<string>(StringComparer.Ordinal)
         {
             "package/package.json", "package/cordis.patch.yml", "package/host.js", "package/client.js"
         };
+        byte[]? client = null;
+        var supportsPreview = false;
         using var gzip = new GZipStream(new MemoryStream(package), CompressionMode.Decompress);
         using var tar = new TarReader(gzip);
         long remaining = 4 * MaxPackageBytes;
@@ -137,6 +139,11 @@ public sealed class ExtensionRelease
                 entry.Length <= 0 || entry.Length > remaining)
                 throw InvalidPackage();
             remaining -= entry.Length;
+            if (entry.Name == "package/client.js")
+            {
+                client = new byte[entry.Length];
+                entry.DataStream!.ReadExactly(client);
+            }
             if (entry.Name != "package/package.json") continue;
 
             using var manifest = JsonDocument.Parse(entry.DataStream!);
@@ -148,8 +155,12 @@ public sealed class ExtensionRelease
                 root.TryGetProperty("scripts", out _) || root.TryGetProperty("dependencies", out _) ||
                 root.TryGetProperty("optionalDependencies", out _) || root.TryGetProperty("peerDependencies", out _))
                 throw InvalidPackage();
+            supportsPreview = root.TryGetProperty("skinManager", out var settings) && settings.ValueKind == JsonValueKind.Object &&
+                settings.TryGetProperty("previewApi", out var api) && api.ValueKind == JsonValueKind.Number &&
+                api.TryGetInt32(out var previewApi) && previewApi == 1;
         }
         if (required.Count != 0) throw InvalidPackage();
+        return supportsPreview ? client : null;
     }
 
     private static InvalidDataException InvalidPackage() =>

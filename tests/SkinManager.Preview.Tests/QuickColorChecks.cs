@@ -5,8 +5,11 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using SkinManager.Core;
 using SkinManager.Desktop;
+using SkinManager.Market;
 
 namespace SkinManager.Preview.Tests;
 
@@ -31,7 +34,8 @@ internal static class QuickColorChecks
         var screenshots = Program.FindTestOutputDirectory();
         AppThemeService.Initialize(Path.Combine(root, "theme.json"));
         var window = new MainWindow(library, App.ReadEmbeddedBasePackage(), Path.Combine(root, "profile"),
-            readRuntimeStatusOnLoad: false, startupPreferencesService: StartupPreferencesService.CreatePreview(root))
+            readRuntimeStatusOnLoad: false, startupPreferencesService: StartupPreferencesService.CreatePreview(root),
+            skinMarketClientFactory: () => new SkinMarketClient())
         {
             WindowStartupLocation = WindowStartupLocation.Manual, Left = -8000, Top = -8000,
             Width = 1100, Height = 800, ShowInTaskbar = false, ShowActivated = false
@@ -43,8 +47,10 @@ internal static class QuickColorChecks
 
         async Task EditAsync(string value, bool save, string? screenshot = null, bool readOnly = false)
         {
+            // The resolved palette can change before the WebView finishes switching scenes.
+            await WaitAsync(() => window.PreviewStatus.Visibility == Visibility.Collapsed && window.ColorItems.IsEnabled);
             window.UpdateLayout();
-            var button = Descendants(window.ColorItems).OfType<Button>()
+            var button = Program.FindVisualChildren<Button>(window.ColorItems)
                 .Single(control => AutomationProperties.GetHelpText(control) == "color.accent");
             var initial = Preview()!.Colors["color.accent"];
             Console.WriteLine($"Quick color {window.SelectedName.Text} {Preview()!.Scene} {initial} → {value}, save={save}, readOnly={readOnly}");
@@ -53,6 +59,12 @@ internal static class QuickColorChecks
                 var dialog = window.OwnedWindows.OfType<QuickColorWindow>().Single();
                 try
                 {
+                    await WaitAsync(() => dialog.IsLoaded && !dialog.HasAnimatedProperties);
+                    Check(dialog.IsVisible && dialog.Opacity >= .99 && dialog.Picker.IsVisible,
+                        $"Quick color window is hidden (opacity={dialog.Opacity}, animations={WindowMotion.AnimationsEnabled})");
+                    Check(dialog.HexInput.Text == initial, "Picker opened with the wrong preview color");
+                    if (screenshot is not null)
+                        CheckRenderedPicker(dialog, Path.Combine(screenshots, "open-" + screenshot));
                     Check(dialog.ColorName.Text == AppLocalization.Get("强调色"), "Stale picker language");
                     dialog.HexInput.Text = "#gg";
                     Check(!dialog.SaveColor.IsEnabled, "Invalid HEX accepted");
@@ -70,7 +82,7 @@ internal static class QuickColorChecks
                     else dialog.DialogResult = false;
                 }
                 finally { if (dialog.IsVisible) dialog.Close(); }
-            }).Task.Unwrap();
+            }, DispatcherPriority.ContextIdle).Task.Unwrap();
             button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await change;
             var expected = save ? value : initial;
@@ -78,12 +90,14 @@ internal static class QuickColorChecks
                 window.ColorItems.Items.Cast<object>().Any(item => item.GetType().GetProperty("Value")!.GetValue(item)?.ToString() == expected));
         }
 
+        var previousAnimations = WindowMotion.AnimationEnabledOverrideForTests;
         try
         {
             window.Show();
             await WaitAsync(() => window.ColorItems.Items.Count != 0 && Preview() != null);
             window.PreviewAppearanceBox.SelectedIndex = 1;
             await WaitAsync(() => Preview()?.Appearance == SkinAppearance.Light);
+            WindowMotion.AnimationEnabledOverrideForTests = true;
             await EditAsync("#8C5498", false, "quick-color-zh.png");
             Check(library.LoadSkin("dual").Files["skin.json"].SequenceEqual(original.Files["skin.json"]), "Cancel saved changes");
             await EditAsync("#624984", true);
@@ -93,6 +107,7 @@ internal static class QuickColorChecks
             window.PreviewSceneBox.SelectedIndex = 1;
             await WaitAsync(() => Preview()?.Scene == SkinScene.Conversation && Preview()?.Colors["color.accent"] == "#CF7329");
             AppLocalization.SetLanguage(AppLanguage.English);
+            WindowMotion.AnimationEnabledOverrideForTests = false;
             await EditAsync("#554499", true, "quick-color-en.png");
             Check(Color("dual", SkinAppearance.Dark, SkinScene.Conversation) == "#554499" &&
                 Color("dual", SkinAppearance.Light, SkinScene.Home) == "#624984", "Scene override mismatch");
@@ -111,17 +126,32 @@ internal static class QuickColorChecks
             Check(Color("single", SkinAppearance.Dark, SkinScene.Home) == "#91AEE7", "Read-only skin changed");
             Console.WriteLine("Quick color preview, HEX, picker, cancel, light, dark, scene, category, source and read-only checks passed.");
         }
-        finally { window.Close(); }
+        finally
+        {
+            WindowMotion.AnimationEnabledOverrideForTests = previousAnimations;
+            window.Close();
+        }
     }
 
-    private static IEnumerable<DependencyObject> Descendants(DependencyObject element)
+    private static void CheckRenderedPicker(QuickColorWindow dialog, string path)
     {
-        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(element); i++)
-        {
-            var child = VisualTreeHelper.GetChild(element, i);
-            yield return child;
-            foreach (var nested in Descendants(child)) yield return nested;
-        }
+        // Rendering only Content would bypass the opacity of its owning window.
+        var image = new RenderTargetBitmap((int)Math.Ceiling(dialog.ActualWidth),
+            (int)Math.Ceiling(dialog.ActualHeight), 96, 96, PixelFormats.Pbgra32);
+        image.Render(dialog);
+        var origin = dialog.Picker.TranslatePoint(new Point(), dialog);
+        var region = new Int32Rect((int)origin.X, (int)origin.Y,
+            (int)dialog.Picker.ActualWidth, (int)dialog.Picker.ActualHeight);
+        var pixels = new byte[region.Width * region.Height * 4];
+        image.CopyPixels(region, pixels, region.Width * 4, 0);
+        var saturated = 0;
+        for (var i = 0; i < pixels.Length; i += 4)
+            if (pixels[i + 3] > 240 && Math.Abs(pixels[i] - pixels[i + 2]) > 128) saturated++;
+        Check(saturated > 1000, "Color wheel missing from the rendered window");
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(image));
+        using var output = File.Create(path);
+        encoder.Save(output);
     }
 
     private static async Task WaitAsync(Func<bool> condition)

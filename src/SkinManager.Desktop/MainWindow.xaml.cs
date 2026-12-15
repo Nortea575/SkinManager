@@ -141,7 +141,7 @@ public partial class MainWindow : Window
     {
         _store = store;
         _skinOrderStore = new SkinOrderStore(Path.Combine(store.DataDirectory, ".skin-order.json"));
-        _basePackage = new Lazy<BasePackage>(() => basePackage ?? App.ReadEmbeddedBasePackage());
+        _basePackage = basePackage is null ? new Lazy<BasePackage>(() => App.ReadEmbeddedBasePackage()) : new Lazy<BasePackage>(basePackage);
         _readRuntimeStatusOnLoad = readRuntimeStatusOnLoad;
         _updateCoordinator = updateCoordinator;
         _installerLauncher = installerLauncher;
@@ -179,7 +179,7 @@ public partial class MainWindow : Window
         _editorPreviewTimer.Tick += EditorPreviewTimer_Tick;
         _runtimeStatusRefreshTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         _runtimeStatusRefreshTimer.Tick += RuntimeStatusRefreshTimer_Tick;
-        UpdatePreviewBaseLabels(basePackage?.SourceVersion ?? App.PreviewBaseVersion);
+        UpdatePreviewBaseLabels();
         AppVersionLabel.Text = UpdateCoordinator.ReadCurrentVersionTag();
         UpdateUpdateEntryLabel();
         if (_updateCoordinator is not null)
@@ -736,7 +736,7 @@ public partial class MainWindow : Window
             UpdatePreviewHeading();
             PreviewPowerButton.Content = AppLocalization.Get(_previewClosed ? "打开预览" : "关闭预览");
             PreviewPowerButton.ToolTip = AppLocalization.Get(_previewClosed ? "重新打开本地离线预览" : "释放本地预览浏览器内存");
-            UpdatePreviewBaseLabels(_basePackage.IsValueCreated ? _basePackage.Value.SourceVersion : App.PreviewBaseVersion);
+            UpdatePreviewBaseLabels();
 
             if (_selectedPackage is { } package)
                 RefreshSelectedPackageLabels(package);
@@ -747,6 +747,7 @@ public partial class MainWindow : Window
             if (_useHarness)
             {
                 RefreshHarnessStatus();
+                if (_harnessPreview is not null) _ = UpdatePreviewFromOptionsAsync();
             }
             else if (_lastRuntimeStatus is { } status)
             {
@@ -2169,7 +2170,7 @@ public partial class MainWindow : Window
                     await _previewDisplayGate.WaitAsync();
                     try
                     {
-                        var packageReady = renderer.IsCurrentPackageReady(package) ||
+                        var packageReady = renderer.IsCurrentPackageReady(package, _harnessPreview) ||
                                            await renderer.DisplayPackageAsync(package, GetPreviewOptions(package));
                         if (packageReady && await renderer.DisplayOriginalImageAsync(originalPath) &&
                             transition == _originalTransitionSequence && ReferenceEquals(_selectedPackage, package))
@@ -2260,14 +2261,18 @@ public partial class MainWindow : Window
                 await _previewDisplayGate.WaitAsync();
                 try
                 {
-                    var displayed = await renderer.DisplayPackageAsync(package, GetPreviewOptions(package));
-                    if (transition != _originalTransitionSequence || !ReferenceEquals(_selectedPackage, package))
+                    var options = GetPreviewOptions(package);
+                    var displayed = await renderer.DisplayPackageAsync(package, options);
+                    if (transition != _originalTransitionSequence || !ReferenceEquals(_selectedPackage, package) ||
+                        options.Harness != _harnessPreview)
                     {
                         return;
                     }
 
                     if (displayed)
                     {
+                        _previewNeedsRefresh = false;
+                        UpdateColorItemsFromResolvedSkin(package);
                         UpdateReadyPreviewStatus();
                         QueuePreviewActivityUpdate();
                     }
@@ -2408,11 +2413,10 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (_selectedPackage is not null && _previewInitialized && !_showingOriginal &&
-            !_previewClosed && OriginalImageLayer.Visibility != Visibility.Visible && !_isBusy)
+        if (_selectedPackage is not null && _previewInitialized && !_previewClosed && !_isBusy)
         {
             _previewNeedsRefresh = true;
-            if (IsPreviewActive)
+            if (!_showingOriginal && IsPreviewActive)
             {
                 await RenderPreviewAsync(_selectedPackage);
             }
@@ -2492,7 +2496,8 @@ public partial class MainWindow : Window
                 || _isEditing
                 ? null
                 : _previewTransparency,
-            ShowOriginalBase: PreviewOriginalBaseCheckBox.IsChecked == true);
+            ShowOriginalBase: PreviewOriginalBaseCheckBox.IsChecked == true,
+            Harness: _harnessPreview);
     }
 
     private static string SelectedPreviewValue(ComboBox comboBox, string fallback) =>
@@ -2552,8 +2557,26 @@ public partial class MainWindow : Window
         }
     }
 
-    private void UpdatePreviewBaseLabels(string version)
+    private void UpdatePreviewBaseLabels()
     {
+        if (_harnessPreview is { } preview)
+        {
+            PreviewBaseVersion.Text = AppLocalization.Format("Harness 拓展 · {0}", preview.Version);
+            PreviewViewport.ToolTip = PreviewBaseVersion.ToolTip =
+                AppLocalization.Format("DeepSeek Harness 离线示例 · 拓展 {0}", preview.Version);
+            return;
+        }
+        if (_useHarness)
+        {
+            var notice = AppLocalization.Get(_harnessPreviewError is null
+                ? "请在拓展市场更新 Harness 拓展" : "请在拓展市场重装 Harness 拓展");
+            PreviewBaseVersion.Text = notice;
+            PreviewViewport.ToolTip = PreviewBaseVersion.ToolTip = _harnessPreviewError is null
+                ? notice : notice + Environment.NewLine + _harnessPreviewError;
+            return;
+        }
+
+        var version = _basePackage.IsValueCreated ? _basePackage.Value.SourceVersion : App.PreviewBaseVersion;
         PreviewBaseVersion.Text = AppLocalization.Format("原生静态样板 · {0}", version);
         PreviewViewport.ToolTip = AppLocalization.Format("本地原生样板 {0} · 离线静态结构预览", version);
         PreviewBaseVersion.ToolTip = AppLocalization.Format(
@@ -2608,7 +2631,7 @@ public partial class MainWindow : Window
             var preferences = _startupPreferencesService.Read();
             var restoreHarness = preferences.UseHarness &&
                 !(_launchedByAutostart && preferences.ShouldApplyLastSelectedSkinOnAutostart);
-            PresentTarget(restoreHarness && DetectHarness(), preferences);
+            PresentTarget(restoreHarness ? DetectHarness() : null, preferences);
             if (restoreHarness && !_useHarness)
                 _startupStatusMessage = AppLocalization.Get("上次使用的 Harness 拓展暂不可用。当前目标为 Codex，请在拓展市场检查安装状态。");
             _startupAutostartSkinId = preferences.ShouldApplyLastSelectedSkinOnAutostart
@@ -2831,6 +2854,7 @@ public partial class MainWindow : Window
     private async Task RenderPreviewAsync(SkinPackage package)
     {
         await _previewDisplayGate.WaitAsync();
+        var target = _harnessPreview;
         try
         {
             if (!_previewInitialized || _showingOriginal)
@@ -2853,6 +2877,7 @@ public partial class MainWindow : Window
             }
 
             var displayed = await renderer.DisplayPackageAsync(package, GetPreviewOptions(package));
+            if (target != _harnessPreview) return;
             if (!displayed || !ReferenceEquals(_selectedPackage, package) || _showingOriginal)
             {
                 if (ReferenceEquals(_selectedPackage, package) && !_showingOriginal)
@@ -2864,6 +2889,8 @@ public partial class MainWindow : Window
             }
 
             _previewNeedsRefresh = false;
+            _previewErrorMessage = null;
+            PreviewStatus.ToolTip = null;
             UpdateTransparencyControls();
             UpdateColorItemsFromResolvedSkin(package);
             PreviewBrowser.Visibility = Visibility.Visible;
@@ -2871,7 +2898,7 @@ public partial class MainWindow : Window
         }
         catch (Exception exception)
         {
-            if (ReferenceEquals(_selectedPackage, package))
+            if (ReferenceEquals(_selectedPackage, package) && target == _harnessPreview)
             {
                 ShowPreviewError(exception);
             }
@@ -2884,11 +2911,12 @@ public partial class MainWindow : Window
 
     private void ShowPreviewError(Exception exception)
     {
-        _previewInitializationFailed = true;
+        _previewInitializationFailed = !_previewInitialized || _harnessPreview is null;
         _previewErrorMessage = exception.Message;
         PreviewBrowser.Visibility = Visibility.Collapsed;
         OriginalImageLayer.Visibility = Visibility.Collapsed;
-        SetPreviewStatus(_showingOriginal ? null : AppLocalization.Get("皮肤文件预览暂不可用。仍可继续管理皮肤。"), persistent: true);
+        SetPreviewStatus(_showingOriginal ? null : _previewInitializationFailed
+            ? AppLocalization.Get("皮肤文件预览暂不可用。仍可继续管理皮肤。") : exception.Message, persistent: true);
         PreviewStatus.ToolTip = exception.Message;
         QueuePreviewActivityUpdate();
     }
@@ -3331,7 +3359,7 @@ public partial class MainWindow : Window
     private void UpdateColorItemsFromResolvedSkin(SkinPackage package)
     {
         if (_editingColor || !ReferenceEquals(_selectedPackage, package) ||
-            _previewRenderer?.CurrentResolvedSkin is not { } resolved || !_previewRenderer.IsCurrentPackageReady(package))
+            _previewRenderer?.CurrentResolvedSkin is not { } resolved || !_previewRenderer.IsCurrentPackageReady(package, _harnessPreview))
         {
             return;
         }

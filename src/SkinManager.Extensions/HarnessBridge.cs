@@ -86,25 +86,11 @@ public sealed class HarnessBridge
             {
                 token.ThrowIfCancellationRequested();
                 var skin = SkinResolver.Resolve(package, mode, scene, (100 - transparency) / 100);
-                var bg = skin.Background;
-                var image = bg?.ImagePath;
+                var image = skin.Background?.ImagePath;
                 var music = image + SkinDraft.VideoAudioSuffix;
-                scenes[scene == SkinScene.Home ? "home" : "conversation"] = new
-                {
-                    tokens = Values(skin.Tokens),
-                    components = skin.Components.ToDictionary(pair => pair.Key, pair => new
-                    {
-                        properties = Values(pair.Value.Properties),
-                        states = pair.Value.States.ToDictionary(s => s.Key, s => Values(s.Value))
-                    }),
-                    panelOpacity = skin.PanelOpacityOverride,
-                    background = bg is null ? null : new
-                    {
-                        bg.Color, bg.Fit, bg.FocusX, bg.FocusY, bg.Opacity, bg.OverlayColor, bg.OverlayOpacity,
-                        image = image is null ? null : Asset(image),
-                        audio = SkinPackageReader.IsSupportedVideoPath(image) && package.Files.ContainsKey(music) ? Asset(music) : null
-                    }
-                };
+                scenes[scene == SkinScene.Home ? "home" : "conversation"] = SceneStyle(skin,
+                    image is null ? null : Asset(image),
+                    SkinPackageReader.IsSupportedVideoPath(image) && package.Files.ContainsKey(music) ? Asset(music) : null);
             }
             styles.Add(mode == SkinAppearance.Light ? "light" : "dark", scenes);
         }
@@ -125,6 +111,25 @@ public sealed class HarnessBridge
         PruneMedia(assets.Keys);
         return revision;
     }, token);
+
+    // The offline preview owns its media layer and never writes to the desktop profile.
+    public static string SerializePreviewStyle(ResolvedSkin skin) =>
+        JsonSerializer.Serialize(SceneStyle(skin, null, null), Json);
+
+    private static object SceneStyle(ResolvedSkin skin, string? image, string? audio) => new
+    {
+        tokens = Values(skin.Tokens),
+        components = skin.Components.ToDictionary(pair => pair.Key, pair => new
+        {
+            properties = Values(pair.Value.Properties),
+            states = pair.Value.States.ToDictionary(s => s.Key, s => Values(s.Value))
+        }),
+        panelOpacity = skin.PanelOpacityOverride,
+        background = skin.Background is not { } bg ? null : new
+        {
+            bg.Color, bg.Fit, bg.FocusX, bg.FocusY, bg.Opacity, bg.OverlayColor, bg.OverlayOpacity, image, audio
+        }
+    };
 
     private static Dictionary<string, object> Values(IReadOnlyDictionary<string, SkinValue> values) =>
         values.ToDictionary(pair => pair.Key, pair =>
@@ -154,10 +159,31 @@ public sealed class HarnessBridge
         File.Delete(_manifest);
         File.Delete(Path.Combine(_directory, "status.json"));
         PruneMedia([]);
-        if (Directory.Exists(_media) && !Directory.EnumerateFileSystemEntries(_media).Any()) Directory.Delete(_media);
-        if (!Directory.EnumerateFileSystemEntries(_directory).Any()) Directory.Delete(_directory);
+        DeleteIfEmpty(_media);
+        DeleteIfEmpty(_directory);
         return string.Empty;
     }, token);
+
+    internal static void DeleteIfEmpty(string directory)
+    {
+        if (!Directory.Exists(directory)) return;
+        // Only delete empty directories. File replacement on Windows can briefly leave a .tmp entry.
+        const int directoryNotEmpty = unchecked((int)0x80070091);
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                Directory.Delete(directory);
+                return;
+            }
+            catch (IOException error) when (error.HResult == directoryNotEmpty)
+            {
+                if (attempt == 3 || Directory.EnumerateFileSystemEntries(directory)
+                    .Any(path => !path.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))) return;
+                Thread.Sleep(20);
+            }
+        }
+    }
 
     private async Task<string> WriteAsync(Func<string> write, CancellationToken token)
     {

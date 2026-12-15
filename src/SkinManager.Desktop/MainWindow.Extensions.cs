@@ -11,30 +11,39 @@ public partial class MainWindow
 {
     private readonly HarnessInstallation _harnessInstallation;
     private readonly HarnessBridge _harnessBridge;
+    private HarnessPreview? _harnessPreview;
+    private string? _harnessPreviewError;
     private bool _useHarness;
     private bool _switchingTarget;
     private bool _harnessError;
     private int? _codexTransparency;
 
-    private void ExtensionMarketButton_Click(object sender, RoutedEventArgs e)
+    private async void ExtensionMarketButton_Click(object sender, RoutedEventArgs e)
     {
         var market = new ExtensionMarketWindow(_harnessInstallation, _harnessBridge) { Owner = this };
         var selectHarness = market.ShowDialog() == true;
-        var available = DetectHarness();
-        if (selectHarness && available)
-            ApplyTargetBox.SelectedItem = HarnessTargetItem;
-        else if (_useHarness && !available)
-            ApplyTargetBox.SelectedIndex = 0;
+        var installedVersion = DetectHarness();
         if (_useHarness)
         {
+            if (installedVersion is null)
+            {
+                ApplyTargetBox.SelectedIndex = 0;
+                return;
+            }
+
+            // An upgrade can replace the current template without changing the selected target.
+            var changed = LoadTargetPreview(installedVersion);
             _harnessError = false;
             RefreshHarnessStatus();
+            if (changed) await UpdatePreviewFromOptionsAsync();
         }
+        else if (selectHarness && installedVersion is not null)
+            ApplyTargetBox.SelectedItem = HarnessTargetItem;
     }
 
     private void ApplyTargetBox_DropDownOpened(object sender, EventArgs e) => DetectHarness();
 
-    private bool DetectHarness()
+    private string? DetectHarness()
     {
         try
         {
@@ -42,14 +51,14 @@ public partial class MainWindow
             HarnessTargetItem.IsEnabled = status.Compatible && status.Enabled && status.InstalledVersion is not null;
             HarnessTargetItem.ToolTip = HarnessTargetItem.IsEnabled ? null
                 : AppLocalization.Get("请先在拓展市场安装并启用 DeepSeek Harness 拓展。");
+            return HarnessTargetItem.IsEnabled ? status.InstalledVersion : null;
         }
         catch (Exception ex)
         {
             HarnessTargetItem.IsEnabled = false;
             HarnessTargetItem.ToolTip = ex.Message;
+            return null;
         }
-
-        return HarnessTargetItem.IsEnabled;
     }
 
     private async void ApplyTargetBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -57,11 +66,18 @@ public partial class MainWindow
         if (!_hasLoaded || _switchingTarget) return;
         var harness = ApplyTargetBox.SelectedItem == HarnessTargetItem;
         if (harness == _useHarness) return;
+        var installedVersion = harness ? DetectHarness() : null;
+        if (harness && installedVersion is null)
+        {
+            ApplyTargetBox.SelectedIndex = 0;
+            SetStartupStatus((string)HarnessTargetItem.ToolTip);
+            return;
+        }
         try
         {
             var preferences = _startupPreferencesService.Read();
             _startupPreferencesService.SelectTarget(harness);
-            PresentTarget(harness, preferences);
+            PresentTarget(installedVersion, preferences);
             _isMissingStartupSkin = false;
             _startupStatusMessage = null;
             var skinId = harness ? preferences.HarnessSkinId : preferences.LastSelectedSkinId;
@@ -95,8 +111,9 @@ public partial class MainWindow
         }
     }
 
-    private void PresentTarget(bool harness, StartupPreferencesState preferences)
+    private void PresentTarget(string? installedVersion, StartupPreferencesState preferences)
     {
+        var harness = installedVersion is not null;
         Interlocked.Increment(ref _runtimeStatusSequence);
         _switchingTarget = true;
         try
@@ -114,7 +131,7 @@ public partial class MainWindow
             PreviewTransparencyFollowCheckBox.IsChecked = transparency is null;
             RestoreTransparencyInput();
             UpdateTransparencyControls();
-            UpdatePreviewHeading();
+            LoadTargetPreview(installedVersion);
             if (harness) RefreshHarnessStatus();
             UpdateRuntimeControls();
         }
@@ -124,8 +141,32 @@ public partial class MainWindow
         }
     }
 
+    private bool LoadTargetPreview(string? installedVersion)
+    {
+        var previous = _harnessPreview;
+        _harnessPreviewError = null;
+        try
+        {
+            _harnessPreview = installedVersion is null ? null : _harnessInstallation.LoadPreview(installedVersion);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
+        {
+            _harnessPreview = null;
+            _harnessPreviewError = ex.Message;
+        }
+
+        UpdatePreviewHeading();
+        UpdatePreviewBaseLabels();
+        if (_harnessPreview == previous) return false;
+
+        _previewNeedsRefresh = true;
+        if (!_showingOriginal && !_previewClosed) PreviewBrowser.Visibility = Visibility.Collapsed;
+        return true;
+    }
+
     private void UpdatePreviewHeading() =>
-        PreviewHeading.Text = AppLocalization.Get(_isEditing ? "草稿预览" : _useHarness ? "Codex 示意预览" : "预览");
+        PreviewHeading.Text = AppLocalization.Get(_useHarness && _harnessPreview is null ? "Codex 示意预览" :
+            _isEditing ? "草稿预览" : _useHarness ? "DeepSeek Harness 预览" : "预览");
 
     private void SaveTargetTransparency()
     {
@@ -153,7 +194,7 @@ public partial class MainWindow
         _harnessError = false;
         try
         {
-            if (!DetectHarness())
+            if (DetectHarness() is null)
             {
                 ShowHarnessError((string)HarnessTargetItem.ToolTip);
                 return;

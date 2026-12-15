@@ -40,15 +40,19 @@ internal static class PreviewDocumentBuilder
         var appearancePreference = ResolveAppearance(package, options);
         var initialAppearance = appearancePreference == "dark" ? "dark" : "light";
         var sidebar = options.SidebarVisible ? "open" : "closed";
-        var html = StrictUtf8.GetString(basePackage.EntryBytes);
+        var html = options.Harness is null ? StrictUtf8.GetString(basePackage.EntryBytes) :
+            """<!doctype html><html><head><meta charset="utf-8"></head><body><div id="root"></div></body></html>""";
         html = SetRootAttribute(html, "data-theme", initialAppearance);
-        html = SetRootAttribute(html, "data-fixture-page", fixturePage);
-        html = SetRootAttribute(html, "data-fixture-sidebar", sidebar);
-        html = SetRootAttribute(html, "data-fixture-dialog", "none");
         html = SetRootAttribute(html, "data-skin-preview-mode", (package is null && marketStyle is null) || options.ShowOriginalBase ? "base" : "package");
-        html = SetInactiveFixturePages(html, fixturePage);
-        html = EnsureNativeStylesheets(html, basePackage);
-        html = EnsurePreviewCascadeLayer(html);
+        if (options.Harness is null)
+        {
+            html = SetRootAttribute(html, "data-fixture-page", fixturePage);
+            html = SetRootAttribute(html, "data-fixture-sidebar", sidebar);
+            html = SetRootAttribute(html, "data-fixture-dialog", "none");
+            html = SetInactiveFixturePages(html, fixturePage);
+            html = EnsureNativeStylesheets(html, basePackage);
+            html = EnsurePreviewCascadeLayer(html);
+        }
         html = ReplaceContentSecurityPolicy(html);
 
         var documentUri = $"https://{PreviewHost}/{generation}/base/{EncodeRelativePath(basePackage.Entry)}" +

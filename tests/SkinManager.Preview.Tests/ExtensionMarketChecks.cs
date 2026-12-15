@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -57,7 +58,9 @@ internal static class ExtensionMarketChecks
                 commands++;
                 File.WriteAllText(manifest, """{"dsh":{"profile":{"bundles":["@ancimen/skinmanager-harness"]}}}""");
                 File.WriteAllText(Path.Combine(packages, "package.json"),
-                    """{"name":"@ancimen/skinmanager-harness","version":"1.0.0"}""");
+                    JsonSerializer.Serialize(new { name = HarnessInstallation.PackageName, version = HarnessInstallation.BundledVersion }));
+                File.WriteAllBytes(Path.Combine(packages, "client.js"),
+                    ExtensionRelease.VerifyPackage(ExtensionRelease.ReadBundled(), HarnessInstallation.BundledVersion)!);
                 return cli.Task;
             }, http);
 
@@ -124,7 +127,7 @@ internal static class ExtensionMarketChecks
             releases.HasUpdate = true;
             Click(market.CheckButton);
             await WaitUntilAsync(() => market.DetectButton.IsEnabled);
-            Require(market.ExtensionVersion.Text.Contains("1.1.0") && market.InstallButton.IsVisible, "显示新版拓展");
+            Require(market.ExtensionVersion.Text.Contains("1.2.0") && market.InstallButton.IsVisible, "显示新版拓展");
             Click(market.InstallButton);
             await WaitUntilAsync(() => market.DownloadPercentage.Text == "43%");
             market.UpdateLayout();
@@ -136,7 +139,7 @@ internal static class ExtensionMarketChecks
             await Program.SaveWindowScreenshotAsync(market, Path.Combine(output, "extension-market-download-en.png"));
             Click(market.CancelButton);
             await WaitUntilAsync(() => market.DetectButton.IsEnabled);
-            Require(commands == 1 && install.Inspect().InstalledVersion == "1.0.0" && !market.InstallProgress.IsVisible &&
+            Require(commands == 1 && install.Inspect().InstalledVersion == HarnessInstallation.BundledVersion && !market.InstallProgress.IsVisible &&
                 market.ResultText.Text == "Action canceled.", "取消下载后收起进度并保留原版本");
             Click(market.InstallButton);
             Require(market.InstallProgress.IsIndeterminate && market.InstallProgress.Value == 0 &&
@@ -195,9 +198,42 @@ internal static class ExtensionMarketChecks
             Require(manager.ApplyTargetBox.SelectedIndex == 1 && manager.SelectedName.Text == second.Name &&
                 manager.SkinAppearanceBox.SelectedIndex == 2 && manager.PreviewTransparencyFollowCheckBox.IsChecked == true &&
                 manager.AdvancedSettingsExpander.Visibility == Visibility.Collapsed &&
-                manager.CodexStatusRow.Visibility == Visibility.Collapsed && manager.PreviewHeading.Text.Contains("Codex"),
+                manager.CodexStatusRow.Visibility == Visibility.Collapsed && manager.PreviewHeading.Text.Contains("DeepSeek Harness") &&
+                manager.PreviewBaseVersion.Text.Contains(HarnessInstallation.BundledVersion),
                 "恢复 Harness 目标，隐藏 Codex 连接设置并标示预览");
             Require(manager.HarnessStatusText.Text == "Connected, not applied", "拓展已连接时不会误报已应用");
+            await WaitUntilAsync(() => manager.PreviewBrowser.CoreWebView2 is not null);
+            var renderer = Program.GetWindowRenderer(manager);
+            Task WaitForCanvas(string condition, string label) => Program.WaitUntilAsync(async () =>
+                manager.PreviewStatus.Visibility == Visibility.Collapsed &&
+                await renderer.ExecuteScriptAsync(condition) == "true", label);
+            const string homeCanvas = """
+                document.querySelector('#root')?.dataset.scene === 'home' &&
+                !!document.querySelector('[data-skin-part="home.hero"]') &&
+                !!document.querySelector('[data-skin-part="sidebar"]')
+                """;
+            await WaitForCanvas(homeCanvas, "恢复后实际加载 Harness 首页和侧栏");
+            var accent = Program.FindVisualChildren<Button>(manager.ColorItems)
+                .Single(button => AutomationProperties.GetHelpText(button) == "color.accent");
+            const string changed = """
+                getComputedStyle(document.documentElement).getPropertyValue('--dsw-alias-state-business-primary').trim().toLowerCase() === '#a455cc'
+                """;
+            var edit = manager.Dispatcher.InvokeAsync(async () =>
+            {
+                var picker = manager.OwnedWindows.OfType<QuickColorWindow>().Single();
+                try
+                {
+                    picker.HexInput.Text = "#A455CC";
+                    await WaitForCanvas(changed, "打开配色窗口后实时改变 Harness 画布强调色");
+                }
+                finally { picker.DialogResult = false; }
+            }).Task.Unwrap();
+            Click(accent);
+            await edit;
+            await WaitForCanvas($"!({changed})", "取消颜色调整后恢复 Harness 原有配色");
+            Require(!File.Exists(Path.Combine(home, "skinmanager", "current.json")) &&
+                renderer.BlockedExternalRequests == 0 && renderer.BlockedExternalNavigationRequests == 0,
+                "离线预览不连接客户端或写入应用配置");
             File.Delete(receipt);
             manager.RuntimePortInput.Text = "bad";
             manager.PreviewTransparencyFollowCheckBox.IsChecked = false;
@@ -227,6 +263,30 @@ internal static class ExtensionMarketChecks
             manager.UpdateLayout();
             await Task.Delay(300);
             await Program.SaveManagerWindowScreenshotAsync(manager, manager.PreviewBrowser, Path.Combine(output, "extension-target-min.png"));
+            manager.Width = 1240;
+            manager.Height = 900;
+            manager.UpdateLayout();
+            await WaitForCanvas("document.documentElement.lang === 'zh'", "语言切换后刷新示例");
+            await Task.Delay(300);
+            await Program.SaveManagerWindowScreenshotAsync(manager, manager.PreviewBrowser, Path.Combine(output, "extension-target.png"));
+            manager.PreviewSceneBox.SelectedIndex = 1;
+            manager.PreviewSidebarCheckBox.IsChecked = false;
+            await WaitForCanvas("""
+                document.querySelector('#root')?.dataset.scene === 'conversation' &&
+                !!document.querySelector('[data-skin-part="message.assistant"]') &&
+                !document.querySelector('[data-skin-part="sidebar"]') &&
+                document.documentElement.lang === 'zh'
+                """, "切换为中文 Harness 对话并收起侧栏");
+            await Program.SaveManagerWindowScreenshotAsync(manager, manager.PreviewBrowser, Path.Combine(output, "extension-conversation.png"));
+            manager.PreviewOriginalBaseCheckBox.IsChecked = true;
+            await WaitForCanvas("""
+                document.documentElement.dataset.skinPreviewMode === 'base' &&
+                document.querySelector('#root')?.dataset.scene === 'conversation'
+                """, "对照原版使用 Harness 窗口");
+            manager.PreviewOriginalBaseCheckBox.IsChecked = false;
+            manager.PreviewSceneBox.SelectedIndex = 0;
+            manager.PreviewSidebarCheckBox.IsChecked = true;
+            await WaitForCanvas(homeCanvas, "返回 Harness 皮肤首页");
             await manager.SetSelectedAppearanceAsync(SkinAppearance.Light);
             Require(bridge.Inspect() is { Appearance: SkinAppearance.Light, Transparency: 71 },
                 "外观切换只重用该目标已经应用的透明度");
@@ -238,6 +298,8 @@ internal static class ExtensionMarketChecks
             manager.SearchBox.Text = second.Name;
             manager.ApplyTargetBox.SelectedIndex = 0;
             await WaitUntilAsync(() => codexReads > 0);
+            await WaitForCanvas("!!document.documentElement.dataset.fixturePage && !window.__SKIN_MANAGER_PREVIEW__",
+                "返回 Codex 后卸载 Harness 画布");
             Require(manager.AdvancedSettingsExpander.Visibility == Visibility.Visible &&
                     manager.SelectedName.Text == first.Name && manager.PreviewTransparencyFollowCheckBox.IsChecked == true &&
                     manager.SearchBox.Text == "" && manager.SkinAppearanceBox.SelectedIndex == 1,
@@ -247,11 +309,33 @@ internal static class ExtensionMarketChecks
             input.RaiseEvent(new KeyboardFocusChangedEventArgs(Keyboard.PrimaryDevice, Environment.TickCount, input, manager)
                 { RoutedEvent = Keyboard.LostKeyboardFocusEvent });
             manager.ApplyTargetBox.SelectedIndex = 1;
+            await WaitForCanvas(homeCanvas, "再次切换到 Harness 后重新加载拓展预览");
             Require(manager.SelectedName.Text == second.Name && input.Text == "71" &&
                     preferences.Read() is { UseHarness: true, HarnessTransparency: 71 } &&
                     preferences.Read().LastSelectedSkinId == first.Id && preferences.ReadVideoSound().EffectiveVolume == 27 &&
                     preferences.ReadSkinAppearance(second.Id) == SkinAppearance.System,
                 "Harness 设置不覆盖 Codex 的开机选择、音量与外观");
+            File.WriteAllText(Path.Combine(packages, "package.json"),
+                """{"name":"@ancimen/skinmanager-harness","version":"1.0.0"}""");
+            var closeMarket = manager.Dispatcher.InvokeAsync(() => manager.OwnedWindows.OfType<ExtensionMarketWindow>().Single().Close());
+            Click(manager.ExtensionMarketButton);
+            await closeMarket;
+            await WaitForCanvas("!!document.documentElement.dataset.fixturePage", "旧拓展保持可用并标明预览限制");
+            Require(manager.ApplyTargetBox.SelectedIndex == 1 && manager.PreviewHeading.Text.Contains("Codex") &&
+                manager.PreviewBaseVersion.Text.Contains("更新"), "1.0.0 显示更新引导");
+            var upgrade = manager.Dispatcher.InvokeAsync(async () =>
+            {
+                var update = manager.OwnedWindows.OfType<ExtensionMarketWindow>().Single();
+                try
+                {
+                    Require(update.InstallButton.IsVisible, "可直接更新到内置拓展");
+                    await update.RunAsync(ExtensionMarketWindow.Operation.Install);
+                }
+                finally { update.Close(); }
+            }).Task.Unwrap();
+            Click(manager.ExtensionMarketButton);
+            await upgrade;
+            await WaitForCanvas(homeCanvas, "不切换应用目标，在拓展市场更新后立即刷新 Harness 预览");
             manager.ApplyTargetBox.SelectedIndex = 0;
             Require(input.Text == "33", "会话中切换应用目标时保留 Codex 的透明度");
         }
@@ -320,10 +404,10 @@ internal static class ExtensionMarketChecks
                     { Content = new StreamContent(new PausedDownload(CompleteDownload.Task)) });
             }
             var release = """
-              [{"tag_name":"harness-v1.1.0","draft":false,"prerelease":false,"assets":[{
-                "name":"ancimen-skinmanager-harness-1.1.0.tgz","state":"uploaded","size":100,
+              [{"tag_name":"harness-v1.2.0","draft":false,"prerelease":false,"assets":[{
+                "name":"ancimen-skinmanager-harness-1.2.0.tgz","state":"uploaded","size":100,
                 "digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                "browser_download_url":"https://github.com/Nortea575/SkinManager/releases/download/harness-v1.1.0/ancimen-skinmanager-harness-1.1.0.tgz"
+                "browser_download_url":"https://github.com/Nortea575/SkinManager/releases/download/harness-v1.2.0/ancimen-skinmanager-harness-1.2.0.tgz"
               }]}]
               """;
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)

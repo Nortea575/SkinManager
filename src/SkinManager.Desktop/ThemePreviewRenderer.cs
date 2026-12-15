@@ -5,6 +5,7 @@ using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
 using SkinManager.Core;
+using SkinManager.Extensions;
 using SkinManager.Rendering;
 
 namespace SkinManager.Desktop;
@@ -129,6 +130,9 @@ public sealed class ThemePreviewRenderer : IDisposable
         ArgumentNullException.ThrowIfNull(package);
         return _currentDocumentReady && ReferenceEquals(_currentDocument?.Package, package);
     }
+
+    internal bool IsCurrentPackageReady(SkinPackage package, HarnessPreview? harness) =>
+        IsCurrentPackageReady(package) && _currentDocument!.Options.Harness == harness;
 
     public event EventHandler? CurrentResolvedSkinChanged;
     public event EventHandler? VideoPlaybackFailed;
@@ -342,6 +346,7 @@ public sealed class ThemePreviewRenderer : IDisposable
         var current = _currentDocument;
         if (!_currentDocumentReady || current?.Package is not { } currentPackage ||
             !string.Equals(currentPackage.Id, package.Id, StringComparison.OrdinalIgnoreCase) ||
+            current.Options.Harness != options.Harness ||
             current.Options.ShowOriginalBase ||
             options.ShowOriginalBase ||
             !string.Equals(current.Options.Scene, scene, StringComparison.Ordinal) ||
@@ -650,6 +655,7 @@ public sealed class ThemePreviewRenderer : IDisposable
 
     private static bool CanUpdateTransparencyInPlace(PreviewDocument current, PreviewDocument requested) =>
         current.Package is not null && ReferenceEquals(current.Package, requested.Package) &&
+        current.Options.Harness == requested.Options.Harness &&
         !current.Options.ShowOriginalBase && !requested.Options.ShowOriginalBase &&
         string.Equals(current.Options.Scene, requested.Options.Scene, StringComparison.Ordinal) &&
         string.Equals(current.Options.Appearance, requested.Options.Appearance, StringComparison.Ordinal) &&
@@ -659,9 +665,21 @@ public sealed class ThemePreviewRenderer : IDisposable
     private async Task ApplyPreviewAsync(CoreWebView2Frame frame, PreviewDocument document, Func<bool> isCurrent)
     {
         if (!isCurrent()) return;
-        await frame.ExecuteScriptAsync(BuildFixturePageRoutingBootstrap(document.FixturePage));
-        if (!isCurrent()) return;
-        await frame.ExecuteScriptAsync(PreviewDialogBootstrapScript);
+        if (document.Options.Harness is { } harness)
+        {
+            // Only the verified extension runs in this frame. The document CSP still blocks page scripts and network access.
+            var loaded = await frame.ExecuteScriptAsync(
+                "window.__SKIN_MANAGER_PREVIEW__ = { api: 1 };\n" + harness.Script +
+                "\n;typeof window.__SKIN_MANAGER_PREVIEW__.render === 'function';");
+            if (loaded != "true" && isCurrent())
+                throw new InvalidDataException(AppLocalization.Get("Harness 预览加载失败，请在拓展市场更新或重装拓展。"));
+        }
+        else
+        {
+            await frame.ExecuteScriptAsync(BuildFixturePageRoutingBootstrap(document.FixturePage));
+            if (!isCurrent()) return;
+            await frame.ExecuteScriptAsync(PreviewDialogBootstrapScript);
+        }
         if (!isCurrent()) return;
         if (document.MarketStyle is { } style)
         {
@@ -735,7 +753,34 @@ public sealed class ThemePreviewRenderer : IDisposable
             imageUrl = $"https://{PreviewDocumentBuilder.PreviewHost}/{document.Generation}/skin/{PreviewDocumentBuilder.EncodeRelativePath(imagePath)}";
         }
 
-        var payload = NativeSkinStyleBuilder.Build(resolvedSkin, imageUrl);
+        NativeSkinStylePayload payload;
+        if (document.Options.Harness is not null)
+        {
+            var style = resolvedSkin is null ? "null" : HarnessBridge.SerializePreviewStyle(resolvedSkin);
+            var result = await frame.ExecuteScriptAsync($$"""
+                (() => {
+                  window.__SKIN_MANAGER_PREVIEW__.render({
+                    scene: {{JsonSerializer.Serialize(document.Options.Scene)}},
+                    appearance: {{JsonSerializer.Serialize(appearance)}},
+                    sidebarVisible: {{JsonSerializer.Serialize(document.Options.SidebarVisible)}},
+                    language: {{JsonSerializer.Serialize(AppLocalization.LanguageCode)}},
+                    style: {{style}}
+                  });
+                  return true;
+                })()
+                """);
+            if (!isCurrent()) return;
+            if (result != "true")
+                throw new InvalidDataException(AppLocalization.Get("Harness 预览加载失败，请在拓展市场更新或重装拓展。"));
+
+            // Keep the common media layer for GIF, video, original view and focus editing.
+            payload = new NativeSkinStylePayload(string.Empty, new Dictionary<string, NativeFillOpacity>(),
+                NativeSkinStyleBuilder.BuildBackgroundStyle(resolvedSkin?.Background, imageUrl), null);
+        }
+        else
+        {
+            payload = NativeSkinStyleBuilder.Build(resolvedSkin, imageUrl);
+        }
         if (!isCurrent()) return;
         SetVideoSource(payload.Background?.IsVideo == true ? imageUrl : null);
         await frame.ExecuteScriptAsync(NativeSkinStyleBuilder.BuildApplyScript(payload));
@@ -1271,7 +1316,7 @@ public sealed class ThemePreviewRenderer : IDisposable
             bytes = document.HtmlBytes;
             args.Response = MakeResponse(bytes, 200, "OK", "text/html; charset=utf-8");
         }
-        else if (document.BasePackage.Files.TryGetValue(relativePath, out bytes!))
+        else if (document.Options.Harness is null && document.BasePackage.Files.TryGetValue(relativePath, out bytes!))
         {
             args.Response = MakeResponse(bytes, 200, "OK", ContentTypeFor(relativePath));
         }

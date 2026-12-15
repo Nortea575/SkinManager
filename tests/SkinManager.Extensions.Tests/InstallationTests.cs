@@ -23,6 +23,7 @@ internal static class InstallationTests
             var profile = Path.Combine(home, "profiles", "desktop");
             var manifest = Path.Combine(profile, "package.json");
             var installed = Path.Combine(profile, "node_modules", Id, "package.json");
+            var client = Path.Combine(profile, "node_modules", Id, "client.js");
             var cache = Path.Combine(home, "skinmanager-packages");
             var exe = Path.Combine(root.FullName, "DeepSeek Harness", "DeepSeek Harness.exe");
             var resources = Path.Combine(Path.GetDirectoryName(exe)!, "resources");
@@ -63,7 +64,7 @@ internal static class InstallationTests
                 else File.WriteAllText(installed, JsonSerializer.Serialize(new { name = Id, version }));
             }
 
-            var targetVersion = "1.0.0";
+            var targetVersion = HarnessInstallation.BundledVersion;
             var fail = false;
             using var duringCli = new CancellationTokenSource();
             var manager = new HarnessInstallation(home, () => (clientVersion is null ? null : exe, clientVersion, running), start =>
@@ -82,7 +83,8 @@ internal static class InstallationTests
                 {
                     var archive = Path.Combine(cache, $"ancimen-skinmanager-harness-{targetVersion}.tgz");
                     Check(start.ArgumentList.Skip(5).SequenceEqual(new[] { "add", "file:" + archive, "--offline", "--ignore-scripts" }), "One file argument including spaces");
-                    ExtensionRelease.VerifyPackage(File.ReadAllBytes(archive), targetVersion);
+                    var script = ExtensionRelease.VerifyPackage(File.ReadAllBytes(archive), targetVersion);
+                    File.WriteAllBytes(client, script!);
                     var firstInstall = !File.Exists(installed);
                     SetState(targetVersion, enabled: firstInstall);
                     if (firstInstall) duringCli.Cancel();
@@ -128,10 +130,16 @@ internal static class InstallationTests
             var progress = new List<double>();
             await manager.InstallAsync(null, new TestProgress(progress.Add), duringCli.Token);
             Check(calls == 0 && cliCalls == 1 && progress is [0, 0.9, 1], "Embedded install completes once CLI starts");
-            Check(manager.Inspect() is { InstalledVersion: "1.0.0", Enabled: true }, "Enabled on first install");
+            Check(manager.Inspect() is { InstalledVersion: HarnessInstallation.BundledVersion, Enabled: true }, "Enabled on first install");
+            Check(manager.LoadPreview("1.0.0") is null, "Legacy packages have no preview");
+            var preview = manager.LoadPreview(targetVersion);
+            Check(preview?.Version == targetVersion && preview.Script.Contains("__SKIN_MANAGER_PREVIEW__"), "Bundled preview");
+            File.WriteAllText(client, "changed");
+            await Fails<InvalidDataException>(() => Task.Run(() => manager.LoadPreview(targetVersion)));
+            File.WriteAllText(client, preview!.Script);
             var original = Directory.GetFiles(cache).Single();
-            SetState("1.0.0", false);
-            Check(manager.Inspect() is { InstalledVersion: "1.0.0", Enabled: false }, "Installed and disabled");
+            SetState(targetVersion, false);
+            Check(manager.Inspect() is { InstalledVersion: HarnessInstallation.BundledVersion, Enabled: false }, "Installed and disabled");
 
             var update = await manager.CheckUpdateAsync(default);
             Check(update?.Version == "1.10.0", "Highest stable matching extension");
@@ -143,13 +151,17 @@ internal static class InstallationTests
             Check(cliCalls == 1 && Directory.GetFiles(cache).Single() == original, "Cancellation and concurrent client start preserve the old package");
             fail = true;
             await Fails<IOException>(() => manager.InstallAsync(update, null, default));
-            Check(Directory.GetFiles(cache).Single() == original && manager.Inspect().InstalledVersion == "1.0.0", "CLI failure keeps previous install");
+            Check((await SettledFilesAsync(cache)).Single() == original && manager.Inspect().InstalledVersion == HarnessInstallation.BundledVersion, "CLI failure keeps previous install");
             fail = false;
             progress.Clear();
             await manager.InstallAsync(update, new TestProgress(progress.Add), default);
             Check(manager.Inspect() is { InstalledVersion: "1.10.0", Enabled: false }, "Update preserves disabled selection");
             Check(progress[0] == 0 && progress[^1] == 1 && progress.SequenceEqual(progress.Order()), "Monotone update progress");
-            Check(!File.Exists(original) && File.ReadAllBytes(Directory.GetFiles(cache).Single()).SequenceEqual(remote), "Current file dependency retained");
+            var updated = Directory.GetFiles(cache, "*.tgz").Single();
+            Check(!File.Exists(original) && File.ReadAllBytes(updated).SequenceEqual(remote), "Current file dependency retained");
+            Check(manager.LoadPreview(targetVersion) is { Version: "1.10.0", Script: "export {}" }, "Verified update supplies the new preview offline");
+            File.AppendAllText(updated, "changed");
+            await Fails<InvalidDataException>(() => Task.Run(() => manager.LoadPreview(targetVersion)));
             Check(await manager.CheckUpdateAsync(default) is null, "Already up to date");
             await Fails<InvalidOperationException>(() => manager.InstallAsync(null, null, default));
             await manager.UninstallAsync(default);
@@ -162,7 +174,35 @@ internal static class InstallationTests
         }
         finally
         {
-            root.Delete(recursive: true);
+            await DeleteTestRootAsync(root);
+        }
+    }
+
+    internal static async Task<string[]> SettledFilesAsync(string path)
+    {
+        // Windows can briefly report a .tmp entry after a just-installed file has been removed.
+        var files = Directory.GetFiles(path);
+        for (var i = 0; i < 10 && files.Any(file => file.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)); i++)
+        {
+            await Task.Delay(20);
+            files = Directory.GetFiles(path);
+        }
+        return files;
+    }
+
+    internal static async Task DeleteTestRootAsync(DirectoryInfo root)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                root.Delete(recursive: true);
+                return;
+            }
+            catch (IOException error) when (attempt < 3 && error.HResult == unchecked((int)0x80070091))
+            {
+                await Task.Delay(40);
+            }
         }
     }
 
@@ -218,7 +258,7 @@ internal static class InstallationTests
             ["package/package.json"] = JsonSerializer.Serialize(new
             {
                 name, version, dsh = new { bundle = new { patch = "./cordis.patch.yml" } },
-                engines = new { dsh = HarnessInstallation.ClientRange }
+                engines = new { dsh = HarnessInstallation.ClientRange }, skinManager = new { previewApi = 1 }
             }),
             ["package/host.js"] = "export {}",
             ["package/client.js"] = "export {}",

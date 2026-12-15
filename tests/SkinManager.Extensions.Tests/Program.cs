@@ -33,6 +33,11 @@ try
             var style = root.GetProperty("styles").GetProperty(mode.ToString().ToLowerInvariant())
                 .GetProperty(scene.ToString().ToLowerInvariant());
             var expected = SkinResolver.Resolve(package, mode, scene, 0.23);
+            using var preview = JsonDocument.Parse(HarnessBridge.SerializePreviewStyle(expected));
+            foreach (var field in new[] { "tokens", "components", "panelOpacity" })
+                Check(JsonElement.DeepEquals(preview.RootElement.GetProperty(field), style.GetProperty(field)), "Preview matches applied " + field);
+            if (preview.RootElement.TryGetProperty("background", out var previewBackground))
+                Check(!previewBackground.TryGetProperty("image", out _) && !previewBackground.TryGetProperty("audio", out _), "Preview uses local media only");
             Check(style.GetProperty("panelOpacity").GetDouble() == 0.23, "Transparency unit conversion");
             foreach (var pair in expected.Colors)
                 Check(style.GetProperty("tokens").GetProperty(pair.Key).GetString() == pair.Value, "Palette " + pair.Key);
@@ -71,7 +76,7 @@ try
         var package = SkinPackageReader.ReadFiles(files);
         var revision = await bridge.ApplyAsync(package, SkinAppearance.System, null, 0, token);
         Check(bridge.Inspect() is { Appearance: SkinAppearance.Dark, Transparency: null }, "Single dark theme");
-        var assets = Directory.GetFiles(media);
+        var assets = await InstallationTests.SettledFilesAsync(media);
         Check(assets.Length == (audio ? 2 : 1), "Media deduplication, old media pruned");
         var timestamps = assets.Select(File.GetLastWriteTimeUtc).ToArray();
         var receipt = Path.Combine(directory, "status.json");
@@ -104,7 +109,7 @@ try
     }
     var reset = await bridge.RestoreAsync(token);
     Check(bridge.Inspect() is { SkinId: null } restored && restored.Revision == reset, "Restore manifest");
-    Check(!Directory.EnumerateFiles(media).Any(), "Restore cleaned media");
+    Check((await InstallationTests.SettledFilesAsync(media)).Length == 0, "Restore cleaned media");
     var otherFile = Path.Combine(media, "custom.png");
     File.WriteAllText(otherFile, "other");
     await bridge.ClearAsync(token);
@@ -117,7 +122,7 @@ try
 }
 finally
 {
-    temporary.Delete(recursive: true);
+    await InstallationTests.DeleteTestRootAsync(temporary);
 }
 
 static void Check(bool test, string message)
