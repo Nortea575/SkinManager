@@ -284,6 +284,8 @@ internal static class Beta2UiChecks
             Path.Combine(root, "preferences", "startup-preferences.json"), runRegistration);
         startupPreferences.SetApplyLastSelectedSkin(true);
         startupPreferences.RecordLastSelectedSkin(saya.Id);
+        startupPreferences.RecordLastSelectedSkin(ayanami.Id, harness: true);
+        startupPreferences.SelectTarget(true);
         var identity = new CodexProcessIdentity(
             46_021,
             new DateTimeOffset(2026, 11, 12, 1, 0, 0, TimeSpan.Zero),
@@ -350,6 +352,9 @@ internal static class Beta2UiChecks
             Require(statusReads >= 2 && applyCalls == 1 && appliedSkinId == saya.Id && launchCalls == 0 &&
                     Find<ListBox>(window, "SkinList").SelectedItem is { } selected && ReadSkinId(selected) == saya.Id,
                 "显式 --autostart 恢复并只应用已保存的 Saya ID，后续状态刷新不会重复应用或启动真实 Codex");
+            Require(window.ApplyTargetBox.SelectedIndex == 0 && startupPreferences.Read().UseHarness &&
+                    startupPreferences.Read().HarnessSkinId == ayanami.Id,
+                "Codex 自动应用不覆盖常规启动的 Harness 目标和皮肤选择");
         }
         finally
         {

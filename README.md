@@ -4,7 +4,7 @@
 
 <h1 align="center">SkinManager</h1>
 
-<p align="center">为 Windows 上的 Codex 桌面版制作、预览和管理皮肤。</p>
+<p align="center">为 Windows 上的 Codex 和 DeepSeek Harness 桌面版制作和管理皮肤。</p>
 
 <p align="center">
   <a href="https://github.com/Nortea575/SkinManager/releases/latest">下载正式版</a> ·
@@ -15,9 +15,9 @@
   <a href="CHANGELOG.en.md">Changelog (English)</a>
 </p>
 
-SkinManager 让你为 Codex 桌面版更换背景、颜色与透明度，并在应用前预览效果。你可以从皮肤市场下载现成主题，也可以用图片、视频或纯色背景制作自己的皮肤。
+SkinManager 可以为 Codex 和 DeepSeek Harness 更换背景、颜色与透明度。你可以从皮肤市场下载现成主题，也可以用图片、视频或纯色背景制作自己的皮肤。
 
-**3.2.1** 修复了应用视频皮肤或大图背景后，主程序和后台进程长时间占用大量内存的问题。已有皮肤无需转换，升级后重新应用即可。[更新日志](CHANGELOG.md)
+**3.3.0** 新增「拓展市场」。Codex 与 DeepSeek Harness 可以共用一个皮肤库，分别选择皮肤、外观和透明度。[使用 DeepSeek Harness 拓展](#deepseek-harness) · [更新日志](CHANGELOG.md)
 
 ## 效果展示
 
@@ -54,8 +54,9 @@ SkinManager 让你为 Codex 桌面版更换背景、颜色与透明度，并在�
 - **深浅切换**支持在应用后为双模式皮肤选择浅色、深色或跟随客户端。
 - **透明度调整**：直接输入 0–100 的数值，也可跟随皮肤默认设置。
 - **皮肤市场**提供列表和网格浏览，可查看置顶公告、搜索和筛选皮肤，并直接下载安装。
+- **拓展市场**支持安装、更新和卸载 DeepSeek Harness 拓展，原有皮肤无需转换。
 - **个人中心**在软件内打开网站账号页，查看投稿动态和编辑个人资料。恢复登录后，管理器按站点设置自动签到。
-- **连接与恢复**：启动调试版并等待连接就绪后自动应用；已有唯一可用调试实例时自动连接，多个实例可手动选择。普通 Codex 仍运行时可确认切换到调试模式。
+- **Codex 连接与恢复**支持在调试连接就绪后自动应用皮肤。已有唯一可用调试实例时自动连接，多个实例可手动选择。普通 Codex 仍运行时可确认切换到调试模式。
 - **设置页面**：通过顶部“常规／外观／兼容性”分类管理选项；可选择跟随系统、简体中文或 English，切换白昼／夜间外观，管理开机启动、上次皮肤自动应用，以及 Magpie 与 Codex 配置检测。界面语言仅影响 SkinManager；跟随系统时，中文 Windows 显示简体中文，其他语言显示 English。
 - **软件更新**：自动检查和下载新版本，提示后由你点击安装；支持可选测试通道和离线历史更新日志。
 - **系统托盘**支持切换皮肤外观、调节视频音量和恢复主窗口。
@@ -103,12 +104,30 @@ SkinManager 可导入 Skin v1 和 v2 皮肤，并在市场中显示每款作品�
 
 皮肤通过市场独立下载，安装包不内置皮肤。
 
+<a id="deepseek-harness"></a>
+### DeepSeek Harness 拓展
+
+适用于 Windows 桌面版 0.3 系列，从 0.3.0-rc.2 开始。应用范围是主工作区，独立的登录窗口保留原生外观。SkinManager 里的预览使用 Codex 布局，Harness 中的消息、侧栏和输入区按其实际界面显示。
+
+1. 首次使用先打开一次 [DeepSeek Harness](https://deepseek.com/download/)，让客户端初始化桌面配置。
+2. 在 SkinManager 的「拓展市场」中找到 DeepSeek Harness，点击安装。若 Harness 正在运行，等任务结束后从系统托盘退出。关掉主窗口会让应用留在后台。等待期间保留拓展窗口，退出后安装自动继续。
+3. 选择 DeepSeek Harness 作为应用目标，选中皮肤并应用。若工作区尚未打开，下次启动后会自动同步。切换到 Codex 可单独设置其外观。
+4. 要撤销换肤，先选中对应的应用目标，再恢复原生外观。要更新或移除插件，请回到「拓展市场」并完全退出 Harness。
+
+| 在 SkinManager 中安装拓展 | 在 Harness 主工作区应用 DeepSeek 深色皮肤 |
+| --- | --- |
+| ![拓展市场中的安装拓展和检查更新按钮](docs/images/extension-market.png) | ![DeepSeek Harness 的深色首页与半透明侧栏](docs/images/harness-dark.png) |
+
+使用视频皮肤时，先选中 Harness 目标，在 SkinManager 托盘中取消静音并调节音量，再点击 Harness 工作区。视频声音和独立配乐只在窗口处于前台且获得焦点时播放。工作区的弹窗使用不透明底色，便于阅读。
+
+首次安装默认使用随软件提供的适配器和 Harness 内置命令，无需另装 Node.js。检查更新会访问 GitHub Releases。插件作为本地代码在 Harness 内运行，请使用可信来源的程序和拓展。
+
 ## 快速开始
 
 ### 运行要求
 
 - Windows x64。
-- 通过 Microsoft Store 安装的 Codex 桌面版。
+- 通过 Microsoft Store 安装的 Codex 桌面版，或已完成首次启动的 DeepSeek Harness Windows 桌面版。
 - Microsoft Edge WebView2 Runtime，用于界面预览与市场账号登录。
 
 安装包已包含所需的 .NET 运行时，无需另装 .NET SDK。
@@ -119,7 +138,7 @@ SkinManager 可导入 Skin v1 和 v2 皮肤，并在市场中显示每款作品�
 
 1. 使用 Windows x64 安装包，或把便携 ZIP 完整解压到可写目录，双击 `SkinManager.exe`。便携版将皮肤保存在同目录的 `skin`，将设置和浏览器缓存保存在 `data`。
 2. 打开“皮肤市场”下载皮肤，或在皮肤库点击“导入皮肤”，选择已有文件夹或 ZIP。精简布局下，导入入口在“添加”中。
-3. 选择要使用的皮肤，点击“启动并应用”。管理器会等待调试连接就绪并应用所选皮肤；如果检测到已运行的普通版 Codex，可按提示确认退出该实例并切换到调试模式。
+3. 选择应用目标和皮肤。使用 Codex 时，点击“启动并应用”，按提示切换到调试模式。使用 Harness 时，先在「拓展市场」[安装拓展](#deepseek-harness)，再选择 DeepSeek Harness 并应用。
 4. 应用双模式皮肤后，可在应用区选择“跟随客户端”“浅色”或“深色”。仅提供一种外观的皮肤会使用该外观。
 5. 需要恢复原生外观时，点击“恢复原生”。
 
@@ -246,7 +265,7 @@ ffmpeg -i "input.mp4" -t 20 -an -vf "fps=30,scale=1920:1080:force_original_aspec
 
 ## 从源代码构建
 
-在 Windows x64 上安装 .NET 9 SDK、Node.js 26 或更高版本及 npm。构建时会根据锁文件安装 WebWallGL 的依赖。若需使用 Wallpaper Engine 原生合成，请同时安装 Visual Studio 的「使用 C++ 的桌面开发」工作负载和 Windows SDK，并在构建前运行下方第一条命令。只使用独立引擎时可跳过第一条命令，运行时需要 Google Chrome。
+在 Windows x64 上安装 .NET 9 SDK、PowerShell 7.3 或更高版本、Node.js 26 或更高版本及 npm。构建时会打包内置 Harness 拓展，并根据锁文件安装 WebWallGL 的依赖。若需使用 Wallpaper Engine 原生合成，请同时安装 Visual Studio 的「使用 C++ 的桌面开发」工作负载和 Windows SDK，并在构建前运行下方第一条命令。只使用独立引擎时可跳过第一条命令，运行时需要 Google Chrome。
 
 ```powershell
 .\build\Build-WallpaperCapture.ps1
@@ -263,9 +282,10 @@ dotnet build .\SkinManager.sln -c Release --no-restore
 dotnet publish .\src\SkinManager.Desktop\SkinManager.Desktop.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o .\artifacts\publish\desktop
 dotnet publish .\src\SkinManager.Agent\SkinManager.Agent.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o .\artifacts\publish\agent
 .\build\Build-Installer.ps1
+.\build\Build-Harness.ps1 -OutputPath .\artifacts\release\ancimen-skinmanager-harness-1.0.0.tgz
 ```
 
-Setup 安装包和 Windows x64 便携 ZIP 输出到 `artifacts/release`。如果编译器未加入 `PATH`，可给构建脚本传入 `-CompilerPath` 指定 `ISCC.exe`。[构建脚本](build/Build-Installer.ps1)
+Setup 安装包、Windows x64 便携 ZIP 和独立拓展包输出到 `artifacts/release`。如果编译器未加入 `PATH`，可给[构建脚本](build/Build-Installer.ps1)传入 `-CompilerPath` 指定 `ISCC.exe`。最后一条命令仅在单独分发拓展时需要。
 
 要提供视频合成、转码与自动封面，请在执行 `Build-Installer.ps1` 时用 `-MediaToolsDirectory` 指定含 `ffmpeg.exe`、`ffprobe.exe` 和对应 `LICENSE` 的目录。省略该参数时，构建脚本不附带媒体工具。可从 [FFmpeg 下载页](https://ffmpeg.org/download.html) 查找 Windows 构建。
 
@@ -275,7 +295,7 @@ Setup 安装包和 Windows x64 便携 ZIP 输出到 `artifacts/release`。如果
 
 打开皮肤市场里的「反馈」，或从主窗口选择“提出建议 → 反馈”。按网站表单填写标题和内容。精简布局下，“提出建议”位于“应用菜单”。也欢迎通过 GitHub 反馈问题或贡献改进。[GitHub Issues](https://github.com/Nortea575/SkinManager/issues)
 
-反馈问题时，请提供 SkinManager 版本、Codex 版本、皮肤名称和复现步骤，便于定位。
+反馈问题时，请提供 SkinManager 版本、目标客户端及版本、皮肤名称和复现步骤。使用 Harness 时，请一并提供拓展版本。
 
 ## 作者与版权
 

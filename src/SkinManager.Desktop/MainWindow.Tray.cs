@@ -47,7 +47,7 @@ public partial class MainWindow
 
         _trayPopup?.Dismiss();
         var popup = new TrayPopupWindow(GetTraySkinAppearance, SetTraySkinAppearanceAsync, RestoreFromTray,
-            ReadVideoSound(), SetVideoSoundAsync);
+            ReadVideoSound(), SetVideoSoundAsync, _useHarness);
         _trayPopup = popup;
         popup.Closed += (_, _) => _trayPopup = null;
         popup.ShowAt(workArea);
@@ -55,7 +55,7 @@ public partial class MainWindow
 
     private VideoSound ReadVideoSound()
     {
-        try { return _startupPreferencesService.ReadVideoSound(); }
+        try { return _startupPreferencesService.ReadVideoSound(_useHarness); }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
         {
             SetStartupStatus(AppLocalization.Format("无法读取皮肤音量。{0}", ex.Message));
@@ -66,12 +66,20 @@ public partial class MainWindow
     private async Task<string?> SetVideoSoundAsync(VideoSound sound)
     {
         string? error = null;
-        try { _startupPreferencesService.SetVideoSound(sound); }
+        try { _startupPreferencesService.SetVideoSound(sound, _useHarness); }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
         {
             error = AppLocalization.Format("无法保存皮肤音量。{0}", ex.Message);
         }
-        if (_lastRuntimeStatus?.State is RuntimeStatusState.Connected or RuntimeStatusState.Applying)
+        if (_useHarness)
+        {
+            try { await _harnessBridge.SetVolumeAsync(sound.EffectiveVolume / 100d, CancellationToken.None); }
+            catch (Exception ex)
+            {
+                error = AppLocalization.Format("无法调整皮肤音量。{0}", ex.Message);
+            }
+        }
+        else if (_lastRuntimeStatus?.State is RuntimeStatusState.Connected or RuntimeStatusState.Applying)
         {
             var result = await _runtimeController.SetVideoVolumeAsync(sound.EffectiveVolume);
             if (result.State == RuntimeStatusState.Error)

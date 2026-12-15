@@ -104,6 +104,13 @@ public sealed class GitHubUpdateClient : IUpdateClient
         EnsureMetadataSuccess(response);
         ValidateApiResponseUri(response.RequestMessage?.RequestUri, LatestReleaseUri);
         var release = await DeserializeAsync<GitHubReleaseDto>(response, cancellationToken).ConfigureAwait(false);
+        const string extensionPrefix = "harness-v";
+        if (release?.TagName is { } tag && tag.StartsWith(extensionPrefix, StringComparison.Ordinal)
+            && SemanticVersion.TryParse(tag[extensionPrefix.Length..], out _))
+        {
+            return await GetReleaseListAsync(currentVersion, cancellationToken).ConfigureAwait(false);
+        }
+
         return release is null ? [] : [release];
     }
 

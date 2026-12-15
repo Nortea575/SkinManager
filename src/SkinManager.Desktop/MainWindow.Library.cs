@@ -31,13 +31,18 @@ public partial class MainWindow
         }
         if (!opened) return;
         var card = _skins.Single(c => c.Entry.Id == gallery.SelectedId);
-        if (!MatchesLibraryFolder(card.Entry.Id)) LibraryFolderBox.SelectedIndex = 0;
-        if (_activeSource is not null && _activeSource != card.Kind) LibrarySourceBox.SelectedIndex = 0;
-        if (!MatchesSearch(card)) SearchBox.Clear();
+        RevealLibraryCard(card);
         SkinList.SelectedItem = card;
         SkinList.ScrollIntoView(card);
         if (_showingOriginal) OriginalButton_Click(sender, e);
         if (_previewClosed) await OpenPreviewAsync();
+    }
+
+    private void RevealLibraryCard(SkinCard card)
+    {
+        if (!MatchesLibraryFolder(card.Entry.Id)) LibraryFolderBox.SelectedIndex = 0;
+        if (_activeSource is not null && _activeSource != card.Kind) LibrarySourceBox.SelectedIndex = 0;
+        if (!MatchesSearch(card)) SearchBox.Clear();
     }
 
     private void UpdateSortStatus()

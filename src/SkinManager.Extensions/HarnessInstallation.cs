@@ -1,0 +1,256 @@
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Microsoft.Win32;
+using SkinManager.Core;
+
+namespace SkinManager.Extensions;
+
+public sealed record HarnessStatus(
+    string? ExecutablePath, string? ClientVersion, string? InstalledVersion,
+    bool Running, bool Initialized, bool Compatible, bool Enabled);
+
+public sealed class HarnessInstallation
+{
+    public const string BundledVersion = "1.0.0";
+    internal const string PackageName = "@ancimen/skinmanager-harness";
+    internal const string ClientRange = ">=0.3.0-rc.2 <0.4.0";
+    private const string ClientName = "DeepSeek Harness";
+    private static readonly HttpClient GitHub = new(new HttpClientHandler { AllowAutoRedirect = false })
+    {
+        Timeout = TimeSpan.FromSeconds(20)
+    };
+
+    private readonly string _home;
+    private readonly Func<(string? ExecutablePath, string? ClientVersion, bool Running)> _detect;
+    private readonly Func<ProcessStartInfo, Task> _runCli;
+    private readonly HttpClient _http;
+    private readonly SemaphoreSlim _operation = new(1, 1);
+
+    public HarnessInstallation() : this(HarnessBridge.HomeDirectory, DetectClient, RunCliAsync, GitHub) { }
+
+    internal HarnessInstallation(string homeDirectory,
+        Func<(string? ExecutablePath, string? ClientVersion, bool Running)> detect,
+        Func<ProcessStartInfo, Task> runCli, HttpClient http)
+    {
+        _home = Path.GetFullPath(homeDirectory);
+        _detect = detect;
+        _runCli = runCli;
+        _http = http;
+    }
+
+    public HarnessStatus Inspect()
+    {
+        var (path, version, running) = _detect();
+        var resources = path is null ? null : Path.Combine(Path.GetDirectoryName(path)!, "resources");
+        var compatible = resources is not null && IsSupportedVersion(version) &&
+                         File.Exists(Path.Combine(resources, "app.asar")) &&
+                         File.Exists(Path.Combine(resources, "runtime", "cli", "bin", "dsh.cmd")) &&
+                         File.Exists(Path.Combine(resources, "runtime", "primary-runtime", "dependencies", "pnpm", "bin", "pnpm.mjs"));
+        var profile = Path.Combine(_home, "profiles", "desktop");
+        var profilePath = Path.Combine(profile, "package.json");
+        if (!File.Exists(profilePath))
+            return new(path, version, null, running, false, compatible, false);
+
+        using var manifest = JsonDocument.Parse(File.ReadAllBytes(profilePath));
+        if (!manifest.RootElement.TryGetProperty("dsh", out var dsh) ||
+            !dsh.TryGetProperty("profile", out var settings) ||
+            !settings.TryGetProperty("bundles", out var bundles) || bundles.ValueKind != JsonValueKind.Array)
+            return new(path, version, null, running, false, compatible, false);
+
+        var enabled = bundles.EnumerateArray().Any(item => item.ValueEquals(PackageName));
+        var packagePath = Path.Combine(profile, "node_modules", PackageName, "package.json");
+        string? installedVersion = null;
+        if (File.Exists(packagePath))
+        {
+            using var package = JsonDocument.Parse(File.ReadAllBytes(packagePath));
+            if (package.RootElement.GetProperty("name").GetString() != PackageName ||
+                !Version.TryParse(package.RootElement.GetProperty("version").GetString(), out var installed))
+                throw new InvalidDataException(AppLocalization.Get("已安装的 Harness 拓展清单无效。"));
+            installedVersion = installed.ToString();
+        }
+        return new(path, version, installedVersion, running, true, compatible, enabled);
+    }
+
+    public Task<ExtensionRelease?> CheckUpdateAsync(CancellationToken token) =>
+        ExtensionRelease.CheckAsync(_http, Inspect().InstalledVersion, token);
+
+    public Task InstallAsync(ExtensionRelease? release, IProgress<double>? progress, CancellationToken token) =>
+        ChangeAsync(false, release, progress, token);
+
+    public Task UninstallAsync(CancellationToken token) => ChangeAsync(true, null, null, token);
+
+    private async Task ChangeAsync(bool remove, ExtensionRelease? release, IProgress<double>? progress, CancellationToken token)
+    {
+        await _operation.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            var before = RequireReady();
+            var version = release?.Version ?? BundledVersion;
+            var directory = Path.Combine(_home, "skinmanager-packages");
+            var cli = new ProcessStartInfo(before.ExecutablePath!)
+            {
+                WorkingDirectory = _home,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardInput = true,
+                RedirectStandardError = true,
+                RedirectStandardOutput = true
+            };
+            cli.Environment["ELECTRON_RUN_AS_NODE"] = "1";
+            cli.Environment["DSH_HOME"] = _home;
+            cli.Environment.Remove("ELECTRON_NO_ASAR");
+            cli.Environment.Remove("NODE_OPTIONS");
+            cli.Environment.Remove("NODE_PATH");
+            cli.ArgumentList.Add("--expose-internals");
+            cli.ArgumentList.Add(Path.Combine(Path.GetDirectoryName(before.ExecutablePath!)!, "resources",
+                "app.asar", "dsh", "node_modules", "@deepseek-ai", "dsh-desktop-host", "lib", "cli.js"));
+            cli.ArgumentList.Add("plugin");
+            cli.ArgumentList.Add("--profile");
+            cli.ArgumentList.Add("desktop");
+
+            if (remove)
+            {
+                if (before.InstalledVersion is null) return;
+                cli.ArgumentList.Add("remove");
+                cli.ArgumentList.Add(PackageName);
+                token.ThrowIfCancellationRequested();
+                await _runCli(cli).ConfigureAwait(false);
+                var after = Inspect();
+                if (after.InstalledVersion is not null || after.Enabled)
+                    throw new InvalidOperationException(AppLocalization.Get("Harness 仍列出了该拓展，卸载未完成。"));
+            }
+            else
+            {
+                if (before.InstalledVersion is not null && Version.Parse(version) < Version.Parse(before.InstalledVersion))
+                    throw new InvalidOperationException(AppLocalization.Get("当前 Harness 拓展版本较新，已取消降级。"));
+                progress?.Report(0);
+                var data = release is null ? ExtensionRelease.ReadBundled()
+                    : await release.DownloadAsync(_http, progress, token).ConfigureAwait(false);
+                ExtensionRelease.VerifyPackage(data, version);
+                token.ThrowIfCancellationRequested();
+
+                // pnpm keeps a file: dependency in the profile. Keep this version available until it is replaced or removed.
+                Directory.CreateDirectory(directory);
+                var archive = Path.Combine(directory, ExtensionRelease.FileName(version));
+                var temp = $"{archive}.{Guid.NewGuid():N}.tmp";
+                try
+                {
+                    await File.WriteAllBytesAsync(temp, data, token).ConfigureAwait(false);
+                    if (RequireReady() != before)
+                        throw new InvalidOperationException(AppLocalization.Get("Harness 的版本或拓展状态已变化，请刷新后重试。"));
+                    token.ThrowIfCancellationRequested();
+                    File.Move(temp, archive, overwrite: true);
+                }
+                finally
+                {
+                    File.Delete(temp);
+                }
+                cli.ArgumentList.Add("add");
+                cli.ArgumentList.Add($"file:{archive}");
+                cli.ArgumentList.Add("--offline");
+                cli.ArgumentList.Add("--ignore-scripts");
+                try
+                {
+                    using var locked = File.OpenRead(archive);
+                    if (locked.Length != data.Length || !SHA256.HashData(locked).AsSpan().SequenceEqual(SHA256.HashData(data)))
+                        throw new InvalidDataException(AppLocalization.Get("安装文件在验证后发生了变化，请重新安装拓展。"));
+                    token.ThrowIfCancellationRequested();
+                    // Once the desktop CLI owns the profile write, wait for it to finish even if the window closes.
+                    progress?.Report(0.9);
+                    await _runCli(cli).ConfigureAwait(false);
+                }
+                catch
+                {
+                    if (before.InstalledVersion != version) File.Delete(archive);
+                    throw;
+                }
+                var after = Inspect();
+                if (after.InstalledVersion != version || after.Enabled != (before.InstalledVersion is null || before.Enabled))
+                    throw new InvalidOperationException(AppLocalization.Get("Harness 的拓展版本或启用状态与预期不符，请检查插件管理器。"));
+            }
+
+            if (before.InstalledVersion is { } previous && (remove || previous != version) && Directory.Exists(directory))
+            {
+                File.Delete(Path.Combine(directory, ExtensionRelease.FileName(previous)));
+                if (remove && !Directory.EnumerateFileSystemEntries(directory).Any()) Directory.Delete(directory);
+            }
+            progress?.Report(1);
+        }
+        finally
+        {
+            _operation.Release();
+        }
+    }
+
+    private HarnessStatus RequireReady()
+    {
+        var status = Inspect();
+        if (!status.Compatible)
+            throw new InvalidOperationException(AppLocalization.Get("未检测到兼容的 DeepSeek Harness 桌面版及内置命令行。"));
+        if (!status.Initialized)
+            throw new InvalidOperationException(AppLocalization.Get("请先启动一次 DeepSeek Harness 来初始化桌面配置。"));
+        if (status.Running)
+            throw new InvalidOperationException(AppLocalization.Get("请完全退出 DeepSeek Harness 后再操作拓展。"));
+        return status;
+    }
+
+    private static bool IsSupportedVersion(string? version)
+    {
+        if (version is null) return false;
+        if (version.StartsWith("0.3.0-rc.", StringComparison.Ordinal))
+            return int.TryParse(version.AsSpan("0.3.0-rc.".Length), out var rc) && rc >= 2;
+        return Version.TryParse(version, out var stable) && stable is { Major: 0, Minor: 3, Build: >= 0 };
+    }
+
+    internal static (string? ExecutablePath, string? ClientVersion, bool Running) DetectClient()
+    {
+        var running = false;
+        string? processPath = null;
+        foreach (var process in Process.GetProcessesByName(ClientName))
+        {
+            using (process)
+            {
+                try
+                {
+                    if (process.HasExited) continue;
+                    running = true;
+                    processPath ??= process.MainModule?.FileName;
+                }
+                catch (InvalidOperationException) when (process.HasExited) { }
+            }
+        }
+
+        const string uninstall = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\1bf39983-50d0-5fe0-9ef4-cece76f67c5e";
+        using var registered = Registry.CurrentUser.OpenSubKey(uninstall) ?? Registry.LocalMachine.OpenSubKey(uninstall);
+        var registeredDirectory = registered?.GetValue("InstallLocation") as string;
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        string?[] candidates =
+        [
+            processPath,
+            registeredDirectory is null ? null : Path.Combine(registeredDirectory, ClientName + ".exe"),
+            Path.Combine(local, "Programs", ClientName, ClientName + ".exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), ClientName, ClientName + ".exe")
+        ];
+        foreach (var candidate in candidates)
+        {
+            if (!Path.IsPathFullyQualified(candidate ?? "") || !File.Exists(candidate)) continue;
+            var info = FileVersionInfo.GetVersionInfo(candidate);
+            if (info.ProductName == ClientName && info.CompanyName == HarnessPublisher.Name)
+                return (candidate, info.FileVersion, running);
+        }
+        return (null, null, running);
+    }
+
+    internal static async Task RunCliAsync(ProcessStartInfo start)
+    {
+        using var executable = File.OpenRead(start.FileName);
+        await Task.Run(() => HarnessPublisher.Verify(start.FileName)).ConfigureAwait(false);
+        using var process = Process.Start(start)!;
+        process.StandardInput.Close();
+        await Task.WhenAll(process.StandardOutput.BaseStream.CopyToAsync(Stream.Null),
+            process.StandardError.BaseStream.CopyToAsync(Stream.Null), process.WaitForExitAsync()).ConfigureAwait(false);
+        if (process.ExitCode != 0)
+            throw new InvalidOperationException(AppLocalization.Format("Harness 插件命令失败（退出码 {0}），请检查桌面配置与插件管理器。", process.ExitCode));
+    }
+}

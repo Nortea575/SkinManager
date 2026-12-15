@@ -9,6 +9,8 @@
     <Border Background="{DynamicResource PanelSurface}" BorderBrush="{DynamicResource Line}"
             BorderThickness="1" CornerRadius="12" Padding="8">
         <StackPanel MinWidth="210">
+            <TextBlock x:Name="HarnessLabel" Text="DeepSeek Harness" Visibility="Collapsed" Margin="4,1,4,7"
+                       FontSize="12" Foreground="{DynamicResource SecondaryText}" />
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition />
@@ -37,7 +39,7 @@
                           Width="15" Height="15" StrokeLineJoin="Round" />
                 </Button>
             </Grid>
-            <Grid Margin="0,6,0,0" ToolTip="{local:Loc '仅当前聚焦的 Codex 窗口播放皮肤声音，预览保持静音。'}">
+            <Grid x:Name="SoundPanel" Margin="0,6,0,0" ToolTip="{local:Loc '仅当前聚焦的 Codex 窗口播放皮肤声音，预览保持静音。'}">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition />

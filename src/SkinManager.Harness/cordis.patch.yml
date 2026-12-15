@@ -1,0 +1,4 @@
+- insert:
+    - id: ancimen-skinmanager-harness
+      name: '@ancimen/skinmanager-harness'
+      inject: [webServer]

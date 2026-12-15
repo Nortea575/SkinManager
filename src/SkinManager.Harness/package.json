@@ -1,0 +1,17 @@
+{
+  "name": "@ancimen/skinmanager-harness",
+  "version": "1.0.0",
+  "description": "Apply SkinManager backgrounds, colors and panel styles to DeepSeek Harness.",
+  "author": "Ancimen",
+  "type": "module",
+  "main": "./host.js",
+  "exports": {
+    ".": "./host.js",
+    "./client": "./client.js"
+  },
+  "engines": { "dsh": ">=0.3.0-rc.2 <0.4.0" },
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": { "platform": "web" }
+  }
+}

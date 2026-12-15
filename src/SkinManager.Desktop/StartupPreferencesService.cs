@@ -14,7 +14,10 @@ public sealed record VideoSound(int Volume = 50, bool Muted = true)
 public sealed record StartupPreferencesState(
     bool ManagerStartsAtWindowsSignIn,
     bool ApplyLastSelectedSkin,
-    string? LastSelectedSkinId)
+    string? LastSelectedSkinId,
+    bool UseHarness = false,
+    string? HarnessSkinId = null,
+    int? HarnessTransparency = null)
 {
     public bool ShouldApplyLastSelectedSkinOnAutostart =>
         ManagerStartsAtWindowsSignIn && ApplyLastSelectedSkin;
@@ -28,15 +31,19 @@ public interface IStartupPreferencesService
 
     StartupPreferencesState SetApplyLastSelectedSkin(bool enabled);
 
-    void RecordLastSelectedSkin(string skinId);
+    void SelectTarget(bool harness);
 
-    SkinAppearance ReadSkinAppearance(string skinId);
+    void RecordLastSelectedSkin(string skinId, bool harness = false);
 
-    void SetSkinAppearance(string skinId, SkinAppearance appearance);
+    void SetHarnessTransparency(int? transparency);
 
-    VideoSound ReadVideoSound();
+    SkinAppearance ReadSkinAppearance(string skinId, bool harness = false);
 
-    void SetVideoSound(VideoSound sound);
+    void SetSkinAppearance(string skinId, SkinAppearance appearance, bool harness = false);
+
+    VideoSound ReadVideoSound(bool harness = false);
+
+    void SetVideoSound(VideoSound sound, bool harness = false);
 
     bool ReadSkipWallpaperWarning();
 
@@ -80,17 +87,14 @@ public sealed class StartupPreferencesService : IStartupPreferencesService
     public StartupPreferencesState Read()
     {
         var preferences = LoadPreferences();
-        return new StartupPreferencesState(
-            _runRegistration.IsEnabled(),
-            preferences.ApplyLastSelectedSkin,
-            preferences.LastSelectedSkinId);
+        return preferences.ToState(_runRegistration.IsEnabled());
     }
 
     public StartupPreferencesState SetManagerStartsAtWindowsSignIn(bool enabled)
     {
         var preferences = LoadPreferences();
         _runRegistration.SetEnabled(enabled);
-        return new StartupPreferencesState(enabled, preferences.ApplyLastSelectedSkin, preferences.LastSelectedSkinId);
+        return preferences.ToState(enabled);
     }
 
     public StartupPreferencesState SetApplyLastSelectedSkin(bool enabled)
@@ -102,20 +106,28 @@ public sealed class StartupPreferencesService : IStartupPreferencesService
             throw new InvalidOperationException(AppLocalization.Get("请先开启“管理器随 Windows 登录启动”。"));
         }
 
-        SavePreferences(current with { ApplyLastSelectedSkin = enabled });
-        return new StartupPreferencesState(managerStartsAtWindowsSignIn, enabled, current.LastSelectedSkinId);
+        var updated = current with { ApplyLastSelectedSkin = enabled };
+        SavePreferences(updated);
+        return updated.ToState(managerStartsAtWindowsSignIn);
     }
 
-    public void RecordLastSelectedSkin(string skinId)
+    public void SelectTarget(bool harness) => SavePreferences(LoadPreferences() with { UseHarness = harness });
+
+    public void RecordLastSelectedSkin(string skinId, bool harness = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(skinId);
         var current = LoadPreferences();
-        SavePreferences(current with { LastSelectedSkinId = skinId.Trim() });
+        SavePreferences(harness ? current with { HarnessSkinId = skinId.Trim() }
+                                : current with { LastSelectedSkinId = skinId.Trim() });
     }
 
-    public SkinAppearance ReadSkinAppearance(string skinId)
+    public void SetHarnessTransparency(int? transparency) =>
+        SavePreferences(LoadPreferences() with { HarnessTransparency = transparency });
+
+    public SkinAppearance ReadSkinAppearance(string skinId, bool harness = false)
     {
-        var choices = LoadPreferences().SkinAppearances;
+        var current = LoadPreferences();
+        var choices = harness ? current.HarnessAppearances : current.SkinAppearances;
         return choices?.GetValueOrDefault(skinId.ToLowerInvariant()) switch
         {
             "light" => SkinAppearance.Light,
@@ -124,10 +136,11 @@ public sealed class StartupPreferencesService : IStartupPreferencesService
         };
     }
 
-    public void SetSkinAppearance(string skinId, SkinAppearance appearance)
+    public void SetSkinAppearance(string skinId, SkinAppearance appearance, bool harness = false)
     {
         var current = LoadPreferences();
-        var choices = current.SkinAppearances ?? new Dictionary<string, string>(StringComparer.Ordinal);
+        var choices = (harness ? current.HarnessAppearances : current.SkinAppearances)
+            ?? new Dictionary<string, string>(StringComparer.Ordinal);
         var id = skinId.ToLowerInvariant();
         if (appearance == SkinAppearance.System)
         {
@@ -138,18 +151,24 @@ public sealed class StartupPreferencesService : IStartupPreferencesService
             choices[id] = appearance.ToString().ToLowerInvariant();
         }
 
-        SavePreferences(current with { SkinAppearances = choices.Count == 0 ? null : choices });
+        SavePreferences(harness ? current with { HarnessAppearances = choices.Count == 0 ? null : choices }
+                                : current with { SkinAppearances = choices.Count == 0 ? null : choices });
     }
 
-    public VideoSound ReadVideoSound()
+    public VideoSound ReadVideoSound(bool harness = false)
     {
-        var sound = LoadPreferences().VideoSound ?? new VideoSound();
+        var current = LoadPreferences();
+        var sound = (harness ? current.HarnessSound : current.VideoSound) ?? new VideoSound();
         if (sound.Volume is < 0 or > 100)
             throw new InvalidDataException(AppLocalization.Get("皮肤音量必须在 0 到 100 之间。"));
         return sound;
     }
 
-    public void SetVideoSound(VideoSound sound) => SavePreferences(LoadPreferences() with { VideoSound = sound });
+    public void SetVideoSound(VideoSound sound, bool harness = false)
+    {
+        var current = LoadPreferences();
+        SavePreferences(harness ? current with { HarnessSound = sound } : current with { VideoSound = sound });
+    }
 
     public bool ReadSkipWallpaperWarning() => LoadPreferences().SkipWallpaperWarning;
 
@@ -196,7 +215,16 @@ public sealed class StartupPreferencesService : IStartupPreferencesService
         string? LastSelectedSkinId = null,
         Dictionary<string, string>? SkinAppearances = null,
         VideoSound? VideoSound = null,
-        bool SkipWallpaperWarning = false);
+        bool SkipWallpaperWarning = false,
+        bool UseHarness = false,
+        string? HarnessSkinId = null,
+        Dictionary<string, string>? HarnessAppearances = null,
+        VideoSound? HarnessSound = null,
+        int? HarnessTransparency = null)
+    {
+        public StartupPreferencesState ToState(bool startsOnSignIn) =>
+            new(startsOnSignIn, ApplyLastSelectedSkin, LastSelectedSkinId, UseHarness, HarnessSkinId, HarnessTransparency);
+    }
 
     private sealed class DisabledStartupRunRegistration : IStartupRunRegistration
     {

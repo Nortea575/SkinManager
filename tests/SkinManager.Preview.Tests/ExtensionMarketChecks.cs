@@ -1,0 +1,290 @@
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using SkinManager.Core;
+using SkinManager.Desktop;
+using SkinManager.Extensions;
+using SkinManager.Market;
+using SkinManager.Runtime;
+
+namespace SkinManager.Preview.Tests;
+
+internal static class ExtensionMarketChecks
+{
+    internal static async Task RunAsync(string root)
+    {
+        WindowMotion.AnimationEnabledOverrideForTests = false;
+        AppThemeService.Initialize(Path.Combine(root, "theme.json"));
+        var home = Path.Combine(root, "dsh");
+        var application = Path.Combine(root, "app");
+        var profile = Path.Combine(home, "profiles", "desktop");
+        var packages = Path.Combine(profile, "node_modules", HarnessInstallation.PackageName);
+        Directory.CreateDirectory(packages);
+        var manifest = Path.Combine(profile, "package.json");
+        foreach (var relative in new[] { "resources/app.asar", "resources/runtime/cli/bin/dsh.cmd",
+                     "resources/runtime/primary-runtime/dependencies/pnpm/bin/pnpm.mjs" })
+        {
+            var path = Path.Combine(application, relative);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllBytes(path, []);
+        }
+
+        var running = true;
+        var found = false;
+        var clientVersion = "0.3.0-rc.2";
+        var commands = 0;
+        var cli = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releases = new FakeReleases();
+        using var http = new HttpClient(releases);
+        var bridge = new HarnessBridge(home);
+        var install = new HarnessInstallation(home,
+            () => (found ? Path.Combine(application, "DeepSeek Harness.exe") : null, clientVersion, running),
+            start =>
+            {
+                if (start.ArgumentList.Contains("remove"))
+                {
+                    File.WriteAllText(manifest, """{"dsh":{"profile":{"bundles":[]}}}""");
+                    File.Delete(Path.Combine(packages, "package.json"));
+                    return Task.CompletedTask;
+                }
+                Require(!running && start.ArgumentList.Contains("add"), "安装只在模拟的 Harness 完全退出后进行");
+                commands++;
+                File.WriteAllText(manifest, """{"dsh":{"profile":{"bundles":["@ancimen/skinmanager-harness"]}}}""");
+                File.WriteAllText(Path.Combine(packages, "package.json"),
+                    """{"name":"@ancimen/skinmanager-harness","version":"1.0.0"}""");
+                return cli.Task;
+            }, http);
+
+        var output = Program.FindTestOutputDirectory();
+        Directory.CreateDirectory(output);
+        var market = new ExtensionMarketWindow(install, bridge);
+        ShowOffline(market);
+        try
+        {
+            Require(market.DownloadButton.IsVisible && !market.InstallButton.IsVisible,
+                "未找到客户端提供官方下载入口");
+            found = true;
+            Click(market.DetectButton);
+            Require(!market.InstallButton.IsEnabled, "尚未初始化的客户端无法安装");
+            File.WriteAllText(manifest, """{"dsh":{"profile":{"bundles":[]}}}""");
+            clientVersion = "0.3.0-rc.1";
+            Click(market.DetectButton);
+            Require(!market.InstallButton.IsEnabled, "不兼容的客户端无法安装");
+            clientVersion = "0.3.0-rc.2";
+            Click(market.DetectButton);
+            Require(market.InstallButton.IsEnabled, "初始化后可安装");
+            await Program.SaveWindowScreenshotAsync(market, Path.Combine(output, "extension-market.png"));
+            Click(market.InstallButton);
+            Require(market.CancelButton.IsVisible && commands == 0, "等待用户主动退出时可取消");
+            await Program.SaveWindowScreenshotAsync(market, Path.Combine(output, "extension-market-wait.png"));
+            Click(market.CancelButton);
+            await WaitUntilAsync(() => market.DetectButton.IsEnabled);
+            Require(commands == 0, "取消后不调用安装命令");
+            Click(market.InstallButton);
+            running = false;
+            await WaitUntilAsync(() => commands == 1);
+            market.Close();
+            Require(market.IsVisible && !market.CancelButton.IsVisible && !market.DetectButton.IsEnabled,
+                "命令行写入期间阻止取消和关闭");
+            cli.SetResult();
+            await WaitUntilAsync(() => market.DetectButton.IsEnabled);
+            Require(commands == 1 && market.SelectTargetButton.IsVisible && market.UninstallButton.IsVisible,
+                "退出后续装并提供目标切换与卸载");
+            Click(market.CheckButton);
+            await WaitUntilAsync(() => market.DetectButton.IsEnabled);
+            Require(market.ResultText.Text.Contains("没有更新"), "本地模拟 GitHub 返回空列表时显示无更新");
+            AppThemeService.SetMode(AppThemeMode.Day);
+            AppLocalization.SetLanguage(AppLanguage.English);
+            Click(market.DetectButton);
+            await Program.SaveWindowScreenshotAsync(market, Path.Combine(output, "extension-market-en.png"));
+            Require(market.InstalledStatus.Text == "Installed · Enabled" && market.Title == "Extensions", "明亮模式英文拓展市场");
+            releases.HasUpdate = true;
+            Click(market.CheckButton);
+            await WaitUntilAsync(() => market.DetectButton.IsEnabled);
+            Require(market.ExtensionVersion.Text.Contains("1.1.0") && market.InstallButton.IsVisible, "显示新版拓展");
+            Click(market.InstallButton);
+            await WaitUntilAsync(() => releases.Downloading);
+            Require(market.CancelButton.IsVisible, "远程更新下载阶段可以取消");
+            Click(market.CancelButton);
+            await WaitUntilAsync(() => market.DetectButton.IsEnabled);
+            Require(commands == 1 && install.Inspect().InstalledVersion == "1.0.0", "取消下载后保留原版本");
+            File.WriteAllText(manifest, """{"dsh":{"profile":{"bundles":[]}}}""");
+            Click(market.DetectButton);
+            Require(!market.SelectTargetButton.IsVisible && market.InstalledStatus.Text == "Installed · Disabled",
+                "已安装但停用的拓展不可选作目标");
+            File.WriteAllText(manifest, """{"dsh":{"profile":{"bundles":["@ancimen/skinmanager-harness"]}}}""");
+        }
+        finally
+        {
+            cli.TrySetResult();
+            market.Close();
+        }
+
+        var store = new SkinStore(Path.Combine(root, "library"));
+        store.Initialize();
+        var first = DesktopShellChecks.ReadV2Fixture("Ayanami");
+        var second = DesktopShellChecks.ReadV2Fixture("Saya");
+        store.Save(first, false);
+        store.Save(second, false);
+        var preferences = StartupPreferencesService.CreatePreview(Path.Combine(root, "preferences"));
+        preferences.RecordLastSelectedSkin(first.Id);
+        preferences.SetSkinAppearance(first.Id, SkinAppearance.Light);
+        preferences.SetVideoSound(new VideoSound(27, false));
+        preferences.RecordLastSelectedSkin(second.Id, harness: true);
+        preferences.SetSkinAppearance(second.Id, SkinAppearance.Dark, harness: true);
+        preferences.SetVideoSound(new VideoSound(46, false), harness: true);
+        preferences.SelectTarget(true);
+
+        var receipt = Path.Combine(home, "skinmanager", "status.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(receipt)!);
+        void Acknowledge(string? revision) => File.WriteAllText(receipt,
+            JsonSerializer.Serialize(new { revision, timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() }));
+        Acknowledge(null);
+        var codexReads = 0;
+        var manager = new MainWindow(store, App.ReadEmbeddedBasePackage(), Path.Combine(root, "preview"),
+            startupPreferencesService: preferences, harnessInstallation: install, harnessBridge: bridge,
+            skinMarketClientFactory: () => new SkinMarketClient(new FakeReleases()),
+            runtimeStatusReader: _ =>
+            {
+                codexReads++;
+                return Task.FromResult(new RuntimeStatus(RuntimeStatusState.Stopped, null, null, "Test", null));
+            });
+        ShowOffline(manager);
+        try
+        {
+            await WaitUntilAsync(() => manager.SkinList.SelectedItem is not null);
+            Require(manager.ApplyTargetBox.SelectedIndex == 1 && manager.SelectedName.Text == second.Name &&
+                manager.SkinAppearanceBox.SelectedIndex == 2 && manager.PreviewTransparencyFollowCheckBox.IsChecked == true &&
+                manager.AdvancedSettingsExpander.Visibility == Visibility.Collapsed &&
+                manager.CodexStatusRow.Visibility == Visibility.Collapsed && manager.PreviewHeading.Text.Contains("Codex"),
+                "恢复 Harness 目标，隐藏 Codex 连接设置并标示预览");
+            Require(manager.HarnessStatusText.Text == "Connected, not applied", "拓展已连接时不会误报已应用");
+            File.Delete(receipt);
+            manager.RuntimePortInput.Text = "bad";
+            manager.PreviewTransparencyFollowCheckBox.IsChecked = false;
+            var input = manager.PreviewTransparencyInput;
+            input.Text = "71";
+            input.RaiseEvent(new KeyboardFocusChangedEventArgs(Keyboard.PrimaryDevice, Environment.TickCount, input, manager)
+                { RoutedEvent = Keyboard.LostKeyboardFocusEvent });
+            Click(manager.ApplyRuntimeButton);
+            await WaitUntilAsync(() => manager.ApplyRuntimeButton.IsEnabled);
+            var state = bridge.Inspect();
+            Require(state.SkinId == second.Id && state.Transparency == 71 && state.Volume == .46 &&
+                state.Appearance == SkinAppearance.Dark && manager.HarnessStatusText.Text == "Pending sync" && codexReads == 0,
+                "Harness 应用不使用 Codex 端口和状态，无回执时显示待同步");
+            Acknowledge("previous-revision");
+            await WaitUntilAsync(() => manager.HarnessStatusText.Text == "Connected, waiting for sync");
+            Acknowledge(state.Revision);
+            await WaitUntilAsync(() => manager.HarnessStatusText.Text == "Applied" &&
+                manager.PreviewBrowser.CoreWebView2 is not null && manager.PreviewStatus.Visibility == Visibility.Collapsed);
+            await Program.SaveManagerWindowScreenshotAsync(manager, manager.PreviewBrowser, Path.Combine(output, "extension-target-en.png"));
+            manager.Width = manager.MinWidth;
+            manager.Height = manager.MinHeight;
+            manager.UpdateLayout();
+            await Task.Delay(300);
+            await Program.SaveManagerWindowScreenshotAsync(manager, manager.PreviewBrowser, Path.Combine(output, "extension-target-min-en.png"));
+            AppLocalization.SetLanguage(AppLanguage.SimplifiedChinese);
+            AppThemeService.SetMode(AppThemeMode.Night);
+            manager.UpdateLayout();
+            await Task.Delay(300);
+            await Program.SaveManagerWindowScreenshotAsync(manager, manager.PreviewBrowser, Path.Combine(output, "extension-target-min.png"));
+            await manager.SetSelectedAppearanceAsync(SkinAppearance.Light);
+            Require(bridge.Inspect() is { Appearance: SkinAppearance.Light, Transparency: 71 },
+                "外观切换只重用该目标已经应用的透明度");
+            Click(manager.RemoveRuntimeButton);
+            await WaitUntilAsync(() => manager.ApplyRuntimeButton.IsEnabled);
+            Require(bridge.Inspect().SkinId is null && codexReads == 0, "恢复仅清除 Harness 的样式");
+            Acknowledge(bridge.Inspect().Revision);
+            await WaitUntilAsync(() => manager.HarnessStatusText.Text == "已恢复");
+            manager.SearchBox.Text = second.Name;
+            manager.ApplyTargetBox.SelectedIndex = 0;
+            await WaitUntilAsync(() => codexReads > 0);
+            Require(manager.AdvancedSettingsExpander.Visibility == Visibility.Visible &&
+                    manager.SelectedName.Text == first.Name && manager.PreviewTransparencyFollowCheckBox.IsChecked == true &&
+                    manager.SearchBox.Text == "" && manager.SkinAppearanceBox.SelectedIndex == 1,
+                "返回 Codex 后恢复独立的皮肤、透明度、外观与连接控件");
+            manager.PreviewTransparencyFollowCheckBox.IsChecked = false;
+            input.Text = "33";
+            input.RaiseEvent(new KeyboardFocusChangedEventArgs(Keyboard.PrimaryDevice, Environment.TickCount, input, manager)
+                { RoutedEvent = Keyboard.LostKeyboardFocusEvent });
+            manager.ApplyTargetBox.SelectedIndex = 1;
+            Require(manager.SelectedName.Text == second.Name && input.Text == "71" &&
+                    preferences.Read() is { UseHarness: true, HarnessTransparency: 71 } &&
+                    preferences.Read().LastSelectedSkinId == first.Id && preferences.ReadVideoSound().EffectiveVolume == 27 &&
+                    preferences.ReadSkinAppearance(second.Id) == SkinAppearance.System,
+                "Harness 设置不覆盖 Codex 的开机选择、音量与外观");
+            manager.ApplyTargetBox.SelectedIndex = 0;
+            Require(input.Text == "33", "会话中切换应用目标时保留 Codex 的透明度");
+        }
+        finally
+        {
+            manager.Close();
+        }
+
+        var keep = Path.Combine(home, "skinmanager", "unrelated.txt");
+        File.WriteAllText(keep, "keep");
+        var removal = new ExtensionMarketWindow(install, bridge);
+        ShowOffline(removal);
+        try
+        {
+            await removal.RunAsync(ExtensionMarketWindow.Operation.Uninstall);
+            Require(install.Inspect().InstalledVersion is null && bridge.Inspect().Revision is null &&
+                File.ReadAllText(keep) == "keep" && store.GetCatalog().Count == 2 && removal.InstallButton.IsVisible,
+                "卸载后清理拓展配置，保留无关文件和皮肤库");
+        }
+        finally
+        {
+            removal.Close();
+        }
+    }
+
+    private static void ShowOffline(Window window)
+    {
+        window.WindowStartupLocation = WindowStartupLocation.Manual;
+        window.Left = window.Top = -5000;
+        window.ShowInTaskbar = window.ShowActivated = false;
+        window.Show();
+    }
+
+    private static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+
+    private static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        while (!condition()) await Task.Delay(30, timeout.Token);
+    }
+
+    private static void Require(bool passed, string message)
+    {
+        if (!passed) throw new InvalidOperationException(message);
+        Console.WriteLine($"通过 {message}");
+    }
+
+    private sealed class FakeReleases : HttpMessageHandler
+    {
+        internal bool HasUpdate { get; set; }
+        internal bool Downloading { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            if (request.RequestUri!.Host == "github.com")
+            {
+                Downloading = true;
+                await Task.Delay(Timeout.Infinite, token);
+            }
+            var release = """
+              [{"tag_name":"harness-v1.1.0","draft":false,"prerelease":false,"assets":[{
+                "name":"ancimen-skinmanager-harness-1.1.0.tgz","state":"uploaded","size":100,
+                "digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "browser_download_url":"https://github.com/Nortea575/SkinManager/releases/download/harness-v1.1.0/ancimen-skinmanager-harness-1.1.0.tgz"
+              }]}]
+              """;
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(HasUpdate ? release : "[]") };
+        }
+    }
+}

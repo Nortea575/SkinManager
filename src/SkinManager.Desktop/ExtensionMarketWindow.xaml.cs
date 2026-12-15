@@ -1,0 +1,224 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Windows;
+using System.Windows.Controls;
+using SkinManager.Extensions;
+
+namespace SkinManager.Desktop;
+
+internal partial class ExtensionMarketWindow : Window
+{
+    private readonly HarnessInstallation _installation;
+    private readonly HarnessBridge _bridge;
+    private HarnessStatus? _status;
+    private ExtensionRelease? _release;
+    private CancellationTokenSource? _operation;
+    private bool _writing;
+
+    internal ExtensionMarketWindow(HarnessInstallation installation, HarnessBridge bridge)
+    {
+        _installation = installation;
+        _bridge = bridge;
+        InitializeComponent();
+        WindowMotion.Attach(this, animateClose: false);
+        Closing += Window_Closing;
+        Detect();
+    }
+
+    private void Detect()
+    {
+        try
+        {
+            _status = _installation.Inspect();
+        }
+        catch (Exception ex)
+        {
+            _status = null;
+            ShowResult(ex.Message, error: true);
+        }
+
+        var version = _status?.InstalledVersion;
+        if (_release is not null && version is not null && Version.Parse(_release.Version) <= Version.Parse(version))
+            _release = null;
+        var available = _release?.Version ?? HarnessInstallation.BundledVersion;
+        var update = version is not null && Version.Parse(available) > Version.Parse(version);
+        var usable = _status is { Compatible: true, Initialized: true };
+        var active = usable && version is not null && _status!.Enabled;
+        InstalledStatus.Text = AppLocalization.Get(_status is null ? "检测失败" : version is null ? "未安装"
+            : _status.Enabled ? "已安装 · 已启用" : "已安装 · 已停用");
+        InstalledStatus.SetResourceReference(TextBlock.ForegroundProperty, active ? "SuccessText" : "SecondaryText");
+        ExtensionVersion.Text = "Ancimen · " + (version is null
+            ? AppLocalization.Format(_release is null ? "内置拓展 v{0}" : "GitHub 拓展 v{0}", available)
+            : update ? AppLocalization.Format("拓展 v{0} · 可更新至 v{1}", version, available)
+                     : AppLocalization.Format("拓展 v{0}", version));
+        ClientStatus.Text = _status?.ExecutablePath is null
+            ? AppLocalization.Get(_status is null ? "检测失败" : "未检测到")
+            : AppLocalization.Format(_status.Running ? "{0} · 运行中" : "{0} · 已退出", _status.ClientVersion);
+        ClientStatus.ToolTip = _status?.ExecutablePath;
+        Guidance.Text = AppLocalization.Get(_status switch
+        {
+            null => "请检查客户端和插件配置，再重新检测。",
+            { ExecutablePath: null } => "请安装官方 DeepSeek Harness 桌面版，再重新检测。",
+            { Compatible: false } => "请检查客户端版本及其内置命令行是否完整。",
+            { Initialized: false } => "请先启动一次 DeepSeek Harness，进入主工作区后重新检测。",
+            { InstalledVersion: not null, Enabled: false } => "请在 DeepSeek Harness 的插件页面启用此拓展，再重新检测。",
+            { InstalledVersion: not null } => "选择此目标后，从皮肤库选择皮肤并应用。下次启动 Harness 时会保留已应用的皮肤。",
+            { Running: true } => "关闭窗口后 Harness 仍在托盘运行。点击安装后，请在任务完成时从托盘退出 Harness。",
+            _ => "安装后可在主窗口切换应用目标。下次启动 Harness 时会加载拓展。"
+        });
+
+        DetectButton.IsEnabled = true;
+        var missing = _status is { ExecutablePath: null };
+        DownloadButton.Visibility = missing ? Visibility.Visible : Visibility.Collapsed;
+        InstallButton.Visibility = !missing && (version is null || update) ? Visibility.Visible : Visibility.Collapsed;
+        InstallButton.IsEnabled = usable;
+        InstallButton.Content = AppLocalization.Get(update ? "更新拓展" : "安装拓展");
+        SelectTargetButton.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+        SelectTargetButton.Style = (Style)FindResource(update ? typeof(Button) : "PrimaryButton");
+        CheckButton.Visibility = Visibility.Visible;
+        UninstallButton.Visibility = version is null ? Visibility.Collapsed : Visibility.Visible;
+        UninstallButton.IsEnabled = usable;
+        CancelButton.Visibility = InstallProgress.Visibility = Visibility.Collapsed;
+    }
+
+    private void DetectButton_Click(object sender, RoutedEventArgs e)
+    {
+        ResultText.Visibility = Visibility.Collapsed;
+        Detect();
+    }
+
+    private void SelectTargetButton_Click(object sender, RoutedEventArgs e) => DialogResult = true;
+
+    private void DownloadButton_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            using var browser = Process.Start(new ProcessStartInfo("https://deepseek.com/download/") { UseShellExecute = true });
+        }
+        catch (Win32Exception ex)
+        {
+            ShowResult(ex.Message, error: true);
+        }
+    }
+
+    private async void CheckButton_Click(object sender, RoutedEventArgs e) => await RunAsync(Operation.Check);
+
+    private async void InstallButton_Click(object sender, RoutedEventArgs e) => await RunAsync(Operation.Install);
+
+    private async void UninstallButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (MessageBox.Show(this, AppLocalization.Get("卸载 DeepSeek Harness 拓展并恢复原生外观？皮肤库会保留。"),
+            AppLocalization.Get("卸载拓展"), MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes)
+        {
+            await RunAsync(Operation.Uninstall);
+        }
+    }
+
+    internal enum Operation { Check, Install, Uninstall }
+
+    internal async Task RunAsync(Operation operation)
+    {
+        using var cancellation = new CancellationTokenSource();
+        _operation = cancellation;
+        var token = cancellation.Token;
+        DetectButton.IsEnabled = false;
+        DownloadButton.Visibility = InstallButton.Visibility = SelectTargetButton.Visibility =
+            CheckButton.Visibility = UninstallButton.Visibility = Visibility.Collapsed;
+        ResultText.Visibility = Visibility.Collapsed;
+        CancelButton.Visibility = Visibility.Visible;
+        try
+        {
+            if (operation == Operation.Check)
+            {
+                Guidance.Text = AppLocalization.Get("正在从 GitHub 检查拓展更新…");
+                _release = await _installation.CheckUpdateAsync(token);
+                if (_release is not null && Version.Parse(_release.Version) <= Version.Parse(HarnessInstallation.BundledVersion))
+                    _release = null;
+                ShowResult(_release is null ? AppLocalization.Get("GitHub 上没有更新的拓展版本。")
+                    : AppLocalization.Format("可从 GitHub 下载 v{0}。", _release.Version));
+                return;
+            }
+
+            var status = _installation.Inspect();
+            if (status.Running)
+            {
+                Guidance.Text = AppLocalization.Get("请保留拓展市场窗口，任务完成后从系统托盘退出 Harness。退出后将自动继续，关闭本窗口会取消等待。");
+                do
+                {
+                    await Task.Delay(1000, token);
+                    status = _installation.Inspect();
+                } while (status.Running);
+            }
+            token.ThrowIfCancellationRequested();
+            if (status.InstalledVersion != _status!.InstalledVersion || status.ExecutablePath != _status.ExecutablePath)
+                throw new InvalidOperationException(AppLocalization.Get("客户端或拓展已变化，请重新检测后再操作。"));
+
+            _writing = operation == Operation.Uninstall || _release is null;
+            CancelButton.Visibility = _writing ? Visibility.Collapsed : Visibility.Visible;
+            InstallProgress.Visibility = Visibility.Visible;
+            InstallProgress.IsIndeterminate = true;
+            if (operation == Operation.Uninstall)
+            {
+                Guidance.Text = AppLocalization.Get("正在卸载拓展并恢复原生外观…");
+                await _installation.UninstallAsync(token);
+                await _bridge.ClearAsync(token);
+                ShowResult(AppLocalization.Get("已卸载拓展，皮肤库已保留。"));
+            }
+            else
+            {
+                Guidance.Text = AppLocalization.Get(_release is null ? "正在安装内置拓展…" : "正在下载并验证拓展…");
+                var progress = new Progress<double>(value =>
+                {
+                    if (_operation != cancellation) return;
+                    InstallProgress.IsIndeterminate = value >= .9;
+                    InstallProgress.Value = value;
+                    if (value >= .9)
+                    {
+                        _writing = true;
+                        CancelButton.Visibility = Visibility.Collapsed;
+                        Guidance.Text = AppLocalization.Get("正在通过 Harness 安装拓展…");
+                    }
+                });
+                await _installation.InstallAsync(_release, progress, token);
+                _release = null;
+                ShowResult(AppLocalization.Get(status.InstalledVersion is null
+                    ? "安装完成。下次启动 Harness 时会加载拓展。"
+                    : "更新完成，已保留拓展启用设置。"));
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            ShowResult(AppLocalization.Get("操作已取消。"));
+        }
+        catch (Exception ex)
+        {
+            ShowResult(ex.Message, error: true);
+        }
+        finally
+        {
+            _writing = false;
+            _operation = null;
+            if (IsLoaded) Detect();
+        }
+    }
+
+    private void ShowResult(string text, bool error = false)
+    {
+        ResultText.Text = text;
+        ResultText.SetResourceReference(TextBlock.ForegroundProperty, error ? "ErrorText" : "SuccessText");
+        ResultText.Visibility = Visibility.Visible;
+    }
+
+    private void CancelButton_Click(object sender, RoutedEventArgs e) => _operation?.Cancel();
+
+    private void Window_Closing(object? sender, CancelEventArgs e)
+    {
+        if (_writing)
+        {
+            e.Cancel = true;
+            ShowResult(AppLocalization.Get("请等待当前拓展操作完成后再关闭。"));
+            return;
+        }
+        _operation?.Cancel();
+    }
+}

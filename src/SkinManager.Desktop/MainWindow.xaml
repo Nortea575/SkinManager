@@ -145,6 +145,17 @@
                         <TextBlock Text="{local:Loc '皮肤市场'}" VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>
+                <Button x:Name="ExtensionMarketButton" Margin="0,0,5,0" Padding="6,5"
+                        Click="ExtensionMarketButton_Click" ToolTip="{local:Loc '为其他桌面应用安装皮肤拓展'}"
+                        AutomationProperties.Name="{local:Loc '拓展市场'}">
+                    <StackPanel Orientation="Horizontal">
+                        <Path Width="17" Height="17" Margin="0,0,6,0" Stretch="Uniform"
+                              Data="M2,2 H8 V8 H2 Z M2,12 H8 V18 H2 Z M12,12 H18 V18 H12 Z M12,5 H18 M15,2 V8"
+                              StrokeThickness="1.5" StrokeLineJoin="Round" StrokeStartLineCap="Round"
+                              StrokeEndLineCap="Round" Stroke="{DynamicResource SecondaryText}" />
+                        <TextBlock Text="{local:Loc '拓展市场'}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
                 <Button x:Name="WallpaperEntryButton" Margin="0,0,5,0" Padding="6,5"
                         Click="ImportWallpaper_Click" ToolTip="{local:Loc '从 Wallpaper Engine 导入…'}"
                         AutomationProperties.Name="{local:Loc '从 Wallpaper Engine 导入'}">
@@ -736,6 +747,8 @@
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="{local:Loc '连接与应用'}" FontSize="13" FontWeight="SemiBold"
                                            VerticalAlignment="Center" />
@@ -743,8 +756,18 @@
                                            Text="{local:Loc '先选择要应用的皮肤'}" FontSize="14" FontWeight="SemiBold"
                                            Margin="10,0,0,0" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                                            ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+                                <TextBlock Grid.Column="2" Text="{local:Loc '应用目标'}" FontSize="12" Margin="10,0,7,0"
+                                           VerticalAlignment="Center" Foreground="{DynamicResource SecondaryText}" />
+                                <ComboBox x:Name="ApplyTargetBox" Grid.Column="3" Width="173" MinHeight="28" Padding="8,2"
+                                          SelectedIndex="0" AutomationProperties.Name="{local:Loc '应用目标'}"
+                                          DropDownOpened="ApplyTargetBox_DropDownOpened"
+                                          SelectionChanged="ApplyTargetBox_SelectionChanged">
+                                    <ComboBoxItem Content="Codex" />
+                                    <ComboBoxItem x:Name="HarnessTargetItem" Content="DeepSeek Harness" IsEnabled="False"
+                                                  ToolTipService.ShowOnDisabled="True" />
+                                </ComboBox>
                             </Grid>
-                            <Grid Grid.Row="1" Margin="0,3,0,0" MinWidth="0">
+                            <Grid x:Name="CodexTargetRow" Grid.Row="1" Margin="0,3,0,0" MinWidth="0">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
@@ -790,7 +813,7 @@
                                         Click="CancelRuntimeActionButton_Click" />
                             </WrapPanel>
                         </Grid>
-                        <Grid Grid.Row="1" Margin="0,3,0,0">
+                        <Grid x:Name="CodexStatusRow" Grid.Row="1" Margin="0,3,0,0">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="8" />
                                 <ColumnDefinition Width="Auto" />
@@ -808,6 +831,15 @@
                                        TextWrapping="Wrap" VerticalAlignment="Center"
                                        ToolTip="{local:Loc '选择皮肤并选择 Codex 窗口，或在没有实例时启动调试版。'}" />
                         </Grid>
+                        <DockPanel x:Name="HarnessStatusRow" Grid.Row="1" Margin="0,6,0,0" Visibility="Collapsed">
+                            <Ellipse x:Name="HarnessStatusIndicator" Width="8" Height="8" VerticalAlignment="Center" />
+                            <TextBlock x:Name="HarnessStatusText" FontSize="13" FontWeight="SemiBold"
+                                       Margin="7,0,10,0" VerticalAlignment="Center" />
+                            <TextBlock x:Name="HarnessStatusMessage" FontSize="13" Foreground="{DynamicResource SecondaryText}"
+                                       TextWrapping="Wrap" VerticalAlignment="Center" MaxHeight="56"
+                                       TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
+                                       AutomationProperties.LiveSetting="Polite" />
+                        </DockPanel>
                         <Expander x:Name="AdvancedSettingsExpander" Grid.Row="2" Header="{local:Loc '高级设置'}"
                                   IsExpanded="False" Margin="0,3,0,0">
                             <WrapPanel Margin="0,7,0,2" VerticalAlignment="Center">

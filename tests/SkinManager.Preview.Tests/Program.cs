@@ -217,7 +217,12 @@ internal static class Program
         {
             try
             {
-                if (args is ["--support-site-only"])
+                if (args is ["--extensions-only"])
+                {
+                    _cleanupRoot = Directory.CreateTempSubdirectory("SkinManagerExtensions").FullName;
+                    await ExtensionMarketChecks.RunAsync(_cleanupRoot);
+                }
+                else if (args is ["--support-site-only"])
                 {
                     _cleanupRoot = Directory.CreateTempSubdirectory("SkinManagerSupport").FullName;
                     await CheckSupportSiteAsync(_cleanupRoot);
@@ -655,8 +660,8 @@ internal static class Program
     {
         var appAssembly = typeof(MainWindow).Assembly;
         var version = UpdateCoordinator.ReadCurrentVersion(appAssembly);
-        Check(version == new Version(3, 2, 1) && UpdateCoordinator.ReadCurrentVersionTag(appAssembly) == "3.2.1",
-            "更新比较读取正式版本 3.2.1");
+        Check(version == new Version(3, 3, 0) && UpdateCoordinator.ReadCurrentVersionTag(appAssembly) == "3.3.0",
+            "更新比较读取正式版本 3.3.0");
         var reviewRoot = Path.Combine(Path.GetTempPath(), "SkinManagerPreviewReview", Guid.NewGuid().ToString("N"));
         _cleanupRoot = reviewRoot;
         Directory.CreateDirectory(reviewRoot);

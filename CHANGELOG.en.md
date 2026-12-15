@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.3.0 · 2026-12-15
+
+- Open Extensions to install, update or remove the DeepSeek Harness desktop extension. The initial package ships with SkinManager. You can check for extension updates separately.
+- Choose a target. Codex and DeepSeek Harness share one library, with separate skin, appearance and transparency controls. Existing Skin V1 and V2 packages work without conversion.
+- Launch Harness once to initialize its desktop profile. Quit Harness from the system tray when installing, updating or removing the extension. SkinManager continues after Harness exits. Skins apply to the main workspace. The sign-in window keeps its native appearance.
+
 ## 3.2.1 · 2026-12-15
 
 - Fixed an issue that kept memory use high in both SkinManager and its background agent after applying a video skin or a large background image. The fix also applies when SkinManager restores your last skin at startup.

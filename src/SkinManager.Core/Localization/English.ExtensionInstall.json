@@ -1,0 +1,17 @@
+{
+  "GitHub 暂时限制了拓展检查，请稍后重试。": "GitHub is temporarily limiting update checks. Try again later.",
+  "找不到内置的 Harness 拓展，请重新安装 SkinManager。": "The bundled Harness extension is missing. Reinstall SkinManager.",
+  "Harness 拓展包与发布信息不符或与当前版本不兼容，已停止安装。": "The Harness package does not match its release or is incompatible with this version. Installation stopped.",
+  "已安装的 Harness 拓展清单无效。": "The installed Harness extension has an invalid manifest.",
+  "安装文件在验证后发生了变化，请重新安装拓展。": "The package changed after verification. Install the extension again.",
+  "Harness 仍列出了该拓展，卸载未完成。": "Harness still lists this extension. Removal did not finish.",
+  "当前 Harness 拓展版本较新，已取消降级。": "A newer Harness extension is already installed. The downgrade was cancelled.",
+  "Harness 的版本或拓展状态已变化，请刷新后重试。": "The Harness version or extension status changed. Refresh and try again.",
+  "Harness 的拓展版本或启用状态与预期不符，请检查插件管理器。": "The Harness extension version or enabled state differs from the expected result. Check Plugin Manager.",
+  "未检测到兼容的 DeepSeek Harness 桌面版及内置命令行。": "A compatible DeepSeek Harness desktop app with its bundled CLI was not found.",
+  "请先启动一次 DeepSeek Harness 来初始化桌面配置。": "Open DeepSeek Harness once to initialize its desktop profile.",
+  "请完全退出 DeepSeek Harness 后再操作拓展。": "Quit DeepSeek Harness before changing its extensions.",
+  "Harness 插件命令失败（退出码 {0}），请检查桌面配置与插件管理器。": "The Harness plugin command failed with exit code {0}. Check the desktop profile and Plugin Manager.",
+  "DeepSeek Harness 的应用签名未通过 Windows 验证。": "Windows could not verify the DeepSeek Harness application signature.",
+  "DeepSeek Harness 的应用发布者不匹配。": "The DeepSeek Harness application has an unexpected publisher."
+}

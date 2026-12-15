@@ -22,6 +22,7 @@ internal static class Program
         await RunAsync("up-to-date skips unavailable package metadata", UpToDateSkipsAssetAsync);
         await RunAsync("drafts and prereleases are skipped", DraftsAndPrereleasesAreSkippedAsync);
         await RunAsync("stable channel uses latest and excludes prereleases", StableChannelIsUnchangedAsync);
+        await RunAsync("Harness releases do not mask application updates on either channel", HarnessReleasesShareRepositoryAsync);
         await RunAsync("opt-in channel selects highest mixed release version", PrereleaseChannelSelectsHighestAsync);
         await RunAsync("prerelease tags use semantic numeric ordering", PrereleaseVersionOrderingAsync);
         await RunAsync("prerelease channel rejects missing metadata and empty lists", PrereleaseChannelRequiresPublishedMetadataAsync);
@@ -94,6 +95,7 @@ internal static class Program
         Equal(UpdateCheckState.Available, result.State);
         Equal(new Version(2, 3, 0), result.Release!.Version);
         Equal("v2.3.0", result.Release.Tag);
+        Equal(1, handler.RequestCount);
         Equal("sha256:" + Digest(payload), "sha256:" + result.Release.Sha256);
         Equal(payload.LongLength, result.Release.Size);
         Equal("https://api.github.com/repos/Nortea575/SkinManager/releases/latest", seenRequest!.RequestUri!.ToString());
@@ -171,7 +173,40 @@ internal static class Program
             .CheckAsync(new UpdateCheckRequest(new Version(1, 1, 2), IncludePrereleases: false));
 
         Equal(UpdateCheckState.NotPublished, result.State);
+        Equal(1, handler.RequestCount);
         Equal("https://api.github.com/repos/Nortea575/SkinManager/releases/latest", seenRequest!.RequestUri!.ToString());
+    }
+
+    private static async Task HarnessReleasesShareRepositoryAsync()
+    {
+        using var temp = new TempDirectory();
+        const string releases = "https://api.github.com/repos/Nortea575/SkinManager/releases";
+        const string extensionTag = "harness-v999.0.0";
+        var archive = new { name = "ancimen-skinmanager-harness-999.0.0.tgz" };
+        var mixed = ReleasesJson(
+            Release(extensionTag, archive),
+            Release("harness-v1000.0.0-beta.1", archive, prerelease: true),
+            Release("v3.3.1", Asset("v3.3.1", [1])),
+            Release("v3.4.0-beta.1", Asset("v3.4.0-beta.1", [2]), prerelease: true),
+            Release("v3.5.0", Asset("v3.5.0", [3]), draft: true),
+            Release("v3.3.0", Asset("v3.3.0", [4])));
+        foreach (var includePrereleases in new[] { false, true })
+        {
+            var handler = new FakeHandler((request, _) => Task.FromResult(JsonResponse(request.RequestUri!.AbsoluteUri switch
+            {
+                releases + "/latest" => ReleaseJson(extensionTag, [archive]),
+                releases + "?per_page=100&page=1" => mixed,
+                _ => throw new InvalidOperationException($"Unexpected request {request.RequestUri}")
+            }, request)));
+            using var http = new HttpClient(handler);
+            var result = await new GitHubUpdateClient(http, temp.Path)
+                .CheckAsync(new UpdateCheckRequest(new Version(3, 3, 0), includePrereleases));
+
+            Equal(UpdateCheckState.Available, result.State);
+            Equal(includePrereleases ? "v3.4.0-beta.1" : "v3.3.1", result.Release!.Tag);
+            Equal(includePrereleases, result.Release.IsPrerelease);
+            Equal(includePrereleases ? 1 : 2, handler.RequestCount);
+        }
     }
 
     private static async Task PrereleaseChannelSelectsHighestAsync()

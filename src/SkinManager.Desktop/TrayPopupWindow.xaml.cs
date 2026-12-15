@@ -26,7 +26,8 @@ public partial class TrayPopupWindow : Window
         Func<SkinAppearance, Task> setAppearance,
         Action restore,
         VideoSound sound,
-        Func<VideoSound, Task<string?>> setSound)
+        Func<VideoSound, Task<string?>> setSound,
+        bool harness = false)
     {
         _getAppearance = getAppearance;
         _setAppearance = setAppearance;
@@ -34,6 +35,11 @@ public partial class TrayPopupWindow : Window
         _setSound = setSound;
         _sound = sound;
         InitializeComponent();
+        if (harness)
+        {
+            HarnessLabel.Visibility = Visibility.Visible;
+            SoundPanel.ToolTip = AppLocalization.Get("DeepSeek Harness 皮肤音量");
+        }
         RefreshAppearance();
         VolumeSlider.Value = sound.Volume;
         RefreshSound();

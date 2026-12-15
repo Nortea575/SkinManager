@@ -135,7 +135,7 @@
                                                TextWrapping="Wrap"
                                                MaxWidth="440" />
                                 </CheckBox>
-                                <TextBlock Text="{local:Loc '仅随 Windows 登录启动时执行；已打开普通版时会询问是否切换。'}"
+                                <TextBlock Text="{local:Loc '此选项仅使用 Codex 的上次选择。Windows 登录时若已打开普通版 Codex，会询问是否切换。'}"
                                            FontSize="12" Foreground="{DynamicResource SecondaryText}"
                                            TextWrapping="Wrap" Margin="48,5,0,0" />
                                 <TextBlock x:Name="StartupPreferencesStatusText" Text="{local:Loc '正在读取开机启动设置…'}"

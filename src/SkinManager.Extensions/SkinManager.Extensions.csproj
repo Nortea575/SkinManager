@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\SkinManager.Core\SkinManager.Core.csproj" />
+    <InternalsVisibleTo Include="SkinManager.Extensions.Tests" />
+    <InternalsVisibleTo Include="SkinManager.Preview.Tests" />
+    <HarnessSource Include="..\SkinManager.Harness\*;..\..\build\Build-Harness.ps1" />
+  </ItemGroup>
+  <Target Name="PackHarness" Inputs="@(HarnessSource)" Outputs="$(IntermediateOutputPath)Harness.tgz">
+    <Exec Command="pwsh.exe -NoProfile -File &quot;$(MSBuildProjectDirectory)\..\..\build\Build-Harness.ps1&quot; -OutputPath &quot;$(IntermediateOutputPath)Harness.tgz&quot;" />
+  </Target>
+  <Target Name="IncludeHarness" BeforeTargets="AssignTargetPaths" DependsOnTargets="PackHarness" Condition="'$(DesignTimeBuild)' != 'true'">
+    <ItemGroup>
+      <EmbeddedResource Include="$(IntermediateOutputPath)Harness.tgz" LogicalName="SkinManager.Extensions.Harness.tgz" />
+    </ItemGroup>
+  </Target>
+</Project>

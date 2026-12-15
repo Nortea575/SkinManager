@@ -305,7 +305,7 @@ internal static class DesktopShellChecks
     private static string ReadCardId(object card) =>
         ((SkinCatalogEntry)card.GetType().GetProperty("Entry")!.GetValue(card)!).Id;
 
-    private static SkinPackage ReadV2Fixture(string name, bool singleLight = false)
+    internal static SkinPackage ReadV2Fixture(string name, bool singleLight = false)
     {
         using var resource = typeof(DesktopShellChecks).Assembly
             .GetManifestResourceStream($"SkinManager.Preview.Tests.Resources.{name}.zip")!;

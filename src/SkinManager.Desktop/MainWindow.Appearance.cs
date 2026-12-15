@@ -29,7 +29,7 @@ public partial class MainWindow
             _appearanceSkinId = package.Id;
             try
             {
-                _skinAppearance = _startupPreferencesService.ReadSkinAppearance(package.Id);
+                _skinAppearance = _startupPreferencesService.ReadSkinAppearance(package.Id, _useHarness);
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
             {
@@ -117,18 +117,25 @@ public partial class MainWindow
 
         try
         {
-            _startupPreferencesService.SetSkinAppearance(package.Id, appearance);
+            _startupPreferencesService.SetSkinAppearance(package.Id, appearance, _useHarness);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
         {
-            SetRuntimeError(exception.Message, AppLocalization.Get("无法保存皮肤外观选择。"));
+            if (_useHarness)
+                ShowHarnessError(exception.Message);
+            else
+                SetRuntimeError(exception.Message, AppLocalization.Get("无法保存皮肤外观选择。"));
             UpdateSkinAppearanceControls();
             return;
         }
 
         _skinAppearance = appearance;
         UpdateSkinAppearanceControls();
-        if (_lastRuntimeStatus is { State: RuntimeStatusState.Connected } applied &&
+        if (_useHarness)
+        {
+            await ApplyHarnessAsync(restore: false, appearanceOnly: true);
+        }
+        else if (_lastRuntimeStatus is { State: RuntimeStatusState.Connected } applied &&
             string.Equals(applied.SkinId, package.Id, StringComparison.OrdinalIgnoreCase))
         {
             await ApplySelectedSkinAsync(fromAutostart: false, appearanceTarget: applied);

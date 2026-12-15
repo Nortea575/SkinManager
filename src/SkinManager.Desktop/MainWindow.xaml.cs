@@ -15,6 +15,7 @@ using System.Windows.Threading;
 using Microsoft.Web.WebView2.Wpf;
 using Microsoft.Win32;
 using SkinManager.Core;
+using SkinManager.Extensions;
 using SkinManager.Market;
 using SkinManager.Rendering;
 using SkinManager.Runtime;
@@ -134,7 +135,9 @@ public partial class MainWindow : Window
         Func<CodexInstance, CancellationToken, Task<bool>>? confirmDebugModeSwitch = null,
         Func<IMarketAccountAuthProvider>? marketAccountAuthProviderFactory = null,
         IStartupPreferencesService? startupPreferencesService = null,
-        bool launchedByAutostart = false)
+        bool launchedByAutostart = false,
+        HarnessInstallation? harnessInstallation = null,
+        HarnessBridge? harnessBridge = null)
     {
         _store = store;
         _skinOrderStore = new SkinOrderStore(Path.Combine(store.DataDirectory, ".skin-order.json"));
@@ -151,6 +154,8 @@ public partial class MainWindow : Window
             progress: QueueRuntimeProgress,
             confirmDebugModeSwitch: confirmDebugModeSwitch ?? ConfirmDebugModeSwitchAsync);
         _launchedByAutostart = launchedByAutostart;
+        _harnessInstallation = harnessInstallation ?? new HarnessInstallation();
+        _harnessBridge = harnessBridge ?? new HarnessBridge();
         _confirmInstanceClose = confirmInstanceClose;
         _confirmInstanceForceClose = confirmInstanceForceClose;
         _runtimeStatusReader = runtimeStatusReader;
@@ -252,8 +257,13 @@ public partial class MainWindow : Window
         UpdateRuntimeControls();
     }
 
-    private async void ApplyRuntimeButton_Click(object sender, RoutedEventArgs e) =>
-        await ApplySelectedSkinAsync(fromAutostart: false);
+    private async void ApplyRuntimeButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_useHarness)
+            await ApplyHarnessAsync(restore: false);
+        else
+            await ApplySelectedSkinAsync(fromAutostart: false);
+    }
 
     private async Task ApplySelectedSkinAsync(bool fromAutostart, RuntimeStatus? appearanceTarget = null)
     {
@@ -428,7 +438,7 @@ public partial class MainWindow : Window
 
     private async void LaunchDebugButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_runtimeOperationInProgress || !TryReadRuntimePort(out var port))
+        if (_useHarness || _runtimeOperationInProgress || !TryReadRuntimePort(out var port))
         {
             return;
         }
@@ -450,6 +460,12 @@ public partial class MainWindow : Window
 
     private async void RemoveRuntimeButton_Click(object sender, RoutedEventArgs e)
     {
+        if (_useHarness)
+        {
+            await ApplyHarnessAsync(restore: true);
+            return;
+        }
+
         if (_runtimeOperationInProgress)
         {
             return;
@@ -487,7 +503,7 @@ public partial class MainWindow : Window
         var sequence = Volatile.Read(ref _runtimeStatusSequence);
         _ = Dispatcher.InvokeAsync(() =>
         {
-            if (!_windowClosed && sequence == Volatile.Read(ref _runtimeStatusSequence))
+            if (!_windowClosed && !_useHarness && sequence == Volatile.Read(ref _runtimeStatusSequence))
             {
                 DisplayRuntimeStatus(status, preserveRuntimeResult: true);
             }
@@ -559,7 +575,7 @@ public partial class MainWindow : Window
 
     private async void SelectRuntimeTargetButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_runtimeOperationInProgress || _isBusy || _isEditing || _codexInstanceService is not { } instanceService)
+        if (_useHarness || _runtimeOperationInProgress || _isBusy || _isEditing || _codexInstanceService is not { } instanceService)
         {
             return;
         }
@@ -717,7 +733,7 @@ public partial class MainWindow : Window
             UpdateListEmptyState();
             UpdateSortStatus();
             SkinList.Items.Refresh();
-            PreviewHeading.Text = AppLocalization.Get(_isEditing ? "草稿预览" : "预览");
+            UpdatePreviewHeading();
             PreviewPowerButton.Content = AppLocalization.Get(_previewClosed ? "打开预览" : "关闭预览");
             PreviewPowerButton.ToolTip = AppLocalization.Get(_previewClosed ? "重新打开本地离线预览" : "释放本地预览浏览器内存");
             UpdatePreviewBaseLabels(_basePackage.IsValueCreated ? _basePackage.Value.SourceVersion : App.PreviewBaseVersion);
@@ -728,7 +744,11 @@ public partial class MainWindow : Window
             if (_previewStatusSource is not null)
                 SetPreviewStatus(_previewStatusSource, _previewStatusPersistent);
 
-            if (_lastRuntimeStatus is { } status)
+            if (_useHarness)
+            {
+                RefreshHarnessStatus();
+            }
+            else if (_lastRuntimeStatus is { } status)
             {
                 DisplayRuntimeStatus(status,
                     preserveRuntimeResult: status.State == RuntimeStatusState.Error,
@@ -927,7 +947,7 @@ public partial class MainWindow : Window
 
     private async void LocateConnectedWindowButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_runtimeOperationInProgress || _isBusy || _codexInstanceService is not { } instanceService ||
+        if (_useHarness || _runtimeOperationInProgress || _isBusy || _codexInstanceService is not { } instanceService ||
             _lastRuntimeStatus?.ConnectedInstance is not { } connectedIdentity)
         {
             return;
@@ -990,7 +1010,7 @@ public partial class MainWindow : Window
         if (_runtimeOperationInProgress != inProgress)
         {
             Interlocked.Increment(ref _runtimeStatusSequence);
-            if (inProgress)
+            if (inProgress && !_useHarness)
             {
                 _protectedRuntimeResultMessage = null;
             }
@@ -1018,30 +1038,32 @@ public partial class MainWindow : Window
             return;
         }
 
-        RuntimePortInput.IsEnabled = !_runtimeOperationInProgress;
-        TopSupportButton.IsEnabled = MarketEntryButton.IsEnabled = !_runtimeOperationInProgress && !_isBusy && !_isEditing;
+        RuntimePortInput.IsEnabled = !_useHarness && !_runtimeOperationInProgress;
+        var ready = !_runtimeOperationInProgress && !_isBusy && !_isEditing;
+        TopSupportButton.IsEnabled = MarketEntryButton.IsEnabled = ready;
+        ApplyTargetBox.IsEnabled = ExtensionMarketButton.IsEnabled = ready;
         WallpaperEntryButton.IsEnabled = ImportWallpaperMenuItem.IsEnabled = CompactImportWallpaperMenuItem.IsEnabled =
             !_runtimeOperationInProgress && !_isBusy && !_isEditing && _sources is not null;
-        LaunchDebugButton.IsEnabled = !_runtimeOperationInProgress && !_isEditing;
-        ApplyRuntimeButton.IsEnabled = !_runtimeOperationInProgress && !_isBusy && !_isEditing && _selectedPackage is not null;
+        LaunchDebugButton.IsEnabled = !_useHarness && !_runtimeOperationInProgress && !_isEditing;
+        ApplyRuntimeButton.IsEnabled = ready && _selectedPackage is not null;
         RemoveRuntimeButton.IsEnabled = !_runtimeOperationInProgress && !_isEditing;
-                SelectRuntimeTargetButton.IsEnabled = !_runtimeOperationInProgress && !_isBusy && !_isEditing && _codexInstanceService is not null;
+        SelectRuntimeTargetButton.IsEnabled = !_useHarness && ready && _codexInstanceService is not null;
         SettingsEntryButton.IsEnabled = !_runtimeOperationInProgress && !_isBusy && !_isEditing;
         TopSettingsButton.IsEnabled = SettingsEntryButton.IsEnabled;
-        LocateConnectedWindowButton.IsEnabled = !_runtimeOperationInProgress && !_isBusy && !_isEditing &&
+        LocateConnectedWindowButton.IsEnabled = !_useHarness && ready &&
             _codexInstanceService is not null && _lastRuntimeStatus?.ConnectedInstance is not null;
         CancelRuntimeActionButton.Visibility = _runtimeOperationInProgress && _runtimeActionCancellable
             ? Visibility.Visible : Visibility.Collapsed;
         CancelRuntimeActionButton.IsEnabled = _runtimeOperationInProgress && _runtimeActionCancellable &&
             _runtimeActionCancellation?.IsCancellationRequested != true;
-        var currentPortMatches = _lastRuntimeStatus is { State: RuntimeStatusState.Connected } connectedStatus &&
+        var currentPortMatches = !_useHarness && _lastRuntimeStatus is { State: RuntimeStatusState.Connected } connectedStatus &&
             TryParseRuntimePort(RuntimePortInput.Text, out var requestedPort) &&
             TryReadRuntimeStatusPort(connectedStatus, out var connectedPort) && requestedPort == connectedPort;
         var hasActiveConnection = currentPortMatches;
         RuntimeSelectedSkinText.Text = _selectedPackage is { } package
             ? package.Name
-            : AppLocalization.Get("尚未选择皮肤；可以先启动调试版 Codex");
-        RuntimePrimaryActionText.Text = AppLocalization.Get(RuntimeConnectionViewState.GetPrimaryActionLabel(
+            : AppLocalization.Get(_useHarness ? "先选择要应用的皮肤" : "尚未选择皮肤；可以先启动调试版 Codex");
+        RuntimePrimaryActionText.Text = AppLocalization.Get(_useHarness ? "应用皮肤" : RuntimeConnectionViewState.GetPrimaryActionLabel(
             hasActiveConnection,
             _selectedConnectionInstance is not null,
             _selectedPackage is not null));
@@ -1153,7 +1175,7 @@ public partial class MainWindow : Window
         TransitionVisibility(RuntimeControlsBorder, Visibility.Collapsed, 135);
         TransitionVisibility(SelectedMetadata, Visibility.Collapsed, 135);
         TransitionVisibility(ColorSection, Visibility.Collapsed, 135);
-        PreviewHeading.Text = AppLocalization.Get("草稿预览");
+        UpdatePreviewHeading();
         PreviewStatus.Text = AppLocalization.Get("正在加载本地草稿…");
         PreviewStatus.Visibility = Visibility.Visible;
         ImportButton.IsEnabled = false;
@@ -1200,7 +1222,7 @@ public partial class MainWindow : Window
             ? Visibility.Visible : Visibility.Collapsed, 145);
         TransitionVisibility(DetailsEmptyState, _selectedPackage is null ? Visibility.Visible : Visibility.Collapsed, 155);
         TransitionVisibility(DetailsScroll, _selectedPackage is null ? Visibility.Collapsed : Visibility.Visible, 145);
-        PreviewHeading.Text = AppLocalization.Get("预览");
+        UpdatePreviewHeading();
         ImportButton.IsEnabled = !_isBusy;
         NewSkinButton.IsEnabled = !_isBusy;
         EditSkinButton.IsEnabled = !_isBusy && _selectedPackage is not null;
@@ -2305,10 +2327,12 @@ public partial class MainWindow : Window
 
     private async void PreviewOptions_ToggleChanged(object sender, RoutedEventArgs e)
     {
+        if (_switchingTarget) return;
         if (ReferenceEquals(sender, PreviewTransparencyFollowCheckBox) &&
             PreviewTransparencyInput is not null && PreviewTransparencyError is not null)
         {
             RestoreTransparencyInput();
+            SaveTargetTransparency();
         }
 
         UpdateTransparencyControls();
@@ -2365,6 +2389,7 @@ public partial class MainWindow : Window
         UpdateTransparencyControls();
         if (changed)
         {
+            SaveTargetTransparency();
             await UpdatePreviewFromOptionsAsync();
         }
     }
@@ -2581,10 +2606,15 @@ public partial class MainWindow : Window
         try
         {
             var preferences = _startupPreferencesService.Read();
+            var restoreHarness = preferences.UseHarness &&
+                !(_launchedByAutostart && preferences.ShouldApplyLastSelectedSkinOnAutostart);
+            PresentTarget(restoreHarness && DetectHarness(), preferences);
+            if (restoreHarness && !_useHarness)
+                _startupStatusMessage = AppLocalization.Get("上次使用的 Harness 拓展暂不可用。当前目标为 Codex，请在拓展市场检查安装状态。");
             _startupAutostartSkinId = preferences.ShouldApplyLastSelectedSkinOnAutostart
                 ? preferences.LastSelectedSkinId
                 : null;
-            var savedSkinId = preferences.LastSelectedSkinId;
+            var savedSkinId = _useHarness ? preferences.HarnessSkinId : preferences.LastSelectedSkinId;
             var catalog = _store.GetCatalog();
             var hasSavedSkin = !string.IsNullOrWhiteSpace(savedSkinId);
             var selectedSkinExists = hasSavedSkin &&
@@ -2647,7 +2677,7 @@ public partial class MainWindow : Window
     {
         try
         {
-            _startupPreferencesService.RecordLastSelectedSkin(skinId);
+            _startupPreferencesService.RecordLastSelectedSkin(skinId, _useHarness);
         }
         catch (Exception exception)
         {
@@ -2657,6 +2687,12 @@ public partial class MainWindow : Window
 
     private void SetStartupStatus(string message)
     {
+        if (_useHarness)
+        {
+            ShowHarnessError(message);
+            return;
+        }
+
         _protectedRuntimeResultMessage = message;
         RuntimeStatusMessage.Text = AppLocalization.Get(message);
         RuntimeStatusMessage.ToolTip = RuntimeStatusMessage.Text;
@@ -2707,6 +2743,12 @@ public partial class MainWindow : Window
     {
         if (_windowClosed || !_readRuntimeStatusOnLoad || _runtimeStatusRefreshInProgress || _runtimeOperationInProgress)
         {
+            return;
+        }
+
+        if (_useHarness)
+        {
+            RefreshHarnessStatus();
             return;
         }
 
@@ -2782,7 +2824,7 @@ public partial class MainWindow : Window
 
     private async void RuntimeStatusRefreshTimer_Tick(object? sender, EventArgs e)
     {
-        if (_lastRuntimeStatus?.State is RuntimeStatusState.Connected or RuntimeStatusState.Applying)
+        if (_useHarness || _lastRuntimeStatus?.State is RuntimeStatusState.Connected or RuntimeStatusState.Applying)
             await RefreshRuntimeStatusAsync(checkTarget: false);
     }
 
@@ -3057,15 +3099,20 @@ public partial class MainWindow : Window
                     var resolvedMissingSkin = _isMissingStartupSkin;
                     _isMissingStartupSkin = false;
                     _startupStatusMessage = null;
-                    if (resolvedMissingSkin)
+                    if (resolvedMissingSkin && !_useHarness)
                     {
                         _protectedRuntimeResultMessage = null;
                     }
 
                     try
                     {
-                        _startupPreferencesService.RecordLastSelectedSkin(card.Entry.Id);
-                        if (resolvedMissingSkin)
+                        _startupPreferencesService.RecordLastSelectedSkin(card.Entry.Id, _useHarness);
+                        if (resolvedMissingSkin && _useHarness)
+                        {
+                            _harnessError = false;
+                            RefreshHarnessStatus();
+                        }
+                        else if (resolvedMissingSkin)
                         {
                             RuntimeStatusMessage.Text = AppLocalization.Format("已选择皮肤“{0}”；上次选择已更新。", card.Entry.Name);
                             RuntimeStatusMessage.ToolTip = RuntimeStatusMessage.Text;
@@ -3148,7 +3195,7 @@ public partial class MainWindow : Window
         {
             try
             {
-                _startupPreferencesService.RecordLastSelectedSkin(selection.Entry.Id);
+                _startupPreferencesService.RecordLastSelectedSkin(selection.Entry.Id, _useHarness);
             }
             catch (Exception exception)
             {
@@ -3273,7 +3320,7 @@ public partial class MainWindow : Window
         ShowSkinDetails(package);
         SelectedAppearance.Text = AppLocalization.Format("适用外观：{0} · 包格式：v{1}",
             PackageAppearanceLabel(package), package.Definition.FormatVersion);
-        PreviewHeading.Text = AppLocalization.Get(_isEditing ? "草稿预览" : "预览");
+        UpdatePreviewHeading();
         UpdateOriginalButton();
         if (_previewNeedsRefresh)
             SelectedImageDimensions.Text = AppLocalization.Get("正在解析背景…");
