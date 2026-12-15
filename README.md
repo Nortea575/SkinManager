@@ -17,7 +17,7 @@
 
 SkinManager 可以为 Codex 和 DeepSeek Harness 更换背景、颜色与透明度。你可以从皮肤市场下载现成主题，也可以用图片、视频或纯色背景制作自己的皮肤。
 
-**3.3.2** 支持在同一个皮肤库切换 Codex 和 DeepSeek Harness 预览。选中皮肤后，点击「皮肤信息」中的色块就能实时查看配色变化。[使用 DeepSeek Harness 拓展](#deepseek-harness) · [更新日志](CHANGELOG.md)
+**3.3.3** 改进了 DeepSeek Harness 拓展的安装和更新。遇到文件占用、依赖缓存缺失等问题时，拓展市场会提示具体原因和处理方法。[使用 DeepSeek Harness 拓展](#deepseek-harness) · [更新日志](CHANGELOG.md)
 
 ## 效果展示
 
@@ -114,7 +114,7 @@ SkinManager 可导入 Skin v1 和 v2 皮肤，并在市场中显示每款作品�
 3. 选择 DeepSeek Harness 作为应用目标，选中皮肤，在「预览选项」切换首页和对话。确认效果后点击「应用皮肤」。若工作区尚未打开，下次启动后会自动同步。切换到 Codex 可单独设置其外观。
 4. 要撤销换肤，先选中对应的应用目标，再恢复原生外观。要更新或移除插件，请回到「拓展市场」并完全退出 Harness。
 
-**已安装拓展 1.0.0 的用户**请从系统托盘退出 Harness，在「拓展市场」点击「更新拓展」。SkinManager 3.3.2 内置拓展 1.1.0，更新后预览会自动切换。旧拓展仍可换肤，预览区会显示 Codex 示意图和更新提示。
+**已安装拓展 1.0.0 的用户**请从系统托盘退出 Harness，在「拓展市场」点击「更新拓展」。SkinManager 3.3.3 内置拓展 1.1.0，更新后预览会自动切换。已有 1.1.0 的用户只需更新 SkinManager。
 
 ![SkinManager 中的 DeepSeek Harness 深色首页预览与配色面板](docs/images/harness-preview.png)
 
@@ -127,6 +127,8 @@ SkinManager 可导入 Skin v1 和 v2 皮肤，并在市场中显示每款作品�
 使用视频皮肤时，先选中 Harness 目标，在 SkinManager 托盘中取消静音并调节音量，再点击 Harness 工作区。视频声音和独立配乐只在窗口处于前台且获得焦点时播放。工作区的弹窗使用不透明底色，便于阅读。
 
 首次安装默认使用随软件提供的适配器和 Harness 内置命令，无需另装 Node.js。检查更新会访问 GitHub Releases。插件作为本地代码在 Harness 内运行，请使用可信来源的程序和拓展。
+
+如果安装或更新遇到文件临时占用，SkinManager 会在桌面配置未变化时自动重试一次。若已有插件缺少离线依赖缓存，你可以允许 Harness 从已配置的软件源补齐依赖并重试，也可以拒绝联网。若提示已有插件的本地链接失效，请先恢复该插件所在的目录，再在 Harness 的插件管理器中检查启用状态。
 
 ## 快速开始
 

@@ -71,6 +71,9 @@ internal static class InstallationTests
             {
                 cliCalls++;
                 Check(start.FileName == exe && !start.UseShellExecute && start.CreateNoWindow, "Only the desktop runtime");
+                Check(start.RedirectStandardOutput && start.RedirectStandardError &&
+                    start.StandardOutputEncoding == Encoding.UTF8 && start.StandardErrorEncoding == Encoding.UTF8,
+                    "Both CLI diagnostic streams use UTF-8");
                 Check(start.WorkingDirectory == home && start.Environment["DSH_HOME"] == home &&
                     start.Environment["ELECTRON_RUN_AS_NODE"] == "1", "Explicit desktop environment");
                 Check(start.ArgumentList.Take(5).SequenceEqual(new[]
@@ -169,6 +172,7 @@ internal static class InstallationTests
             SetState("1.0.0", true);
             await manager.UninstallAsync(default);
             Check(manager.Inspect() is { InstalledVersion: null, Enabled: false }, "Removal also works without SkinManager's archive cache");
+            await TestRecoveryAsync(home, exe, http, update!, SetState);
             await TestReleasesAsync();
             Console.WriteLine("Harness extension installation and release checks passed.");
         }
@@ -176,6 +180,119 @@ internal static class InstallationTests
         {
             await DeleteTestRootAsync(root);
         }
+    }
+
+    private static async Task TestRecoveryAsync(string home, string exe, HttpClient http, ExtensionRelease update,
+        Action<string?, bool> setState)
+    {
+        var profile = Path.Combine(home, "profiles", "desktop");
+        var lockfile = Path.Combine(profile, "pnpm-lock.yaml");
+        var cache = Path.Combine(home, "skinmanager-packages");
+        var bundled = Path.Combine(cache, ExtensionRelease.FileName(HarnessInstallation.BundledVersion));
+        var upgraded = Path.Combine(cache, ExtensionRelease.FileName(update.Version));
+        var busy = HarnessCliException.Create(1, "", "Error: EBUSY: resource busy or locked, open");
+        var missing = HarnessCliException.Create(1, "[ERR_PNPM_NO_OFFLINE_META] Failed to resolve plugin in package mirror", "");
+        var running = false;
+        var attempts = new List<string>();
+        Action<int> execute = attempt =>
+        {
+            if (attempt == 1) throw busy;
+            setState(HarnessInstallation.BundledVersion, true);
+        };
+        var manager = new HarnessInstallation(home, () => (exe, "0.3.0-rc.2", running), start =>
+        {
+            var args = start.ArgumentList;
+            if (args[5] == "add")
+            {
+                Check(args.Count == 9 && args[8] == "--ignore-scripts", "Retries always block package scripts");
+                attempts.Add(args[7]);
+            }
+            else attempts.Add(args[5]);
+            execute(attempts.Count);
+            return Task.CompletedTask;
+        }, http);
+
+        await manager.InstallAsync(null, null, default);
+        Check(attempts is ["--offline", "--offline"] && manager.Inspect().Enabled, "Busy install retries once offline");
+
+        attempts.Clear();
+        execute = _ => throw busy;
+        await Fails<HarnessCliException>(() => manager.UninstallAsync(default));
+        Check(attempts is ["remove"] && File.Exists(bundled), "Uninstall does not retry");
+
+        var prompts = 0;
+        Task<bool> Accept() { prompts++; return Task.FromResult(true); }
+        attempts.Clear();
+        execute = attempt => throw (attempt == 1 ? busy : missing);
+        var second = await Fails<HarnessCliException>(() => manager.InstallAsync(update, null, default, Accept));
+        Check(attempts is ["--offline", "--offline"] && prompts == 0 && second == missing, "No third attempt on a different error");
+        Check(File.Exists(bundled) && !File.Exists(upgraded), "Failed update retains only the old package");
+
+        attempts.Clear();
+        execute = _ => throw missing;
+        await Fails<HarnessCliException>(() => manager.InstallAsync(update, null, default));
+        var denied = await Fails<HarnessCliException>(() => manager.InstallAsync(update, null, default, () => Task.FromResult(false)));
+        Check(attempts is ["--offline", "--offline"] && denied == missing, "Missing or negative consent stays offline");
+
+        attempts.Clear();
+        execute = _ => { File.WriteAllText(lockfile, "changed"); throw missing; };
+        await Fails<HarnessCliException>(() => manager.InstallAsync(update, null, default, Accept));
+        Check(attempts.Count == 1 && prompts == 0, "Changed lockfile prevents even asking for download");
+
+        attempts.Clear();
+        execute = _ => throw missing;
+        await Fails<HarnessCliException>(() => manager.InstallAsync(update, null, default, () =>
+        {
+            File.AppendAllText(Path.Combine(profile, "package.json"), " ");
+            return Accept();
+        }));
+        Check(attempts.Count == 1 && prompts == 1, "Profile change during confirmation stops retry");
+
+        attempts.Clear();
+        await Fails<HarnessCliException>(() => manager.InstallAsync(update, null, default, () =>
+        {
+            running = true;
+            return Accept();
+        }));
+        running = false;
+        Check(attempts.Count == 1 && prompts == 2, "Client restart during confirmation stops retry");
+
+        attempts.Clear();
+        using var cancel = new CancellationTokenSource();
+        await Fails<OperationCanceledException>(() => manager.InstallAsync(update, null, cancel.Token, () =>
+        {
+            cancel.Cancel();
+            return Accept();
+        }));
+        Check(attempts.Count == 1 && !File.Exists(upgraded), "Cancelled confirmation does not start another CLI");
+
+        attempts.Clear();
+        execute = _ => { File.WriteAllText(lockfile, "file:" + upgraded); throw missing; };
+        var partial = await Fails<InvalidOperationException>(() => manager.InstallAsync(update, null, default, Accept));
+        Check(partial.InnerException == missing && attempts.Count == 1 && File.Exists(upgraded) && File.Exists(bundled),
+            "Keep both archives after pnpm has recorded a dependency");
+        File.Delete(lockfile);
+        execute = _ => throw missing;
+        await Fails<HarnessCliException>(() => manager.InstallAsync(update, null, default));
+        Check(File.Exists(upgraded), "Never delete an already cached archive on failure");
+
+        attempts.Clear();
+        File.Delete(upgraded);
+        execute = _ => { setState(update.Version, false); throw busy; };
+        partial = await Fails<InvalidOperationException>(() => manager.InstallAsync(update, null, default));
+        Check(partial.InnerException == busy && attempts.Count == 1 && File.Exists(upgraded) && File.Exists(bundled),
+            "A partially installed package cannot be retried or discarded");
+        setState(HarnessInstallation.BundledVersion, true);
+
+        attempts.Clear();
+        execute = attempt =>
+        {
+            if (attempt == 1) throw missing;
+            setState(update.Version, true);
+        };
+        await manager.InstallAsync(update, null, default, Accept);
+        Check(attempts is ["--offline", "--prefer-offline"] && prompts == 4 && manager.Inspect().Enabled &&
+            !File.Exists(bundled) && File.Exists(upgraded), "Only consent permits the single cache download retry");
     }
 
     internal static async Task<string[]> SettledFilesAsync(string path)
@@ -292,10 +409,10 @@ internal static class InstallationTests
         if (!value) throw new InvalidOperationException(message);
     }
 
-    private static async Task Fails<TException>(Func<Task> action) where TException : Exception
+    private static async Task<TException> Fails<TException>(Func<Task> action) where TException : Exception
     {
         try { await action(); }
-        catch (TException) { return; }
+        catch (TException error) { return error; }
         throw new Exception($"Expected {typeof(TException).Name}");
     }
 }

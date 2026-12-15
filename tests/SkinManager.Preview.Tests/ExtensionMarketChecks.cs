@@ -39,6 +39,7 @@ internal static class ExtensionMarketChecks
         var found = false;
         var clientVersion = "0.3.0-rc.2";
         var commands = 0;
+        var cacheMissing = false;
         var cli = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var uninstall = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releases = new FakeReleases();
@@ -56,6 +57,11 @@ internal static class ExtensionMarketChecks
                 }
                 Require(!running && start.ArgumentList.Contains("add"), "安装只在模拟的 Harness 完全退出后进行");
                 commands++;
+                if (cacheMissing && start.ArgumentList.Contains("--offline"))
+                    throw HarnessCliException.Create(1, "[ERR_PNPM_NO_OFFLINE_META] Failed to resolve example-plugin in package mirror", "");
+                if (cacheMissing)
+                    Require(start.ArgumentList.Contains("--prefer-offline") && start.ArgumentList.Contains("--ignore-scripts"),
+                        "允许联网后仍优先使用本地缓存，禁用安装脚本");
                 File.WriteAllText(manifest, """{"dsh":{"profile":{"bundles":["@ancimen/skinmanager-harness"]}}}""");
                 File.WriteAllText(Path.Combine(packages, "package.json"),
                     JsonSerializer.Serialize(new { name = HarnessInstallation.PackageName, version = HarnessInstallation.BundledVersion }));
@@ -361,9 +367,42 @@ internal static class ExtensionMarketChecks
                 File.ReadAllText(keep) == "keep" && store.GetCatalog().Count == 2 && removal.InstallButton.IsVisible &&
                 !removal.InstallProgress.IsVisible && removal.ResultText.Text.StartsWith("已卸载"),
                 "卸载后清理拓展配置，保留无关文件和皮肤库");
+
+            cacheMissing = true;
+            var before = commands;
+            var decline = Program.ClickDialogButtonWhenVisibleAsync("联网补齐依赖", 2);
+            await removal.RunAsync(ExtensionMarketWindow.Operation.Install);
+            await decline;
+            Require(commands == before + 1 && removal.ResultText.IsVisible && removal.ResultText.Text.Contains("ERR_PNPM_NO_OFFLINE_META") &&
+                !removal.InstallProgress.IsVisible && removal.InstallButton.IsVisible && removal.InstallButton.IsEnabled,
+                "取消联网后显示离线缓存错误，允许重新安装且不重试");
+
+            cli = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var accept = Program.ClickDialogButtonWhenVisibleAsync("联网补齐依赖", 1);
+            var retry = removal.RunAsync(ExtensionMarketWindow.Operation.Install);
+            await accept;
+            await WaitUntilAsync(() => commands == before + 3);
+            Require(removal.InstallProgress.IsVisible && removal.InstallProgress.IsIndeterminate && !removal.CancelButton.IsVisible &&
+                removal.ProgressStage.Text.Contains("补齐依赖") && !removal.ResultText.IsVisible,
+                "确认联网后清除旧错误并显示重试进度");
+            cli.SetResult();
+            await retry;
+            Require(removal.ResultText.Text.StartsWith("安装完成") && removal.SelectTargetButton.IsVisible &&
+                !removal.InstallProgress.IsVisible, "联网重试成功后可选择应用目标");
+
+            uninstall = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var blocked = removal.RunAsync(ExtensionMarketWindow.Operation.Uninstall);
+            await WaitUntilAsync(() => !File.Exists(Path.Combine(packages, "package.json")));
+            using var locked = File.Open(manifest, FileMode.Open, FileAccess.Read, FileShare.None);
+            uninstall.SetException(HarnessCliException.Create(1, "", "Error: EBUSY: resource busy or locked"));
+            await blocked;
+            Require(removal.ResultText.Text.Contains("EBUSY") && removal.ResultText.Text.Contains("重新检测") &&
+                !removal.ResultText.Text.Contains(manifest) && removal.InstalledStatus.Text == "检测失败",
+                "重检配置也失败时保留命令错误，不显示文件路径");
         }
         finally
         {
+            cli.TrySetResult();
             uninstall.TrySetResult();
             removal.Close();
         }

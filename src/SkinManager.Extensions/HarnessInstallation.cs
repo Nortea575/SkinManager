@@ -113,12 +113,14 @@ public sealed class HarnessInstallation
     public Task<ExtensionRelease?> CheckUpdateAsync(CancellationToken token) =>
         ExtensionRelease.CheckAsync(_http, Inspect().InstalledVersion, token);
 
-    public Task InstallAsync(ExtensionRelease? release, IProgress<double>? progress, CancellationToken token) =>
-        ChangeAsync(false, release, progress, token);
+    public Task InstallAsync(ExtensionRelease? release, IProgress<double>? progress, CancellationToken token,
+        Func<Task<bool>>? confirmCacheDownload = null) =>
+        ChangeAsync(false, release, progress, token, confirmCacheDownload);
 
-    public Task UninstallAsync(CancellationToken token) => ChangeAsync(true, null, null, token);
+    public Task UninstallAsync(CancellationToken token) => ChangeAsync(true, null, null, token, null);
 
-    private async Task ChangeAsync(bool remove, ExtensionRelease? release, IProgress<double>? progress, CancellationToken token)
+    private async Task ChangeAsync(bool remove, ExtensionRelease? release, IProgress<double>? progress, CancellationToken token,
+        Func<Task<bool>>? confirmCacheDownload)
     {
         await _operation.WaitAsync(token).ConfigureAwait(false);
         try
@@ -133,7 +135,9 @@ public sealed class HarnessInstallation
                 CreateNoWindow = true,
                 RedirectStandardInput = true,
                 RedirectStandardError = true,
-                RedirectStandardOutput = true
+                RedirectStandardOutput = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8
             };
             cli.Environment["ELECTRON_RUN_AS_NODE"] = "1";
             cli.Environment["DSH_HOME"] = _home;
@@ -162,6 +166,8 @@ public sealed class HarnessInstallation
             {
                 if (before.InstalledVersion is not null && Version.Parse(version) < Version.Parse(before.InstalledVersion))
                     throw new InvalidOperationException(AppLocalization.Get("当前 Harness 拓展版本较新，已取消降级。"));
+                var fileName = ExtensionRelease.FileName(version);
+                var initial = ProfileFiles(fileName);
                 progress?.Report(0);
                 var data = release is null ? ExtensionRelease.ReadBundled()
                     : await release.DownloadAsync(_http, progress, token).ConfigureAwait(false);
@@ -170,15 +176,16 @@ public sealed class HarnessInstallation
 
                 // pnpm keeps a file: dependency in the profile. Keep this version available until it is replaced or removed.
                 Directory.CreateDirectory(directory);
-                var archive = Path.Combine(directory, ExtensionRelease.FileName(version));
+                var archive = Path.Combine(directory, fileName);
+                var cached = File.Exists(archive);
                 var temp = $"{archive}.{Guid.NewGuid():N}.tmp";
                 try
                 {
                     await File.WriteAllBytesAsync(temp, data, token).ConfigureAwait(false);
-                    if (RequireReady() != before)
+                    if (RequireReady() != before || ProfileFiles(fileName) != initial)
                         throw new InvalidOperationException(AppLocalization.Get("Harness 的版本或拓展状态已变化，请刷新后重试。"));
                     token.ThrowIfCancellationRequested();
-                    File.Move(temp, archive, overwrite: true);
+                    File.Move(temp, archive, overwrite: cached);
                 }
                 finally
                 {
@@ -196,11 +203,39 @@ public sealed class HarnessInstallation
                     token.ThrowIfCancellationRequested();
                     // Once the desktop CLI owns the profile write, wait for it to finish even if the window closes.
                     progress?.Report(0.9);
-                    await _runCli(cli).ConfigureAwait(false);
+                    try
+                    {
+                        await _runCli(cli).ConfigureAwait(false);
+                    }
+                    catch (HarnessCliException error) when (error.IsBusy || error.IsOfflineCacheMiss)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        if (error.IsBusy)
+                        {
+                            await Task.Delay(600, token).ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            if (confirmCacheDownload is null || ProfileFiles(fileName, error) != initial || Inspect() != before ||
+                                !await confirmCacheDownload().ConfigureAwait(false))
+                                throw;
+                            cli.ArgumentList[cli.ArgumentList.IndexOf("--offline")] = "--prefer-offline";
+                        }
+                        token.ThrowIfCancellationRequested();
+                        if (ProfileFiles(fileName, error) != initial || Inspect() != before) throw;
+                        await _runCli(cli).ConfigureAwait(false);
+                    }
                 }
-                catch
+                catch (Exception error)
                 {
-                    if (before.InstalledVersion != version) File.Delete(archive);
+                    // pnpm can finish writing the dependency before the CLI fails to reconcile the enabled bundles.
+                    var current = ProfileFiles(fileName, error);
+                    if (current.Installed != initial.Installed || current.Client != initial.Client ||
+                        (current.Referenced && !initial.Referenced))
+                        throw new InvalidOperationException(AppLocalization.Format(
+                            "{0}\nSkinManager 拓展可能尚未安装完成，请在 Harness 插件管理器中检查版本和启用状态。", error.Message), error);
+                    if (!cached && !current.Referenced && before.InstalledVersion != version)
+                        File.Delete(archive);
                     throw;
                 }
                 var after = Inspect();
@@ -222,6 +257,32 @@ public sealed class HarnessInstallation
         finally
         {
             _operation.Release();
+        }
+    }
+
+    private (string? Manifest, string? Lockfile, string? Workspace, string? Installed, string? Client, bool Referenced)
+        ProfileFiles(string fileName, Exception? failure = null)
+    {
+        var profile = Path.Combine(_home, "profiles", "desktop");
+        var installed = Path.Combine(profile, "node_modules", PackageName);
+        var referenced = false;
+        string? Digest(string path, bool dependency = false)
+        {
+            if (!File.Exists(path)) return null;
+            var data = File.ReadAllBytes(path);
+            if (dependency) referenced |= data.AsSpan().IndexOf(Encoding.UTF8.GetBytes(fileName)) >= 0;
+            return Convert.ToHexString(SHA256.HashData(data));
+        }
+        try
+        {
+            return (Digest(Path.Combine(profile, "package.json"), true),
+                Digest(Path.Combine(profile, "pnpm-lock.yaml"), true),
+                Digest(Path.Combine(profile, "pnpm-workspace.yaml")),
+                Digest(Path.Combine(installed, "package.json")), Digest(Path.Combine(installed, "client.js")), referenced);
+        }
+        catch (Exception error) when (failure is not null && error is IOException or UnauthorizedAccessException)
+        {
+            throw new InvalidOperationException(failure.Message, new AggregateException(failure, error));
         }
     }
 
@@ -290,9 +351,29 @@ public sealed class HarnessInstallation
         await Task.Run(() => HarnessPublisher.Verify(start.FileName)).ConfigureAwait(false);
         using var process = Process.Start(start)!;
         process.StandardInput.Close();
-        await Task.WhenAll(process.StandardOutput.BaseStream.CopyToAsync(Stream.Null),
-            process.StandardError.BaseStream.CopyToAsync(Stream.Null), process.WaitForExitAsync()).ConfigureAwait(false);
+        var stdout = ReadOutputAsync(process.StandardOutput);
+        var stderr = ReadOutputAsync(process.StandardError);
+        await Task.WhenAll(stdout, stderr, process.WaitForExitAsync()).ConfigureAwait(false);
         if (process.ExitCode != 0)
-            throw new InvalidOperationException(AppLocalization.Format("Harness 插件命令失败（退出码 {0}），请检查桌面配置与插件管理器。", process.ExitCode));
+            throw HarnessCliException.Create(process.ExitCode, stdout.Result, stderr.Result);
+    }
+
+    private static async Task<string> ReadOutputAsync(StreamReader reader)
+    {
+        // Drain both pipes even for verbose runs. Keep only the beginning and end in memory for classification.
+        const int limit = 32 * 1024;
+        var output = new StringBuilder();
+        var buffer = new char[4096];
+        int read;
+        while ((read = await reader.ReadAsync(buffer.AsMemory()).ConfigureAwait(false)) != 0)
+        {
+            output.Append(buffer, 0, read);
+            if (output.Length > limit)
+            {
+                output.Remove(limit / 4, output.Length - limit + 1);
+                output.Insert(limit / 4, '\n');
+            }
+        }
+        return output.ToString();
     }
 }

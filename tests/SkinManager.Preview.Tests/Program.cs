@@ -660,8 +660,8 @@ internal static class Program
     {
         var appAssembly = typeof(MainWindow).Assembly;
         var version = UpdateCoordinator.ReadCurrentVersion(appAssembly);
-        Check(version == new Version(3, 3, 2) && UpdateCoordinator.ReadCurrentVersionTag(appAssembly) == "3.3.2",
-            "更新比较读取正式版本 3.3.2");
+        Check(version == new Version(3, 3, 3) && UpdateCoordinator.ReadCurrentVersionTag(appAssembly) == "3.3.3",
+            "更新比较读取正式版本 3.3.3");
         var reviewRoot = Path.Combine(Path.GetTempPath(), "SkinManagerPreviewReview", Guid.NewGuid().ToString("N"));
         _cleanupRoot = reviewRoot;
         Directory.CreateDirectory(reviewRoot);
@@ -4506,7 +4506,7 @@ internal static class Program
             .Single(item => string.Equals(item.Tag?.ToString(), scope, StringComparison.Ordinal));
     }
 
-    private static async Task ClickDialogButtonWhenVisibleAsync(string title, int buttonId)
+    internal static async Task ClickDialogButtonWhenVisibleAsync(string title, int buttonId)
     {
         var expectedProcessId = (uint)Environment.ProcessId;
         await Task.Run(async () =>

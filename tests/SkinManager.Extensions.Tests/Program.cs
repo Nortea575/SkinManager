@@ -14,6 +14,7 @@ var token = CancellationToken.None;
 
 try
 {
+    CheckCliDiagnostics(Path.Combine(temporary.FullName, "language.json"));
     await InstallationTests.RunAsync();
     Check(bridge.Inspect() is { Connected: false, SkinId: null }, "New profile");
     var count = 0;
@@ -123,6 +124,63 @@ try
 finally
 {
     await InstallationTests.DeleteTestRootAsync(temporary);
+}
+
+static void CheckCliDiagnostics(string settings)
+{
+    AppLocalization.Initialize(settings);
+    foreach (var language in new[] { AppLanguage.English, AppLanguage.SimplifiedChinese })
+    {
+        AppLocalization.SetLanguage(language);
+        var english = language == AppLanguage.English;
+        const string wrapper = @"Command failed with exit code 1: cli.exe --token secret. Diagnostics: C:\Users\private\pnpm.log";
+        var offline = HarnessCliException.Create(1,
+            "Progress: resolved 0\r\n[ERR_PNPM_NO_OFFLINE_META] Failed to resolve dsh-blender-plugin in package mirror C:\\private\\registry", wrapper);
+        Check(offline is { IsOfflineCacheMiss: true, IsBusy: false } &&
+            offline.Message.Contains("ERR_PNPM_NO_OFFLINE_META") && offline.Message.Contains("dsh-blender-plugin") &&
+            offline.Message.Contains(english ? "exit code 1" : "退出码 1") && !offline.Message.Contains("private") &&
+            !offline.Message.Contains("secret"), "Read pnpm stdout without repeating arguments or local paths");
+        Check(HarnessCliException.Create(1, "", "[ERR_PNPM_NO_OFFLINE_TARBALL] https://private") is
+            { IsOfflineCacheMiss: true, IsBusy: false }, "Offline archive miss");
+        foreach (var busy in new[]
+        {
+            "Error: EBUSY: resource busy or locked, open 'private'",
+            "Error: dsh: failed to read profile manifest private: Error: EBUSY: resource busy or locked, open 'private'",
+            "[EBUSY] EBUSY: resource busy or locked, open 'private'",
+            "[ERROR] EBUSY: resource busy or locked, open 'private'"
+        })
+        {
+            var error = HarnessCliException.Create(1, "", busy);
+            Check(error is { IsBusy: true, IsOfflineCacheMiss: false } && error.Message.Contains("EBUSY") &&
+                !error.Message.Contains("private"), "Only report the file contention code");
+        }
+        var bundle = HarnessCliException.Create(1, "", "throw new Error('cannot resolve profile bundle')\n" +
+            @"Error: dsh: cannot resolve profile bundle ""@deepoex/desktop"" from the dsh installation or C:\private");
+        Check(bundle.Message.Contains("@deepoex/desktop") && !bundle.Message.Contains("private") &&
+            bundle.Message.Contains(english ? "configured plugin" : "已配置的插件"), "Resolve only the explicit bundle name");
+        foreach (var invalid in new[] { "https://private", @"C:\private", "npm_private", "@ghp_private/demo", "private?token=x", "private/other" })
+        {
+            var hidden = HarnessCliException.Create(1, $"[ERR_PNPM_NO_OFFLINE_META] Failed to resolve {invalid} in package mirror", "");
+            Check(!hidden.Message.Contains("private"), "Suppress invalid or sensitive package names");
+            hidden = HarnessCliException.Create(1, "", $"Error: dsh: cannot resolve profile bundle \"{invalid}\" from bundle \"private\"");
+            Check(!hidden.Message.Contains("private"), "Do not take a bundle name from trailing text");
+        }
+        foreach (var code in new[] { "EPERM", "EACCES", "ENOENT", "ENOSPC", "ETIMEDOUT", "ERR_PNPM_BAD_PACKAGE_JSON",
+                     "ERR_PNPM_UNEXPECTED_STORE", "ERR_PNPM_UNSUPPORTED_ENGINE", "ERR_PNPM_OTHER" })
+        {
+            var line = code.StartsWith("ERR_PNPM_") ? $"[{code}] private" : $"[{code}] {code}: private";
+            var error = HarnessCliException.Create(7, line, "dsh: warning: Error: EBUSY: private");
+            Check(error is { IsBusy: false, IsOfflineCacheMiss: false } && error.Message.Contains(code) &&
+                !error.Message.Contains("private"), $"Safe non-retryable {code} diagnostic");
+        }
+        var unknown = HarnessCliException.Create(9, "script EBUSY [ERR_PNPM_NO_OFFLINE_META]", wrapper);
+        Check(unknown is { IsBusy: false, IsOfflineCacheMiss: false } && unknown.Message.Contains("pnpm.log") &&
+            unknown.Message.Contains(english ? "exit code 9" : "退出码 9") &&
+            !unknown.Message.Contains("secret") && !unknown.Message.Contains("private"), "No retries from incidental text");
+        Check(HarnessCliException.Create(2, "", "").Message.Contains(english ? "Plugin Manager" : "插件管理器"), "Empty CLI output");
+        Check(AppLocalization.MissingSources.Count == 0, "All Harness CLI diagnostics are localized");
+    }
+    Console.WriteLine("Harness CLI diagnostics and localization passed.");
 }
 
 static void Check(bool test, string message)

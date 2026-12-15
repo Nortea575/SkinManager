@@ -28,7 +28,7 @@ internal partial class ExtensionMarketWindow : Window
         Detect();
     }
 
-    private void Detect()
+    private void Detect(string? failure = null)
     {
         try
         {
@@ -37,8 +37,10 @@ internal partial class ExtensionMarketWindow : Window
         catch (Exception ex)
         {
             _status = null;
-            ShowResult(ex.Message, error: true);
+            failure = failure is null ? ex.Message
+                : AppLocalization.Format("{0}\n未能重新检测桌面配置，请稍后再试。", failure);
         }
+        if (failure is not null) ShowResult(failure, error: true);
 
         var version = _status?.InstalledVersion;
         if (_release is not null && version is not null && Version.Parse(_release.Version) <= Version.Parse(version))
@@ -110,6 +112,16 @@ internal partial class ExtensionMarketWindow : Window
 
     private async void InstallButton_Click(object sender, RoutedEventArgs e) => await RunAsync(Operation.Install);
 
+    private Task<bool> ConfirmCacheDownloadAsync() => Dispatcher.InvokeAsync(() =>
+    {
+        var answer = MessageBox.Show(this,
+            AppLocalization.Get("本地缓存缺少部分依赖。是否允许 Harness 从已配置的软件源联网下载缺失的依赖并重试一次？安装脚本仍会禁用。"),
+            AppLocalization.Get("联网补齐依赖"), MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel);
+        if (answer != MessageBoxResult.OK) return false;
+        ShowStage("正在通过 Harness 补齐依赖并重试…");
+        return true;
+    }).Task;
+
     private async void UninstallButton_Click(object sender, RoutedEventArgs e)
     {
         if (MessageBox.Show(this, AppLocalization.Get("卸载 DeepSeek Harness 拓展并恢复原生外观？皮肤库会保留。"),
@@ -166,6 +178,7 @@ internal partial class ExtensionMarketWindow : Window
             CheckButton.Visibility = UninstallButton.Visibility = Visibility.Collapsed;
         ResultText.Visibility = Visibility.Collapsed;
         CancelButton.Visibility = Visibility.Visible;
+        string? failure = null;
         try
         {
             ShowStage(operation == Operation.Check ? "正在从 GitHub 检查拓展更新…" : "正在检查 Harness 状态…");
@@ -236,7 +249,7 @@ internal partial class ExtensionMarketWindow : Window
                         DownloadPercentage.Text = $"{Math.Floor((decimal)InstallProgress.Value * 100)}%";
                     }
                 });
-                await _installation.InstallAsync(_release, progress, token);
+                await _installation.InstallAsync(_release, progress, token, ConfirmCacheDownloadAsync);
                 _release = null;
                 ShowResult(AppLocalization.Get(status.InstalledVersion is null
                     ? "安装完成。下次启动 Harness 时会加载拓展。"
@@ -249,7 +262,7 @@ internal partial class ExtensionMarketWindow : Window
         }
         catch (Exception ex)
         {
-            ShowResult(ex.Message, error: true);
+            failure = ex.Message;
         }
         finally
         {
@@ -258,7 +271,7 @@ internal partial class ExtensionMarketWindow : Window
             ProgressPanel.Visibility = Visibility.Collapsed;
             InstallProgress.Value = 0;
             DownloadPercentage.Text = "";
-            if (IsLoaded) Detect();
+            if (IsLoaded) Detect(failure);
         }
     }
 
@@ -267,6 +280,7 @@ internal partial class ExtensionMarketWindow : Window
         ResultText.Text = text;
         ResultText.SetResourceReference(TextBlock.ForegroundProperty, error ? "ErrorText" : "SuccessText");
         ResultText.Visibility = Visibility.Visible;
+        if (error) MarketScroll.ScrollToEnd();
     }
 
     private void CancelButton_Click(object sender, RoutedEventArgs e) => _operation?.Cancel();

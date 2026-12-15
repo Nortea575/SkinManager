@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.3.3 · 2026-12-16
+
+- When a file is busy during a DeepSeek Harness extension install or update, SkinManager retries once if the desktop profile is unchanged. If an existing plugin needs uncached dependencies, you can allow Harness to fetch them and retry.
+- Extensions now shows recognized error codes and steps to resolve common failures. An interrupted installation keeps packages already referenced by the desktop profile.
+- SkinManager still includes extension 1.1.0. If you already have it, only SkinManager needs updating.
+
 ## 3.3.2 · 2026-12-16
 
 - Select DeepSeek Harness to preview its home and conversation views offline. The preview follows light and dark mode, sidebar visibility, transparency and color edits.
