@@ -18,7 +18,20 @@ public static class SkinRuntimeCompiler
     public static string BuildRuntimeScript(
         SkinPackage package,
         double? userTransparency = null,
+        SkinAppearance? appearanceOverride = null) =>
+        CompileRuntime(package, userTransparency, appearanceOverride, media: null);
+
+    public static (string Script, IReadOnlyDictionary<string, byte[]> Media) BuildRuntimePayload(
+        SkinPackage package,
+        double? userTransparency = null,
         SkinAppearance? appearanceOverride = null)
+    {
+        var media = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        return (CompileRuntime(package, userTransparency, appearanceOverride, media), media);
+    }
+
+    private static string CompileRuntime(SkinPackage package, double? userTransparency,
+        SkinAppearance? appearanceOverride, Dictionary<string, byte[]>? media)
     {
         ArgumentNullException.ThrowIfNull(package);
         if (userTransparency.HasValue && (!double.IsFinite(userTransparency.Value) || userTransparency.Value is < 0 or > 100))
@@ -26,10 +39,18 @@ public static class SkinRuntimeCompiler
             throw new ArgumentOutOfRangeException(nameof(userTransparency), AppLocalization.Get("透明度必须介于 0 到 100 之间。"));
         }
 
+        string MediaReference(string key, string path, byte[] bytes)
+        {
+            var mime = path.EndsWith(SkinDraft.VideoAudioSuffix, StringComparison.Ordinal)
+                ? "audio/mp4" : SkinPackageReader.GetBackgroundMediaType(path);
+            // The Agent streams the original bytes in place of each braced key.
+            media?.Add(key, bytes);
+            var body = media is null ? Convert.ToBase64String(bytes) : "{" + key + "}";
+            return $"data:{mime};base64,{body}";
+        }
+
         var panelOpacity = userTransparency.HasValue ? (100 - userTransparency.Value) / 100 : (double?)null;
-        var runtime = CompilePackage(package, panelOpacity,
-            (_, imagePath, bytes) => $"data:{SkinPackageReader.GetBackgroundMediaType(imagePath)};base64,{Convert.ToBase64String(bytes)}",
-            appearanceOverride);
+        var runtime = CompilePackage(package, panelOpacity, MediaReference, appearanceOverride);
         return BuildRuntimeSource(JsonSerializer.Serialize(runtime, RuntimeJsonOptions), keepEmptyPackage: false);
     }
 
@@ -51,7 +72,7 @@ public static class SkinRuntimeCompiler
     private static RuntimePackage CompilePackage(
         SkinPackage package,
         double? panelOpacity,
-        Func<string, string, byte[], string> imageReference,
+        Func<string, string, byte[], string> mediaReference,
         SkinAppearance? appearanceOverride,
         Dictionary<string, IReadOnlyDictionary<string, IReadOnlyDictionary<string, NativeFillOpacity>>>? panelFillTargets = null)
     {
@@ -78,18 +99,21 @@ public static class SkinRuntimeCompiler
 
                     var hash = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
                     imageKey = "sha256-" + hash;
-                    if (!images.ContainsKey(imageKey)) images.Add(imageKey, imageReference(imageKey, imagePath, bytes));
+                    if (!images.ContainsKey(imageKey)) images.Add(imageKey, mediaReference(imageKey, imagePath, bytes));
                 }
 
                 var style = NativeSkinStyleBuilder.Build(resolved, imageKey);
                 // Desktop previews are muted. Only carry the full track into the applied skin.
-                if (panelFillTargets is null && style.Background is { IsVideo: true } video &&
-                    package.Files.TryGetValue(resolved.Background!.ImagePath + SkinDraft.VideoAudioSuffix, out var song))
+                if (panelFillTargets is null && style.Background is { IsVideo: true } video)
                 {
-                    var audioKey = "audio-" + Convert.ToHexStringLower(SHA256.HashData(song));
-                    if (!images.ContainsKey(audioKey))
-                        images.Add(audioKey, "data:audio/mp4;base64," + Convert.ToBase64String(song));
-                    style = style with { Background = video with { AudioUrl = audioKey } };
+                    var audioPath = resolved.Background!.ImagePath + SkinDraft.VideoAudioSuffix;
+                    if (package.Files.TryGetValue(audioPath, out var song))
+                    {
+                        var audioKey = "audio-" + Convert.ToHexStringLower(SHA256.HashData(song));
+                        if (!images.ContainsKey(audioKey))
+                            images.Add(audioKey, mediaReference(audioKey, audioPath, song));
+                        style = style with { Background = video with { AudioUrl = audioKey } };
+                    }
                 }
                 scenes[sceneKey] = style;
                 if (sceneTargets is not null)

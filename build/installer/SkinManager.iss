@@ -1,5 +1,5 @@
 #ifndef ProductVersion
-  #define ProductVersion "3.2.0"
+  #define ProductVersion "3.2.1"
 #endif
 #ifndef PublishRoot
   #define PublishRoot "..\..\artifacts\publish\installer-stage"

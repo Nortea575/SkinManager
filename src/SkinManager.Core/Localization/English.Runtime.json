@@ -517,6 +517,7 @@
   "皮肤已应用到包含 Codex DOM 标记的页面。": "Skin applied to pages containing Codex DOM markers.",
   "皮肤已应用到已验证的 Codex 页面。": "Skin applied to verified Codex pages.",
   "皮肤已移除并恢复当前 Codex 页面。": "Skin removed and current Codex pages restored.",
+  "皮肤脚本中的媒体占位符缺失或重复。": "A media placeholder in the skin script is missing or duplicated.",
   "皮肤运行脚本、恢复脚本和皮肤 ID 均不能为空。": "The skin apply script, restore script, and skin ID cannot be empty.",
   "皮肤连接已停止并恢复当前页面。Codex 调试端口仍由 Codex 进程管理，停止连接不会关闭它。": "The skin connection was stopped and the current page was restored. The debug port is still managed by Codex; stopping the connection will not close Codex.",
   "皮肤连接或应用已取消。": "Skin connection or application canceled.",

@@ -226,7 +226,7 @@ internal static class DesktopShellChecks
             await WaitUntilAsync(() => requests.Count == 1 && appearance.IsEnabled);
             Check(requests[0].SkinId == ayanami.Id && requests[0].Endpoint == connectedEndpoint &&
                   requests[0].ExpectedInstance == identity && requests[0].UserTransparency == 37 && requests[0].VideoVolume == 31 &&
-                  requests[0].RuntimeScript == SkinRuntimeCompiler.BuildRuntimeScript(ayanami, 37, SkinAppearance.Light),
+                  MatchesPayload(requests[0], ayanami, 37, SkinAppearance.Light),
                 "First Apply uses the chosen light variant, manual transparency, video volume and verified instance");
 
             var snapshotsAfterFirstApply = fixture.Snapshots;
@@ -236,7 +236,7 @@ internal static class DesktopShellChecks
             await WaitUntilAsync(() => requests.Count == 2 && appearance.IsEnabled);
             Check(requests[1].Endpoint == connectedEndpoint && requests[1].ExpectedInstance == identity &&
                   fixture.Snapshots == snapshotsAfterFirstApply && requests[1].UserTransparency == 37 &&
-                  requests[1].RuntimeScript == SkinRuntimeCompiler.BuildRuntimeScript(ayanami, 37, SkinAppearance.Dark),
+                  MatchesPayload(requests[1], ayanami, 37, SkinAppearance.Dark),
                 "Manual appearance reuses the exact connected endpoint and applied transparency");
 
             list.SelectedItem = list.Items.Cast<object>().Single(item => ReadCardId(item) == saya.Id);
@@ -270,7 +270,7 @@ internal static class DesktopShellChecks
             await WaitUntilAsync(() => requests.Count == 3 && appearance.IsEnabled);
             Check(requests[2].Endpoint == connectedEndpoint && requests[2].ExpectedInstance == identity &&
                   requests[2].UserTransparency == 37 && requests[2].VideoVolume == 31 &&
-                  requests[2].RuntimeScript == SkinRuntimeCompiler.BuildRuntimeScript(ayanami, 37, SkinAppearance.Light),
+                  MatchesPayload(requests[2], ayanami, 37, SkinAppearance.Light),
                 "A fresh manager retains video volume and transparency reported by the active Agent");
 
             var previewAppearance = (ComboBox)restarted.FindName("PreviewAppearanceBox");
@@ -286,13 +286,20 @@ internal static class DesktopShellChecks
             apply.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             await WaitUntilAsync(() => requests.Count == 4 && apply.IsEnabled);
             Check(requests[3].SkinId == singleAyanami.Id &&
-                  requests[3].RuntimeScript == SkinRuntimeCompiler.BuildRuntimeScript(singleAyanami, null, SkinAppearance.Light),
+                  MatchesPayload(requests[3], singleAyanami, null, SkinAppearance.Light),
                 "Applying a single-light skin falls back to its only available variant");
         }
         finally
         {
             restarted.Close();
         }
+    }
+
+    private static bool MatchesPayload(RuntimeApplyRequest request, SkinPackage package, double? transparency, SkinAppearance appearance)
+    {
+        var expected = SkinRuntimeCompiler.BuildRuntimePayload(package, transparency, appearance);
+        return request.RuntimeScript == expected.Script && request.Media is { } media && media.Count == expected.Media.Count &&
+               expected.Media.All(pair => media.TryGetValue(pair.Key, out var bytes) && bytes.AsSpan().SequenceEqual(pair.Value));
     }
 
     private static string ReadCardId(object card) =>

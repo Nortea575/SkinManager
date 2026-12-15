@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.2.1 · 2026-12-15
+
+- Fixed an issue that kept memory use high in both SkinManager and its background agent after applying a video skin or a large background image. The fix also applies when SkinManager restores your last skin at startup.
+- Existing skins work without conversion. Videos and separate soundtracks retain their original quality. Reapply your skin after upgrading. For a manual portable update, extract the entire ZIP and keep your existing `skin` and `data` folders.
+
 ## 3.2.0 · 2026-12-15
 
 - Submit MP4 and WebM skins from **Submit local skin** in Skin Market, the current skin’s **More** menu, or the shortcut after saving. Covers and separate soundtracks are included in the ZIP.

@@ -1,3 +1,4 @@
+using System.Buffers.Text;
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http;
@@ -106,7 +107,8 @@ internal sealed class CdpBrowserClient : IAsyncDisposable
         startedAtUtc.UtcDateTime == expected.StartedAtUtc.UtcDateTime &&
         string.Equals(Path.GetFullPath(actual.ExecutablePath), Path.GetFullPath(expected.ExecutablePath), StringComparison.OrdinalIgnoreCase);
 
-    public async Task<JsonElement> SendAsync(string method, object? parameters = null, string? sessionId = null, CancellationToken cancellationToken = default)
+    public async Task<JsonElement> SendAsync(string method, object? parameters = null, string? sessionId = null,
+        CancellationToken cancellationToken = default, IReadOnlyDictionary<string, byte[]>? media = null)
     {
         if (!IsConnected)
             throw new IOException("Codex browser WebSocket 已断开。 ", _disconnectReason);
@@ -134,10 +136,50 @@ internal sealed class CdpBrowserClient : IAsyncDisposable
                 writer.WriteEndObject();
             }
 
+            var message = GetWrittenMemory(payload);
+            List<(int Start, int End, byte[] Data)>? parts = null;
+            if (media is { Count: > 0 })
+            {
+                // Resolve all slots in wire order before sending the first fragment.
+                parts = new(media.Count);
+                foreach (var (key, data) in media)
+                {
+                    var marker = Encoding.UTF8.GetBytes(";base64,{" + key + "}");
+                    var index = message.Span.IndexOf(marker);
+                    if (index < 0 || index != message.Span.LastIndexOf(marker))
+                        throw new InvalidDataException(AppLocalization.Get("皮肤脚本中的媒体占位符缺失或重复。"));
+                    parts.Add((index + ";base64,"u8.Length, index + marker.Length, data));
+                }
+                parts.Sort(static (left, right) => left.Start.CompareTo(right.Start));
+            }
+
             await _sendGate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                await _socket.SendAsync(GetWrittenMemory(payload), WebSocketMessageType.Text, true, cancellationToken).ConfigureAwait(false);
+                var offset = 0;
+                if (parts is not null)
+                {
+                    const int blockSize = 48 * 1024; // A multiple of three keeps padding in the last block only.
+                    var encoded = new byte[Base64.GetMaxEncodedToUtf8Length(blockSize)];
+                    foreach (var (start, end, data) in parts)
+                    {
+                        await _socket.SendAsync(message[offset..start], WebSocketMessageType.Text, false, cancellationToken).ConfigureAwait(false);
+                        for (var i = 0; i < data.Length; i += blockSize)
+                        {
+                            var count = Math.Min(blockSize, data.Length - i);
+                            Base64.EncodeToUtf8(data.AsSpan(i, count), encoded, out _, out var written);
+                            await _socket.SendAsync(encoded.AsMemory(0, written), WebSocketMessageType.Text, false, cancellationToken).ConfigureAwait(false);
+                        }
+                        offset = end;
+                    }
+                }
+                await _socket.SendAsync(message[offset..], WebSocketMessageType.Text, true, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (parts is not null)
+            {
+                // A partially sent message cannot be followed by another command on this socket.
+                Abort(ex);
+                throw;
             }
             finally
             {

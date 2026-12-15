@@ -41,31 +41,18 @@ internal static class AgentHost
 
                 using var requestTimeout = CancellationTokenSource.CreateLinkedTokenSource(hostLifetime.Token);
                 requestTimeout.CancelAfter(RequestTimeout);
-                var reader = new StreamReader(pipe, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
                 var writer = new StreamWriter(pipe, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
-                string? line = await reader.ReadLineAsync(requestTimeout.Token).ConfigureAwait(false);
-                if (string.IsNullOrWhiteSpace(line))
-                {
-                    line = null;
-                    continue;
-                }
-
                 AgentCommand? command;
                 try
                 {
-                    command = JsonSerializer.Deserialize<AgentCommand>(line, AgentPipeProtocol.JsonOptions);
+                    command = await AgentPipeProtocol.ReadCommandAsync(pipe, writer, requestTimeout.Token).ConfigureAwait(false);
                 }
                 catch (JsonException)
                 {
-                    line = null;
                     continue;
                 }
-                line = null;
-                if (command is null || command.RequestId == Guid.Empty)
-                {
-                    command = null;
+                if (command is null)
                     continue;
-                }
 
                 var operation = command.Operation;
                 RuntimeStatus status;

@@ -382,10 +382,12 @@ public partial class MainWindow : Window
             endpoint = verifiedEndpoint.ToString();
         }
 
+        var payload = SkinRuntimeCompiler.BuildRuntimePayload(package, transparency, PreferredSkinAppearance(package));
         return new RuntimeApplyRequest
         {
             SkinId = package.Id,
-            RuntimeScript = SkinRuntimeCompiler.BuildRuntimeScript(package, transparency, PreferredSkinAppearance(package)),
+            RuntimeScript = payload.Script,
+            Media = payload.Media,
             UserTransparency = transparency,
             VideoVolume = ReadVideoSound().EffectiveVolume,
             RemoveScript = SkinRuntimeCompiler.BuildRemoveScript(),

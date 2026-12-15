@@ -93,7 +93,7 @@ internal sealed class CdpRuntimeSession : IAsyncDisposable
                     await _browser.SendAsync("Runtime.addBinding", new { name = _bindingName }, target.SessionId, cancellationToken).ConfigureAwait(false);
                     target.SkinBindingInstalled = true;
                 }
-                target.IsApplied = await InstallRuntimeAsync(target, request.RuntimeScript, cancellationToken).ConfigureAwait(false);
+                target.IsApplied = await InstallRuntimeAsync(target, request, cancellationToken).ConfigureAwait(false);
             }
             _activeRequest = request;
         }
@@ -236,7 +236,7 @@ internal sealed class CdpRuntimeSession : IAsyncDisposable
                 if (!target.IsCodexAppUrl || target.SessionId is null)
                     continue;
                 await RemoveEarlyScriptAsync(target, cancellationToken).ConfigureAwait(false);
-                await EvaluateGuardedScriptAsync(target, request.RemoveScript, target.RuntimeToken, cancellationToken, isRemove: true).ConfigureAwait(false);
+                await EvaluateRemovalAsync(target, request.RemoveScript, cancellationToken).ConfigureAwait(false);
                 await ClearGuardAsync(target, target.RuntimeToken, cancellationToken).ConfigureAwait(false);
                 target.IsApplied = false;
                 target.RuntimeToken = Guid.NewGuid().ToString("N");
@@ -329,7 +329,7 @@ internal sealed class CdpRuntimeSession : IAsyncDisposable
                 {
                     try
                     {
-                        await EvaluateGuardedScriptAsync(target, _activeRequest.RemoveScript, target.RuntimeToken, cancellationToken, isRemove: true).ConfigureAwait(false);
+                        await EvaluateRemovalAsync(target, _activeRequest.RemoveScript, cancellationToken).ConfigureAwait(false);
                         target.IsApplied = false;
                     }
                     catch (Exception ex) when (IsDestroyedTargetFailure(ex)) { destroyedTargets.Add(target.TargetId); }
@@ -474,7 +474,7 @@ internal sealed class CdpRuntimeSession : IAsyncDisposable
                     if (_activeRequest is not null && existing.EarlyScriptId is null)
                     {
                         existing.RuntimeToken = Guid.NewGuid().ToString("N");
-                        existing.IsApplied = await InstallRuntimeAsync(existing, _activeRequest.RuntimeScript, cancellationToken).ConfigureAwait(false);
+                        existing.IsApplied = await InstallRuntimeAsync(existing, _activeRequest, cancellationToken).ConfigureAwait(false);
                     }
                     RecountAppliedTargets();
                     return;
@@ -504,7 +504,7 @@ internal sealed class CdpRuntimeSession : IAsyncDisposable
             {
                 await _browser.SendAsync("Runtime.addBinding", new { name = _bindingName }, sessionId, cancellationToken).ConfigureAwait(false);
                 target.SkinBindingInstalled = true;
-                target.IsApplied = await InstallRuntimeAsync(target, _activeRequest.RuntimeScript, cancellationToken).ConfigureAwait(false);
+                target.IsApplied = await InstallRuntimeAsync(target, _activeRequest, cancellationToken).ConfigureAwait(false);
             }
             RecountAppliedTargets();
         }
@@ -578,15 +578,17 @@ internal sealed class CdpRuntimeSession : IAsyncDisposable
         }
     }
 
-    private async Task<bool> InstallRuntimeAsync(CdpTarget target, string runtimeScript, CancellationToken cancellationToken)
+    private async Task<bool> InstallRuntimeAsync(CdpTarget target, RuntimeApplyRequest request, CancellationToken cancellationToken)
     {
+        var source = BuildGuardedScript(request.RuntimeScript, target.RuntimeToken, _bindingName);
         var installed = await _browser.SendAsync(
             "Page.addScriptToEvaluateOnNewDocument",
-            new { source = BuildGuardedScript(runtimeScript, target.RuntimeToken, _bindingName), runImmediately = false },
+            new { source, runImmediately = false },
             target.SessionId,
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken,
+            request.Media).ConfigureAwait(false);
         target.EarlyScriptId = ReadString(installed, "identifier") ?? throw new InvalidOperationException("CDP 未返回 early-script identifier。 ");
-        return await EvaluateGuardedScriptAsync(target, runtimeScript, target.RuntimeToken, cancellationToken).ConfigureAwait(false);
+        return await EvaluateGuardedScriptAsync(target, source, request.Media, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task RemoveEarlyScriptAsync(CdpTarget target, CancellationToken cancellationToken)
@@ -598,13 +600,18 @@ internal sealed class CdpRuntimeSession : IAsyncDisposable
         target.EarlyScriptId = null;
     }
 
-    private async Task<bool> EvaluateGuardedScriptAsync(CdpTarget target, string script, string token, CancellationToken cancellationToken, bool isRemove = false)
+    private Task<bool> EvaluateRemovalAsync(CdpTarget target, string script, CancellationToken cancellationToken) =>
+        EvaluateGuardedScriptAsync(target, BuildGuardedScript(script, target.RuntimeToken, _bindingName, isRemove: true), null, cancellationToken);
+
+    private async Task<bool> EvaluateGuardedScriptAsync(CdpTarget target, string expression,
+        IReadOnlyDictionary<string, byte[]>? media, CancellationToken cancellationToken)
     {
         var result = await _browser.SendAsync(
             "Runtime.evaluate",
-            new { expression = BuildGuardedScript(script, token, _bindingName, isRemove), returnByValue = true, awaitPromise = true },
+            new { expression, returnByValue = true, awaitPromise = true },
             target.SessionId,
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken,
+            media).ConfigureAwait(false);
         if (result.TryGetProperty("exceptionDetails", out var exceptionDetails))
         {
             var text = ReadString(exceptionDetails, "text") ?? "JavaScript 运行异常";
@@ -624,7 +631,7 @@ internal sealed class CdpRuntimeSession : IAsyncDisposable
         await RemoveEarlyScriptAsync(target, cancellationToken).ConfigureAwait(false);
         await RemoveCompatibilityEarlyScriptAsync(target, cancellationToken).ConfigureAwait(false);
         if (target.IsCodexAppUrl && target.RuntimeToken is not null && _activeRequest is not null)
-            await EvaluateGuardedScriptAsync(target, _activeRequest.RemoveScript, target.RuntimeToken, cancellationToken, isRemove: true).ConfigureAwait(false);
+            await EvaluateRemovalAsync(target, _activeRequest.RemoveScript, cancellationToken).ConfigureAwait(false);
         if (target.IsCodexAppUrl)
             await EvaluateCompatibilityScriptAsync(target, CodexLocaleCompatibilityScript.BuildDisableLegacyHookScript(CurrentCompatibilityGeneration), cancellationToken).ConfigureAwait(false);
         await _browser.SendAsync("Target.detachFromTarget", new { sessionId = target.SessionId }, cancellationToken: cancellationToken).ConfigureAwait(false);

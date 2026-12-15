@@ -513,8 +513,8 @@ internal static class Program
                 "连接专项主窗口加载离线皮肤样例");
             skinList.SelectedItem = skinList.Items.Cast<object>().Single(item => GetRowId(item) == ayanami.Id);
             var browser = FindNamed<WebView2>(window, "PreviewBrowser");
-            var renderer = GetWindowRenderer(window);
-            await WaitUntilAsync(() => Task.FromResult(browser.CoreWebView2 is not null && renderer.CurrentResolvedSkin is not null),
+            await WaitUntilAsync(() => Task.FromResult(browser.CoreWebView2 is not null &&
+                    GetWindowRenderer(window).CurrentResolvedSkin is not null),
                 "连接专项主窗口预览初始化");
             await WaitUntilAsync(() => Task.FromResult(
                     FindNamed<TextBlock>(window, "RuntimeStatusText").Text == "已连接并已应用"),
@@ -655,8 +655,8 @@ internal static class Program
     {
         var appAssembly = typeof(MainWindow).Assembly;
         var version = UpdateCoordinator.ReadCurrentVersion(appAssembly);
-        Check(version == new Version(3, 2, 0) && UpdateCoordinator.ReadCurrentVersionTag(appAssembly) == "3.2.0",
-            "更新比较读取正式版本 3.2.0");
+        Check(version == new Version(3, 2, 1) && UpdateCoordinator.ReadCurrentVersionTag(appAssembly) == "3.2.1",
+            "更新比较读取正式版本 3.2.1");
         var reviewRoot = Path.Combine(Path.GetTempPath(), "SkinManagerPreviewReview", Guid.NewGuid().ToString("N"));
         _cleanupRoot = reviewRoot;
         Directory.CreateDirectory(reviewRoot);

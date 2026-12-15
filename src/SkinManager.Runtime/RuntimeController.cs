@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using SkinManager.Core;
 
 namespace SkinManager.Runtime;
@@ -54,6 +55,8 @@ public sealed record RuntimeApplyRequest
 {
     public required string SkinId { get; init; }
     public required string RuntimeScript { get; init; }
+    [JsonIgnore]
+    public IReadOnlyDictionary<string, byte[]>? Media { get; init; }
     public required string RemoveScript { get; init; }
     public string Endpoint { get; init; } = "http://127.0.0.1:9335";
     public CodexProcessIdentity? ExpectedInstance { get; init; }
@@ -286,11 +289,30 @@ public sealed class RuntimeController
             await using (pipe.ConfigureAwait(false))
             {
                 var requestId = Guid.NewGuid();
-                var command = new AgentCommand { RequestId = requestId, Operation = operation, ApplyRequest = request, VideoVolume = videoVolume };
+                var media = request?.Media;
+                var parts = media is { Count: > 0 }
+                    ? media.Select(pair => new AgentMediaPart(pair.Key, pair.Value.Length)).ToArray()
+                    : null;
+                var command = new AgentCommand
+                {
+                    RequestId = requestId,
+                    Operation = parts is null ? operation : AgentOperation.ApplyWithMedia,
+                    ApplyRequest = request,
+                    MediaParts = parts,
+                    VideoVolume = videoVolume
+                };
                 var writer = new StreamWriter(pipe, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
                 var reader = new StreamReader(pipe, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
                 await writer.WriteLineAsync(JsonSerializer.Serialize(command, AgentPipeProtocol.JsonOptions).AsMemory(), commandToken).ConfigureAwait(false);
                 var line = await reader.ReadLineAsync(commandToken).ConfigureAwait(false);
+                if (parts is not null && line is not null)
+                {
+                    if (line != AgentPipeProtocol.MediaReady(requestId))
+                        return Publish(RuntimeStatus.Error("后台程序返回了不匹配的命令响应。"));
+                    foreach (var part in parts)
+                        await pipe.WriteAsync(media![part.Key], commandToken).ConfigureAwait(false);
+                    line = await reader.ReadLineAsync(commandToken).ConfigureAwait(false);
+                }
                 if (string.IsNullOrWhiteSpace(line))
                     return Publish(RuntimeStatus.Error("后台程序已断开，未收到状态响应。"));
                 var response = JsonSerializer.Deserialize<AgentResponse>(line, AgentPipeProtocol.JsonOptions);

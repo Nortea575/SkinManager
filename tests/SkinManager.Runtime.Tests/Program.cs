@@ -29,12 +29,14 @@ internal static class Program
             await TestLocaleCompatibilityLifecycleAsync();
             await TestDebugClientLaunchAsync();
             await TestAgentRestartAfterExitRaceAsync();
+            await TestAgentMediaTransferAsync();
             await TestCodexInstanceEnumerationAndActionsAsync();
             await TestActiveConnectionHealthAsync();
             await TestExpectedInstanceAndPipeIdentityAsync();
             await TestIgnoredLargeEventsAndPayloadAllocationsAsync();
             await TestCorrelatedCommandsAndEventsAsync();
             await TestTargetLifecycleAndApplyRemoveAsync();
+            await CdpMediaTests.RunAsync();
             await TestVideoVolumeAsync();
             await TestUnsupportedTargetsAndProtocolErrorsAsync();
             await TestRemovalFailuresAndTargetRacesAsync();
@@ -355,16 +357,91 @@ internal static class Program
             PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
         await server.WaitForConnectionAsync(timeout.Token);
-        using var reader = new StreamReader(server, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
         using var writer = new StreamWriter(server, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
-        var line = await reader.ReadLineAsync(timeout.Token);
-        if (string.IsNullOrWhiteSpace(line))
-            throw new InvalidOperationException("Fake Agent did not receive an Apply command.");
-        var command = JsonSerializer.Deserialize<AgentCommand>(line, AgentPipeProtocol.JsonOptions)
+        var command = await AgentPipeProtocol.ReadCommandAsync(server, writer, timeout.Token)
             ?? throw new InvalidOperationException("Fake Agent could not parse the Apply command.");
         var response = JsonSerializer.Serialize(AgentResponse.From(command.RequestId, status), AgentPipeProtocol.JsonOptions);
         await writer.WriteLineAsync(response.AsMemory(), timeout.Token);
         return command;
+    }
+
+    private static async Task TestAgentMediaTransferAsync()
+    {
+        var videoKey = "sha256-" + new string('a', 64);
+        var audioKey = "audio-" + new string('b', 64);
+        var video = new byte[1024 * 1024 + 7];
+        new Random(917).NextBytes(video);
+        byte[] audio = [13, 10, 0, 255, 128, 33];
+        var request = Request("media", "apply();", "remove();") with
+        {
+            Media = new Dictionary<string, byte[]> { [videoKey] = video, [audioKey] = audio }
+        };
+        var executable = Path.Combine(Path.GetTempPath(), "SkinManager.Agent.media-tests.exe");
+        var pipeName = "SkinManager.Runtime.Tests.Media." + Guid.NewGuid().ToString("N");
+        var served = ServeAgentOnceAsync(pipeName, new RuntimeStatus(RuntimeStatusState.Connected, request.SkinId,
+            request.Endpoint, "connected", true));
+        var result = await new RuntimeController(executable, pipeName).ApplyAsync(request);
+        var command = await served;
+        Assert(result.State == RuntimeStatusState.Connected && command.Operation == AgentOperation.Apply &&
+            command.ApplyRequest?.Media is { Count: 2 } media &&
+            media[videoKey].AsSpan().SequenceEqual(video) && media[audioKey].AsSpan().SequenceEqual(audio),
+            "the named pipe restores an Apply with separate byte-exact video and audio, including binary line breaks");
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await using var server = new NamedPipeServerStream(pipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        var pending = new RuntimeController(executable, pipeName).ApplyAsync(request, timeout.Token);
+        await server.WaitForConnectionAsync(timeout.Token);
+        using var reader = new StreamReader(server, Encoding.UTF8, false, leaveOpen: true);
+        var line = await reader.ReadLineAsync(timeout.Token) ?? throw new EndOfStreamException();
+        var header = JsonSerializer.Deserialize<AgentCommand>(line, AgentPipeProtocol.JsonOptions)!;
+        Assert(line.Length < 1024 && header.Operation == AgentOperation.ApplyWithMedia &&
+            header.MediaParts is [var first, var second] && first == new AgentMediaPart(videoKey, video.Length) &&
+            second == new AgentMediaPart(audioKey, audio.Length),
+            "the media header uses its own operation and contains only keys and sizes alongside the short script");
+        await server.WriteAsync(Encoding.UTF8.GetBytes(AgentPipeProtocol.MediaReady(Guid.NewGuid()) + "\n"), timeout.Token);
+        Assert((await pending).State == RuntimeStatusState.Error &&
+            await reader.ReadAsync(new char[1], timeout.Token) == 0,
+            "a mismatched ready acknowledgement sends no media");
+
+        server.Disconnect();
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+        var waiting = new RuntimeController(executable, pipeName).ApplyAsync(request, cancel.Token);
+        await server.WaitForConnectionAsync(timeout.Token);
+        await reader.ReadLineAsync(timeout.Token);
+        cancel.Cancel();
+        Assert(await CaptureAsync(() => waiting) is OperationCanceledException,
+            "an Apply waiting for the media acknowledgement honors cancellation");
+
+        const int max = (int)SkinPackageReader.MaxSingleFileBytes;
+        AgentMediaPart[][] invalid =
+        [
+            [],
+            [new(videoKey, 0)],
+            [new(videoKey, -1)],
+            [new(videoKey, max + 1)],
+            [new(videoKey, max), new(audioKey, max), new("audio-" + new string('c', 64), 1)],
+            [new(videoKey, 1), new(videoKey, 1)],
+            [new("sha256-" + new string('z', 64), 1)],
+            Enumerable.Range(0, SkinPackageReader.MaxFiles + 1).Select(i => new AgentMediaPart($"sha256-{i:x64}", 1)).ToArray()
+        ];
+        foreach (var parts in invalid)
+        {
+            var malformed = new AgentCommand
+            {
+                Operation = AgentOperation.ApplyWithMedia, RequestId = Guid.NewGuid(), ApplyRequest = request, MediaParts = parts
+            };
+            using var input = new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(malformed, AgentPipeProtocol.JsonOptions));
+            using var reply = new MemoryStream();
+            using var replies = new StreamWriter(reply, new UTF8Encoding(false)) { AutoFlush = true };
+            Assert(await AgentPipeProtocol.ReadCommandAsync(input, replies, timeout.Token) is null && reply.Length == 0,
+                $"invalid media metadata is rejected before acknowledgement ({parts.Length} parts, first length {parts.FirstOrDefault().Length})");
+        }
+
+        using var truncated = new MemoryStream(Encoding.UTF8.GetBytes(line + "\n"));
+        using var sink = new StreamWriter(Stream.Null, new UTF8Encoding(false)) { AutoFlush = true };
+        var failure = await CaptureAsync(() => AgentPipeProtocol.ReadCommandAsync(truncated, sink, timeout.Token));
+        Assert(failure is EndOfStreamException, "an interrupted media upload cannot apply a partial request");
     }
 
     private static async Task TestCodexInstanceEnumerationAndActionsAsync()

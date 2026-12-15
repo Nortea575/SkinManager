@@ -9,10 +9,11 @@ var ayanamiDirectory = Path.Combine(AppContext.BaseDirectory, "skin", "ayanami")
 var package = SkinPackageReader.ReadFolder(ayanamiDirectory);
 var runtimeScript = SkinRuntimeCompiler.BuildRuntimeScript(package);
 GifRuntimeChecks.Run();
+var videoDirectory = Path.Combine(AppContext.BaseDirectory, "fixtures", "videos");
 foreach (var extension in new[] { "mp4", "webm" })
 {
     var file = $"loop.{extension}";
-    var bytes = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "fixtures", "videos", file));
+    var bytes = File.ReadAllBytes(Path.Combine(videoDirectory, file));
     var draft = SkinDraft.CreateNew("video-preview", "Video preview");
     draft.SetBackgroundImage(bytes, file);
     var videoPackage = draft.BuildPackage();
@@ -28,6 +29,55 @@ foreach (var extension in new[] { "mp4", "webm" })
             $"Every {extension} scene reuses the same video key.");
     }
 }
+
+var video = File.ReadAllBytes(Path.Combine(videoDirectory, "loop.silent.mp4"));
+var song = File.ReadAllBytes(Path.Combine(videoDirectory, "loop.audio.m4a"));
+var mediaFiles = new Dictionary<string, byte[]>
+{
+    ["skin.json"] = """
+        {"formatVersion":1,"id":"stream","name":"Stream","version":"1","appearance":"system",
+         "background":{"image":"loop.mp4"}}
+        """u8.ToArray(),
+    ["loop.mp4"] = video,
+    ["loop.mp4" + SkinDraft.VideoAudioSuffix] = song
+};
+var withSong = SkinPackageReader.ReadFiles(mediaFiles);
+var payloadWithSong = SkinRuntimeCompiler.BuildRuntimePayload(withSong, 35, SkinAppearance.Dark);
+var videoKey = "sha256-" + Convert.ToHexStringLower(SHA256.HashData(video));
+var songKey = "audio-" + Convert.ToHexStringLower(SHA256.HashData(song));
+Require(payloadWithSong.Media.Count == 2 && ReferenceEquals(payloadWithSong.Media[videoKey], video) &&
+        ReferenceEquals(payloadWithSong.Media[songKey], song),
+    "All scenes and appearances share the original video and soundtrack buffers.");
+var restored = payloadWithSong.Script;
+foreach (var (key, mime) in new[] { (videoKey, "video/mp4"), (songKey, "audio/mp4") })
+{
+    var marker = $"data:{mime};base64,{{{key}}}";
+    var first = restored.IndexOf(marker, StringComparison.Ordinal);
+    Require(first >= 0 && first == restored.LastIndexOf(marker, StringComparison.Ordinal),
+        $"The runtime has exactly one {mime} marker.");
+    restored = restored.Replace(marker, $"data:{mime};base64,{Convert.ToBase64String(payloadWithSong.Media[key])}", StringComparison.Ordinal);
+}
+Require(JsonNode.DeepEquals(JsonNode.Parse(ExtractRuntimePackage(restored)),
+        JsonNode.Parse(ExtractRuntimePackage(SkinRuntimeCompiler.BuildRuntimeScript(withSong, 35, SkinAppearance.Dark)))),
+    "Streaming both media bodies restores the complete inline runtime package.");
+var mutedPreview = SkinRuntimeCompiler.BuildPreviewRuntimePackage(withSong, (_, path, _) => path);
+Require(mutedPreview.Images.Count == 1 && mutedPreview.Images[videoKey] == "loop.mp4",
+    "The preview still resolves video by path and omits the soundtrack.");
+
+// Extend the MP4 with a zero-sized free box, which runs to the end of the file.
+var largeVideo = new byte[16 * 1024 * 1024];
+video.CopyTo(largeVideo, 0);
+"free"u8.CopyTo(largeVideo.AsSpan(video.Length + 4));
+mediaFiles["loop.mp4"] = largeVideo;
+var largePackage = SkinPackageReader.ReadFiles(mediaFiles);
+var allocationStart = GC.GetAllocatedBytesForCurrentThread();
+var largePayload = SkinRuntimeCompiler.BuildRuntimePayload(largePackage, 35, SkinAppearance.Dark);
+var allocated = GC.GetAllocatedBytesForCurrentThread() - allocationStart;
+Require(largePayload.Script.Length == payloadWithSong.Script.Length && allocated < 4 * 1024 * 1024 &&
+        largePayload.Media.Values.Any(buffer => ReferenceEquals(buffer, largeVideo)),
+    $"Compiling a 16 MiB video keeps script length constant and allocates below 4 MiB (actual {allocated:N0} bytes).");
+Console.WriteLine($"16 MiB MP4 payload uses {largePayload.Script.Length:N0} script characters and {allocated:N0} allocated bytes.");
+
 var sayaPackage = SkinPackageReader.ReadFolder(Path.Combine(AppContext.BaseDirectory, "skin", "saya"));
 var changedAppearanceScripts = new Dictionary<string, string>();
 foreach (var (sample, authored, other) in new[]
