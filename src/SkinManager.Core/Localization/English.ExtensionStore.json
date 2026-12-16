@@ -1,0 +1,10 @@
+{
+  "拓展目录缓存不可用，请联网刷新。": "The extension catalog cache is unavailable. Connect to the internet and refresh.",
+  "无法保存拓展目录，请检查存储空间和目录权限。": "Could not save the extension catalog. Check storage space and folder permissions.",
+  "无法连接 GitHub，当前显示本地可用的拓展。": "Could not reach GitHub. Showing locally available extensions.",
+  "已安装的拓展版本较新，已取消降级。": "A newer extension is installed. The downgrade was cancelled.",
+  "拓展加载失败。{0}": "The extension could not be loaded. {0}",
+  "拓展目录格式无效，已保留本地可用的拓展。": "The extension catalog is invalid. Showing locally available extensions.",
+  "拓展文件与发布信息不符，已停止加载。": "The extension package does not match its release information. Loading stopped.",
+  "此拓展需要不同的接口或更新的 SkinManager 版本。": "This extension requires a different API or a newer version of SkinManager."
+}

@@ -10,4 +10,5 @@
     <Content Include="..\fixtures\skins\*.zip;..\fixtures\images\*.gif;..\fixtures\videos\*"
              Link="fixtures\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <Import Project="..\fixtures\extensions\SampleTargets.targets" />
 </Project>

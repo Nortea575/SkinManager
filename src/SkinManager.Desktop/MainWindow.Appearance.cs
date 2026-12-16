@@ -29,9 +29,9 @@ public partial class MainWindow
             _appearanceSkinId = package.Id;
             try
             {
-                _skinAppearance = _startupPreferencesService.ReadSkinAppearance(package.Id, _useHarness);
+                _skinAppearance = _startupPreferencesService.ReadSkinAppearance(package.Id, TargetId);
             }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+            catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException)
             {
                 _skinAppearance = SkinAppearance.System;
                 SetStartupStatus(AppLocalization.Format("无法读取皮肤外观选择：{0}", exception.Message));
@@ -117,12 +117,12 @@ public partial class MainWindow
 
         try
         {
-            _startupPreferencesService.SetSkinAppearance(package.Id, appearance, _useHarness);
+            _startupPreferencesService.SetSkinAppearance(package.Id, appearance, TargetId);
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException)
         {
-            if (_useHarness)
-                ShowHarnessError(exception.Message);
+            if (UsingExtension)
+                ShowExtensionError(exception.Message);
             else
                 SetRuntimeError(exception.Message, AppLocalization.Get("无法保存皮肤外观选择。"));
             UpdateSkinAppearanceControls();
@@ -131,9 +131,9 @@ public partial class MainWindow
 
         _skinAppearance = appearance;
         UpdateSkinAppearanceControls();
-        if (_useHarness)
+        if (UsingExtension)
         {
-            await ApplyHarnessAsync(restore: false, appearanceOnly: true);
+            await ApplyExtensionAsync(restore: false, appearanceOnly: true);
         }
         else if (_lastRuntimeStatus is { State: RuntimeStatusState.Connected } applied &&
             string.Equals(applied.SkinId, package.Id, StringComparison.OrdinalIgnoreCase))

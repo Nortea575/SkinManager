@@ -8,4 +8,4 @@ public sealed record PreviewOptions(
     bool SidebarVisible = true,
     double? UserTransparency = null,
     bool ShowOriginalBase = false,
-    HarnessPreview? Harness = null);
+    ExtensionPreview? Extension = null);

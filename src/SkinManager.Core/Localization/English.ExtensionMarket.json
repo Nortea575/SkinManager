@@ -1,0 +1,21 @@
+{
+  "刷新目录": "Refresh catalog",
+  "共 {0} 个拓展": "Showing {0}",
+  "正在从 GitHub 刷新目录…": "Refreshing the catalog from GitHub…",
+  "拓展目录已变化，请核对版本后重试。": "The catalog changed. Check the version and try again.",
+  "需要 SkinManager {0} 或更高版本 · 拓展接口 v{1}": "Requires SkinManager {0} or later · Extension API v{1}",
+  "已安装 · 检测失败": "Installed · Detection failed",
+  "重新安装": "Reinstall",
+  "安装 {0} v{1}？\n\n此拓展会在本机以当前用户权限运行 .NET 代码。请仅安装你信任的拓展。": "Install {0} v{1}?\n\nThis extension runs .NET code on your computer with your user permissions. Only install extensions you trust.",
+  "卸载 {0} 拓展？皮肤库会保留。": "Uninstall {0}? Your skin library will be kept.",
+  "正在安装拓展…": "Installing the extension…",
+  "正在卸载 {0}…": "Uninstalling {0}…",
+  "已安装 {0} v{1}。": "Installed {0} v{1}.",
+  "已卸载 {0}。": "Uninstalled {0}.",
+  "{0} 操作失败。{1}": "The action for {0} failed. {1}",
+  "手动安装": "Manual installation",
+  "复制安装路径": "Copy package path",
+  "正在准备手动安装包…": "Preparing the package for manual installation…",
+  "在 Harness 打开「插件 → 添加插件」，粘贴路径，点击「安装 → 立即启用」，再回到这里重新检测。": "In Harness, open Plugins → Add plugin, paste the path and choose Install → Enable now. Return here and click Detect again.",
+  "安装路径已复制。请在 Harness 的「添加插件」中粘贴。": "Package path copied. Paste it in Add plugin in Harness."
+}

@@ -131,8 +131,8 @@ public sealed class ThemePreviewRenderer : IDisposable
         return _currentDocumentReady && ReferenceEquals(_currentDocument?.Package, package);
     }
 
-    internal bool IsCurrentPackageReady(SkinPackage package, HarnessPreview? harness) =>
-        IsCurrentPackageReady(package) && _currentDocument!.Options.Harness == harness;
+    internal bool IsCurrentPackageReady(SkinPackage package, ExtensionPreview? extension) =>
+        IsCurrentPackageReady(package) && ReferenceEquals(_currentDocument!.Options.Extension, extension);
 
     public event EventHandler? CurrentResolvedSkinChanged;
     public event EventHandler? VideoPlaybackFailed;
@@ -346,7 +346,7 @@ public sealed class ThemePreviewRenderer : IDisposable
         var current = _currentDocument;
         if (!_currentDocumentReady || current?.Package is not { } currentPackage ||
             !string.Equals(currentPackage.Id, package.Id, StringComparison.OrdinalIgnoreCase) ||
-            current.Options.Harness != options.Harness ||
+            !ReferenceEquals(current.Options.Extension, options.Extension) ||
             current.Options.ShowOriginalBase ||
             options.ShowOriginalBase ||
             !string.Equals(current.Options.Scene, scene, StringComparison.Ordinal) ||
@@ -655,7 +655,7 @@ public sealed class ThemePreviewRenderer : IDisposable
 
     private static bool CanUpdateTransparencyInPlace(PreviewDocument current, PreviewDocument requested) =>
         current.Package is not null && ReferenceEquals(current.Package, requested.Package) &&
-        current.Options.Harness == requested.Options.Harness &&
+        ReferenceEquals(current.Options.Extension, requested.Options.Extension) &&
         !current.Options.ShowOriginalBase && !requested.Options.ShowOriginalBase &&
         string.Equals(current.Options.Scene, requested.Options.Scene, StringComparison.Ordinal) &&
         string.Equals(current.Options.Appearance, requested.Options.Appearance, StringComparison.Ordinal) &&
@@ -665,14 +665,14 @@ public sealed class ThemePreviewRenderer : IDisposable
     private async Task ApplyPreviewAsync(CoreWebView2Frame frame, PreviewDocument document, Func<bool> isCurrent)
     {
         if (!isCurrent()) return;
-        if (document.Options.Harness is { } harness)
+        if (document.Options.Extension is { } extension)
         {
             // Only the verified extension runs in this frame. The document CSP still blocks page scripts and network access.
             var loaded = await frame.ExecuteScriptAsync(
-                "window.__SKIN_MANAGER_PREVIEW__ = { api: 1 };\n" + harness.Script +
+                "window.__SKIN_MANAGER_PREVIEW__ = { api: 1 };\n" + extension.Script +
                 "\n;typeof window.__SKIN_MANAGER_PREVIEW__.render === 'function';");
             if (loaded != "true" && isCurrent())
-                throw new InvalidDataException(AppLocalization.Get("Harness 预览加载失败，请在拓展市场更新或重装拓展。"));
+                throw new InvalidDataException(AppLocalization.Get("拓展预览加载失败，请在拓展市场更新或重装拓展。"));
         }
         else
         {
@@ -754,9 +754,9 @@ public sealed class ThemePreviewRenderer : IDisposable
         }
 
         NativeSkinStylePayload payload;
-        if (document.Options.Harness is not null)
+        if (document.Options.Extension is not null)
         {
-            var style = resolvedSkin is null ? "null" : HarnessBridge.SerializePreviewStyle(resolvedSkin);
+            var style = resolvedSkin is null ? "null" : SkinStyle.SerializePreviewStyle(resolvedSkin);
             var result = await frame.ExecuteScriptAsync($$"""
                 (() => {
                   window.__SKIN_MANAGER_PREVIEW__.render({
@@ -771,7 +771,7 @@ public sealed class ThemePreviewRenderer : IDisposable
                 """);
             if (!isCurrent()) return;
             if (result != "true")
-                throw new InvalidDataException(AppLocalization.Get("Harness 预览加载失败，请在拓展市场更新或重装拓展。"));
+                throw new InvalidDataException(AppLocalization.Get("拓展预览加载失败，请在拓展市场更新或重装拓展。"));
 
             // Keep the common media layer for GIF, video, original view and focus editing.
             payload = new NativeSkinStylePayload(string.Empty, new Dictionary<string, NativeFillOpacity>(),
@@ -1316,7 +1316,7 @@ public sealed class ThemePreviewRenderer : IDisposable
             bytes = document.HtmlBytes;
             args.Response = MakeResponse(bytes, 200, "OK", "text/html; charset=utf-8");
         }
-        else if (document.Options.Harness is null && document.BasePackage.Files.TryGetValue(relativePath, out bytes!))
+        else if (document.Options.Extension is null && document.BasePackage.Files.TryGetValue(relativePath, out bytes!))
         {
             args.Response = MakeResponse(bytes, 200, "OK", ContentTypeFor(relativePath));
         }

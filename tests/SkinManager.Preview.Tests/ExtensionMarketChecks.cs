@@ -72,12 +72,67 @@ internal static class ExtensionMarketChecks
 
         var output = Program.FindTestOutputDirectory();
         Directory.CreateDirectory(output);
-        var market = new ExtensionMarketWindow(install, bridge);
+        using var extensions = new ExtensionStore(Path.Combine(root, "extensions"), http);
+        string? copied = null;
+        var market = new ExtensionMarketWindow(install, bridge, extensions, path => copied = path);
         ShowOffline(market);
         try
         {
             Require(market.DownloadButton.IsVisible && !market.InstallButton.IsVisible,
                 "未找到客户端提供官方下载入口");
+            await WaitUntilAsync(() => market.ExtensionList.Items.Count == 2);
+            market.UpdateLayout();
+            var offers = Program.FindVisualChildren<Button>(market.ExtensionList)
+                .Where(button => button.Name == "AdapterInstallButton").ToArray();
+            Require(offers.Length == 2 && offers[0].IsEnabled && !offers[1].IsEnabled && !extensions.Installed.Any(),
+                "打开市场自动列出新拓展，不自动安装，不兼容版本不可安装");
+            market.MarketScroll.ScrollToEnd();
+            await Program.SaveWindowScreenshotAsync(market, Path.Combine(output, "extension-market-catalog.png"));
+            var downloading = market.RunAdapterAsync("sample", remove: false);
+            await WaitUntilAsync(() => market.AdapterProgress.IsVisible && Math.Abs(market.AdapterProgress.Value - .43) < .005);
+            Require(!market.AdapterProgress.IsIndeterminate && market.AdapterCancelButton.IsVisible &&
+                    !market.DetectButton.IsEnabled && !market.RefreshCatalogButton.IsEnabled && !market.HarnessCard.IsEnabled,
+                "确认外部拓展后按下载字节显示进度，禁止并发操作");
+            await Program.SaveWindowScreenshotAsync(market, Path.Combine(output, "extension-market-catalog-install.png"));
+            Click(market.AdapterCancelButton);
+            await downloading;
+            Require(market.AdapterStatus.Text == "操作已取消。" && !market.AdapterProgress.IsVisible && !extensions.Installed.Any(),
+                "取消外部拓展下载后保留原目录");
+            releases.CatalogOffline = true;
+            Click(market.RefreshCatalogButton);
+            await WaitUntilAsync(() => market.RefreshCatalogButton.IsEnabled);
+            Require(extensions.CatalogError != null && market.CatalogStatus.Text == extensions.CatalogError &&
+                    market.ExtensionList.Items.Count == 2 && market.DetectButton.IsEnabled,
+                "刷新目录失败时显示原因，保留缓存和本地检测功能");
+            releases.CatalogOffline = false;
+            releases.PauseCatalog = true;
+            var records = Directory.CreateDirectory(Path.Combine(root, "extensions", "installed"));
+            File.WriteAllText(Path.Combine(records.FullName, "broken.json"), "invalid");
+            using var cachedStore = new ExtensionStore(Path.Combine(root, "extensions"), http);
+            var cached = new ExtensionMarketWindow(install, bridge, cachedStore);
+            ShowOffline(cached);
+            await WaitUntilAsync(() => !cached.RefreshCatalogButton.IsEnabled);
+            Require(cached.ExtensionList.Items.Count == 3 && cached.DetectButton.IsEnabled,
+                "目录请求尚未返回时可查看缓存、管理已下架的本地拓展并检测客户端");
+            cached.UpdateLayout();
+            Require(Program.FindVisualChildren<Button>(cached.ExtensionList)
+                    .Any(b => b.Name == "AdapterUninstallButton" && (string)b.Tag == "broken" && b.IsVisible) &&
+                    !Program.FindVisualChildren<TextBlock>(cached.ExtensionList).Any(t => t.IsVisible && t.Text.Contains("0.0.0")),
+                "损坏的安装记录可卸载，界面不显示占位版本");
+            await cached.RunAdapterAsync("broken", remove: true);
+            var pending = cached.RunAdapterAsync("sample", remove: false);
+            await WaitUntilAsync(() => cached.AdapterProgress.Value > 0);
+            cached.Close();
+            await pending;
+            Require(releases.CatalogToken.IsCancellationRequested && !cached.IsVisible && !cachedStore.Installed.Any(),
+                "关闭窗口取消尚未完成的目录刷新和下载");
+            releases.PauseCatalog = false;
+            releases.OfferSamples = false;
+            Click(market.RefreshCatalogButton);
+            await WaitUntilAsync(() => market.RefreshCatalogButton.IsEnabled);
+            Require(market.ExtensionList.Items.Count == 0 && extensions.CatalogError == null,
+                "目录恢复后移除已下架且未安装的拓展");
+            market.MarketScroll.ScrollToTop();
             found = true;
             Click(market.DetectButton);
             Require(!market.InstallButton.IsEnabled, "尚未初始化的客户端无法安装");
@@ -89,6 +144,22 @@ internal static class ExtensionMarketChecks
             Click(market.DetectButton);
             Require(market.InstallButton.IsEnabled, "初始化后可安装");
             await Program.SaveWindowScreenshotAsync(market, Path.Combine(output, "extension-market.png"));
+            Require(market.CopyPathButton.IsVisible && market.ManualInstructions.Text.Contains("插件 → 添加插件") &&
+                    market.ManualInstructions.Text.Contains("安装 → 立即启用"), "提供 Harness 手动安装步骤和路径复制入口");
+            AppThemeService.SetMode(AppThemeMode.Day);
+            AppLocalization.SetLanguage(AppLanguage.English);
+            Click(market.DetectButton);
+            await Program.SaveWindowScreenshotAsync(market, Path.Combine(output, "extension-market-manual-en.png"));
+            AppLocalization.SetLanguage(AppLanguage.SimplifiedChinese);
+            AppThemeService.SetMode(AppThemeMode.Night);
+            Click(market.DetectButton);
+            var beforeManual = File.ReadAllText(manifest);
+            Click(market.CopyPathButton);
+            await WaitUntilAsync(() => market.DetectButton.IsEnabled);
+            Require(copied != null && Path.IsPathFullyQualified(copied) &&
+                    File.ReadAllBytes(copied).SequenceEqual(ExtensionRelease.ReadBundled()) &&
+                    commands == 0 && File.ReadAllText(manifest) == beforeManual && market.ResultText.Text.Contains("已复制"),
+                "Harness 运行时即可复制校验过的安装包绝对路径，无需调用插件命令或修改配置");
             Click(market.InstallButton);
             Require(market.InstallProgress.IsVisible && market.InstallProgress.IsIndeterminate,
                 "点击安装时立即显示进度");
@@ -117,7 +188,7 @@ internal static class ExtensionMarketChecks
             cli.SetResult();
             await WaitUntilAsync(() => market.DetectButton.IsEnabled);
             Require(commands == 1 && market.SelectTargetButton.IsVisible && market.UninstallButton.IsVisible &&
-                !market.InstallProgress.IsVisible && !marker.RenderTransform.HasAnimatedProperties &&
+                !market.ManualInstallPanel.IsVisible && !market.InstallProgress.IsVisible && !marker.RenderTransform.HasAnimatedProperties &&
                 market.ResultText.Text.StartsWith("安装完成"), "退出后续装，完成时停止动画并提供目标切换与卸载");
             Click(market.CheckButton);
             Require(market.InstallProgress.IsVisible && market.InstallProgress.IsIndeterminate &&
@@ -157,8 +228,8 @@ internal static class ExtensionMarketChecks
                 commands == 1, "下载校验失败时收起进度并保留错误，不调用安装命令");
             File.WriteAllText(manifest, """{"dsh":{"profile":{"bundles":[]}}}""");
             Click(market.DetectButton);
-            Require(!market.SelectTargetButton.IsVisible && market.InstalledStatus.Text == "Installed · Disabled",
-                "已安装但停用的拓展不可选作目标");
+            Require(!market.SelectTargetButton.IsVisible && market.InstalledStatus.Text == "Installed · Disabled" &&
+                market.Guidance.Text.Contains("Enable the extension"), "已停用的拓展不可选作目标，并指引用户启用");
             File.WriteAllText(manifest, """{"dsh":{"profile":{"bundles":["@ancimen/skinmanager-harness"]}}}""");
         }
         finally
@@ -178,10 +249,10 @@ internal static class ExtensionMarketChecks
         preferences.RecordLastSelectedSkin(first.Id);
         preferences.SetSkinAppearance(first.Id, SkinAppearance.Light);
         preferences.SetVideoSound(new VideoSound(27, false));
-        preferences.RecordLastSelectedSkin(second.Id, harness: true);
-        preferences.SetSkinAppearance(second.Id, SkinAppearance.Dark, harness: true);
-        preferences.SetVideoSound(new VideoSound(46, false), harness: true);
-        preferences.SelectTarget(true);
+        preferences.RecordLastSelectedSkin(second.Id, targetId: "harness");
+        preferences.SetSkinAppearance(second.Id, SkinAppearance.Dark, targetId: "harness");
+        preferences.SetVideoSound(new VideoSound(46, false), targetId: "harness");
+        preferences.SelectTarget("harness");
 
         var receipt = Path.Combine(home, "skinmanager", "status.json");
         Directory.CreateDirectory(Path.GetDirectoryName(receipt)!);
@@ -190,7 +261,7 @@ internal static class ExtensionMarketChecks
         Acknowledge(null);
         var codexReads = 0;
         var manager = new MainWindow(store, App.ReadEmbeddedBasePackage(), Path.Combine(root, "preview"),
-            startupPreferencesService: preferences, harnessInstallation: install, harnessBridge: bridge,
+            startupPreferencesService: preferences, harnessInstallation: install, harnessBridge: bridge, extensionStore: extensions,
             skinMarketClientFactory: () => new SkinMarketClient(new FakeReleases()),
             runtimeStatusReader: _ =>
             {
@@ -317,7 +388,7 @@ internal static class ExtensionMarketChecks
             manager.ApplyTargetBox.SelectedIndex = 1;
             await WaitForCanvas(homeCanvas, "再次切换到 Harness 后重新加载拓展预览");
             Require(manager.SelectedName.Text == second.Name && input.Text == "71" &&
-                    preferences.Read() is { UseHarness: true, HarnessTransparency: 71 } &&
+                    preferences.Read().TargetId == "harness" && preferences.Read().ForTarget("harness").Transparency == 71 &&
                     preferences.Read().LastSelectedSkinId == first.Id && preferences.ReadVideoSound().EffectiveVolume == 27 &&
                     preferences.ReadSkinAppearance(second.Id) == SkinAppearance.System,
                 "Harness 设置不覆盖 Codex 的开机选择、音量与外观");
@@ -374,8 +445,8 @@ internal static class ExtensionMarketChecks
             await removal.RunAsync(ExtensionMarketWindow.Operation.Install);
             await decline;
             Require(commands == before + 1 && removal.ResultText.IsVisible && removal.ResultText.Text.Contains("ERR_PNPM_NO_OFFLINE_META") &&
-                !removal.InstallProgress.IsVisible && removal.InstallButton.IsVisible && removal.InstallButton.IsEnabled,
-                "取消联网后显示离线缓存错误，允许重新安装且不重试");
+                !removal.InstallProgress.IsVisible && removal.InstallButton.IsVisible && removal.InstallButton.IsEnabled &&
+                removal.CopyPathButton.IsVisible, "取消联网后显示离线缓存错误，保留手动安装及重试入口");
 
             cli = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var accept = Program.ClickDialogButtonWhenVisibleAsync("联网补齐依赖", 1);
@@ -432,15 +503,32 @@ internal static class ExtensionMarketChecks
 
     private sealed class FakeReleases : HttpMessageHandler
     {
+        internal bool CatalogOffline { get; set; }
+        internal bool OfferSamples { get; set; } = true;
+        internal bool PauseCatalog { get; set; }
+        internal CancellationToken CatalogToken { get; private set; }
         internal bool HasUpdate { get; set; }
         internal TaskCompletionSource CompleteDownload { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
-            if (request.RequestUri!.Host == "github.com")
+            if (request.RequestUri!.Host == "raw.githubusercontent.com")
             {
-                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
-                    { Content = new StreamContent(new PausedDownload(CompleteDownload.Task)) });
+                if (CatalogOffline) throw new HttpRequestException("Offline");
+                CatalogToken = token;
+                if (PauseCatalog) await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                var entries = OfferSamples ? new[]
+                {
+                    new ExtensionDescriptor("sample", "Sample", "测试拓展", "1.0.0", 1, "3.4.0", new string('a', 64), "Test extension"),
+                    new ExtensionDescriptor("future", "Future", "需要新版接口的拓展", "1.0.0", 2, "3.5.0", new string('b', 64), "Future extension")
+                } : [];
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                    { Content = new StringContent(JsonSerializer.Serialize(new { schema = 1, extensions = entries })) };
+            }
+            if (request.RequestUri.Host == "github.com")
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                    { Content = new StreamContent(new PausedDownload(CompleteDownload.Task)) };
             }
             var release = """
               [{"tag_name":"harness-v1.2.0","draft":false,"prerelease":false,"assets":[{
@@ -449,8 +537,8 @@ internal static class ExtensionMarketChecks
                 "browser_download_url":"https://github.com/Nortea575/SkinManager/releases/download/harness-v1.2.0/ancimen-skinmanager-harness-1.2.0.tgz"
               }]}]
               """;
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
-                { Content = new StringContent(HasUpdate ? release : "[]") });
+            return new HttpResponseMessage(HttpStatusCode.OK)
+                { Content = new StringContent(HasUpdate ? release : "[]") };
         }
     }
 

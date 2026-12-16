@@ -13,19 +13,35 @@ internal partial class ExtensionMarketWindow : Window
 {
     private readonly HarnessInstallation _installation;
     private readonly HarnessBridge _bridge;
+    private readonly ExtensionStore? _store;
+    private readonly Action<string> _copyPath;
     private HarnessStatus? _status;
     private ExtensionRelease? _release;
+    private CancellationTokenSource? _catalogRequest;
     private CancellationTokenSource? _operation;
     private bool _writing;
+    private bool _closeAfterCancel;
 
-    internal ExtensionMarketWindow(HarnessInstallation installation, HarnessBridge bridge)
+    internal string? SelectedTargetId { get; private set; }
+
+    internal ExtensionMarketWindow(HarnessInstallation installation, HarnessBridge bridge,
+        ExtensionStore? store = null, Action<string>? copyPath = null)
     {
         _installation = installation;
         _bridge = bridge;
+        _store = store;
+        _copyPath = copyPath ?? Clipboard.SetText;
         InitializeComponent();
         WindowMotion.Attach(this, animateClose: false);
         Closing += Window_Closing;
         Detect();
+        if (_store is null)
+        {
+            CatalogStatus.Visibility = RefreshCatalogButton.Visibility = Visibility.Collapsed;
+            return;
+        }
+        RenderCatalog();
+        Loaded += async (_, _) => await RefreshCatalogAsync();
     }
 
     private void Detect(string? failure = null)
@@ -86,15 +102,26 @@ internal partial class ExtensionMarketWindow : Window
         UninstallButton.Visibility = version is null ? Visibility.Collapsed : Visibility.Visible;
         UninstallButton.IsEnabled = usable;
         CancelButton.Visibility = Visibility.Collapsed;
+        ManualInstallPanel.Visibility = _status is { Compatible: true } && (version is null || update)
+            ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void DetectButton_Click(object sender, RoutedEventArgs e)
     {
         ResultText.Visibility = Visibility.Collapsed;
+        AdapterPanel.Visibility = Visibility.Collapsed;
         Detect();
+        RenderCatalog();
     }
 
-    private void SelectTargetButton_Click(object sender, RoutedEventArgs e) => DialogResult = true;
+    private void SelectTargetButton_Click(object sender, RoutedEventArgs e)
+    {
+        SelectedTargetId = "harness";
+        DialogResult = true;
+    }
+
+    private async void CopyPathButton_Click(object sender, RoutedEventArgs e) =>
+        await RunAsync(Operation.Manual);
 
     private void DownloadButton_Click(object sender, RoutedEventArgs e)
     {
@@ -131,7 +158,7 @@ internal partial class ExtensionMarketWindow : Window
         }
     }
 
-    internal enum Operation { Check, Install, Uninstall }
+    internal enum Operation { Check, Install, Uninstall, Manual }
 
     private void ActivityMarker_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e) =>
         AnimateMarker((Border)sender);
@@ -165,15 +192,17 @@ internal partial class ExtensionMarketWindow : Window
         InstallProgress.IsIndeterminate = true;
         ProgressPanel.Visibility = Visibility.Visible;
         Guidance.Visibility = Visibility.Collapsed;
-        MarketScroll.ScrollToEnd();
+        ProgressPanel.BringIntoView();
     }
 
     internal async Task RunAsync(Operation operation)
     {
+        if (_operation != null) return;
         using var cancellation = new CancellationTokenSource();
         _operation = cancellation;
         var token = cancellation.Token;
-        DetectButton.IsEnabled = false;
+        DetectButton.IsEnabled = RefreshCatalogButton.IsEnabled = ExtensionList.IsEnabled = false;
+        ManualInstallPanel.Visibility = AdapterPanel.Visibility = Visibility.Collapsed;
         DownloadButton.Visibility = InstallButton.Visibility = SelectTargetButton.Visibility =
             CheckButton.Visibility = UninstallButton.Visibility = Visibility.Collapsed;
         ResultText.Visibility = Visibility.Collapsed;
@@ -181,7 +210,12 @@ internal partial class ExtensionMarketWindow : Window
         string? failure = null;
         try
         {
-            ShowStage(operation == Operation.Check ? "正在从 GitHub 检查拓展更新…" : "正在检查 Harness 状态…");
+            ShowStage(operation switch
+            {
+                Operation.Check => "正在从 GitHub 检查拓展更新…",
+                Operation.Manual => "正在准备手动安装包…",
+                _ => "正在检查 Harness 状态…"
+            });
             await Dispatcher.Yield(DispatcherPriority.Background);
             token.ThrowIfCancellationRequested();
             if (operation == Operation.Check)
@@ -191,6 +225,37 @@ internal partial class ExtensionMarketWindow : Window
                     _release = null;
                 ShowResult(_release is null ? AppLocalization.Get("GitHub 上没有更新的拓展版本。")
                     : AppLocalization.Format("可从 GitHub 下载 v{0}。", _release.Version));
+                return;
+            }
+
+            var progress = new Progress<double>(value =>
+            {
+                if (_operation != cancellation) return;
+                if (value >= .9 && operation == Operation.Install)
+                {
+                    _writing = true;
+                    CancelButton.Visibility = Visibility.Collapsed;
+                    ShowStage("正在通过 Harness 安装拓展…");
+                }
+                else if (value >= .8)
+                {
+                    ShowStage("正在验证拓展包…");
+                }
+                else if (value > 0)
+                {
+                    // The installer reports downloaded bytes in the 0–0.8 range.
+                    ProgressStage.Text = AppLocalization.Get("正在下载拓展…");
+                    InstallProgress.IsIndeterminate = false;
+                    InstallProgress.Value = value / .8;
+                    DownloadPercentage.Text = $"{Math.Floor((decimal)InstallProgress.Value * 100)}%";
+                }
+            });
+            if (operation == Operation.Manual)
+            {
+                var path = await _installation.PrepareManualInstallAsync(_release, progress, token);
+                token.ThrowIfCancellationRequested();
+                _copyPath(path);
+                ShowResult(AppLocalization.Get("安装路径已复制。请在 Harness 的「添加插件」中粘贴。"));
                 return;
             }
 
@@ -227,28 +292,6 @@ internal partial class ExtensionMarketWindow : Window
                 ShowStage(_release is null ? "正在准备内置拓展…" : "正在连接 GitHub…");
                 await Dispatcher.Yield(DispatcherPriority.Background);
                 token.ThrowIfCancellationRequested();
-                var progress = new Progress<double>(value =>
-                {
-                    if (_operation != cancellation) return;
-                    if (value >= .9)
-                    {
-                        _writing = true;
-                        CancelButton.Visibility = Visibility.Collapsed;
-                        ShowStage("正在通过 Harness 安装拓展…");
-                    }
-                    else if (value >= .8)
-                    {
-                        ShowStage("正在验证拓展包…");
-                    }
-                    else if (value > 0)
-                    {
-                        // The installer reports downloaded bytes in the 0–0.8 range.
-                        ProgressStage.Text = AppLocalization.Get("正在下载拓展…");
-                        InstallProgress.IsIndeterminate = false;
-                        InstallProgress.Value = value / .8;
-                        DownloadPercentage.Text = $"{Math.Floor((decimal)InstallProgress.Value * 100)}%";
-                    }
-                });
                 await _installation.InstallAsync(_release, progress, token, ConfirmCacheDownloadAsync);
                 _release = null;
                 ShowResult(AppLocalization.Get(status.InstalledVersion is null
@@ -271,7 +314,14 @@ internal partial class ExtensionMarketWindow : Window
             ProgressPanel.Visibility = Visibility.Collapsed;
             InstallProgress.Value = 0;
             DownloadPercentage.Text = "";
-            if (IsLoaded) Detect(failure);
+            if (IsLoaded)
+            {
+                ExtensionList.IsEnabled = true;
+                Detect(failure);
+                RenderCatalog();
+                if (operation == Operation.Install && failure is not null && ManualInstallPanel.IsVisible)
+                    ManualInstallPanel.BringIntoView();
+            }
         }
     }
 
@@ -280,7 +330,7 @@ internal partial class ExtensionMarketWindow : Window
         ResultText.Text = text;
         ResultText.SetResourceReference(TextBlock.ForegroundProperty, error ? "ErrorText" : "SuccessText");
         ResultText.Visibility = Visibility.Visible;
-        if (error) MarketScroll.ScrollToEnd();
+        ResultText.BringIntoView();
     }
 
     private void CancelButton_Click(object sender, RoutedEventArgs e) => _operation?.Cancel();
@@ -290,9 +340,15 @@ internal partial class ExtensionMarketWindow : Window
         if (_writing)
         {
             e.Cancel = true;
-            ShowResult(AppLocalization.Get("请等待当前拓展操作完成后再关闭。"));
+            var message = AppLocalization.Get("请等待当前拓展操作完成后再关闭。");
+            if (AdapterPanel.IsVisible) AdapterStatus.Text = message;
+            else ShowResult(message);
             return;
         }
+        _catalogRequest?.Cancel();
+        // The store may have crossed its commit boundary before the progress callback reached the UI.
+        if (_operation != null && AdapterPanel.IsVisible)
+            e.Cancel = _closeAfterCancel = true;
         _operation?.Cancel();
     }
 }

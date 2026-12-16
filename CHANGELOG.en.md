@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.4.0 · 2026-12-16
+
+- Opening Extensions now checks GitHub for new extensions and updates. Refresh the catalog at any time. Offline, you can still see the last successful catalog and installed extensions.
+- Compatible extensions can add new application targets without a SkinManager update or skin conversion. Install, update or remove each extension independently. Switching targets keeps their skin, transparency and volume settings separate.
+- To install the DeepSeek Harness extension manually, copy the package path from its card, paste it into the Harness plugin manager, install and enable the plugin, then check again in SkinManager. If you already have 1.1.0, you can keep it.
+
 ## 3.3.3 · 2026-12-16
 
 - When a file is busy during a DeepSeek Harness extension install or update, SkinManager retries once if the desktop profile is unchanged. If an existing plugin needs uncached dependencies, you can allow Harness to fetch them and retry.

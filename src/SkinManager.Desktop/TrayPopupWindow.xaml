@@ -9,7 +9,8 @@
     <Border Background="{DynamicResource PanelSurface}" BorderBrush="{DynamicResource Line}"
             BorderThickness="1" CornerRadius="12" Padding="8">
         <StackPanel MinWidth="210">
-            <TextBlock x:Name="HarnessLabel" Text="DeepSeek Harness" Visibility="Collapsed" Margin="4,1,4,7"
+            <TextBlock x:Name="TargetLabel" Visibility="Collapsed" Margin="4,1,4,7" TextTrimming="CharacterEllipsis"
+                       MaxWidth="260" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" HorizontalAlignment="Left"
                        FontSize="12" Foreground="{DynamicResource SecondaryText}" />
             <Grid>
                 <Grid.ColumnDefinitions>

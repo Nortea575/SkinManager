@@ -24,4 +24,5 @@
     <EmbeddedResource Include="..\fixtures\skins\Saya.zip" LogicalName="SkinManager.Preview.Tests.Resources.Saya.zip" />
     <EmbeddedResource Include="..\fixtures\skins\Native.zip" LogicalName="SkinManager.Preview.Tests.Resources.Native.zip" />
   </ItemGroup>
+  <Import Project="..\fixtures\extensions\SampleTargets.targets" />
 </Project>

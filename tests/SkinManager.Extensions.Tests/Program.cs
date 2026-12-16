@@ -15,6 +15,7 @@ var token = CancellationToken.None;
 try
 {
     CheckCliDiagnostics(Path.Combine(temporary.FullName, "language.json"));
+    await StoreTests.RunAsync();
     await InstallationTests.RunAsync();
     Check(bridge.Inspect() is { Connected: false, SkinId: null }, "New profile");
     var count = 0;
@@ -34,7 +35,7 @@ try
             var style = root.GetProperty("styles").GetProperty(mode.ToString().ToLowerInvariant())
                 .GetProperty(scene.ToString().ToLowerInvariant());
             var expected = SkinResolver.Resolve(package, mode, scene, 0.23);
-            using var preview = JsonDocument.Parse(HarnessBridge.SerializePreviewStyle(expected));
+            using var preview = JsonDocument.Parse(SkinStyle.SerializePreviewStyle(expected));
             foreach (var field in new[] { "tokens", "components", "panelOpacity" })
                 Check(JsonElement.DeepEquals(preview.RootElement.GetProperty(field), style.GetProperty(field)), "Preview matches applied " + field);
             if (preview.RootElement.TryGetProperty("background", out var previewBackground))

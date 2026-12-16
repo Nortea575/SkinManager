@@ -11,128 +11,196 @@ public partial class MainWindow
 {
     private readonly HarnessInstallation _harnessInstallation;
     private readonly HarnessBridge _harnessBridge;
-    private HarnessPreview? _harnessPreview;
-    private string? _harnessPreviewError;
-    private bool _useHarness;
+    private readonly ExtensionStore _extensionStore;
+    private ISkinExtension? _extension;
+    private ExtensionPreview? _extensionPreview;
+    private string? _extensionPreviewError;
     private bool _switchingTarget;
-    private bool _harnessError;
+    private bool _extensionError;
     private int? _codexTransparency;
+    private bool UsingExtension => _extension is not null;
+    private string TargetId { get; set; } = "codex";
+    private string TargetName { get; set; } = "Codex";
 
     private async void ExtensionMarketButton_Click(object sender, RoutedEventArgs e)
     {
-        var market = new ExtensionMarketWindow(_harnessInstallation, _harnessBridge) { Owner = this };
-        var selectHarness = market.ShowDialog() == true;
-        var installedVersion = DetectHarness();
-        if (_useHarness)
+        var market = new ExtensionMarketWindow(_harnessInstallation, _harnessBridge, _extensionStore) { Owner = this };
+        string requested;
+        _switchingTarget = true;
+        try
         {
-            if (installedVersion is null)
-            {
-                ApplyTargetBox.SelectedIndex = 0;
-                return;
-            }
+            requested = market.ShowDialog() == true ? market.SelectedTargetId! : TargetId;
+        }
+        finally
+        {
+            _switchingTarget = false;
+        }
 
-            // An upgrade can replace the current template without changing the selected target.
-            var changed = LoadTargetPreview(installedVersion);
-            _harnessError = false;
-            RefreshHarnessStatus();
+        var item = RefreshTargetItems(requested, afterMarket: true);
+        if ((string)item.Tag != TargetId)
+            await SwitchTargetAsync(item);
+        else if (UsingExtension)
+        {
+            // An update may replace both the adapter and its preview under the same ID.
+            var sameAdapter = ReferenceEquals(_extension, item.DataContext);
+            _extension = (ISkinExtension)item.DataContext;
+            TargetName = (string)item.Content;
+            _extensionError = false;
+            var changed = LoadTargetPreview(sameAdapter);
+            RefreshExtensionStatus();
             if (changed) await UpdatePreviewFromOptionsAsync();
         }
-        else if (selectHarness && installedVersion is not null)
-            ApplyTargetBox.SelectedItem = HarnessTargetItem;
     }
 
-    private void ApplyTargetBox_DropDownOpened(object sender, EventArgs e) => DetectHarness();
+    private ComboBoxItem RefreshTargetItems(string requested, bool afterMarket = false)
+    {
+        _switchingTarget = true;
+        try
+        {
+            while (ApplyTargetBox.Items.Count > 2)
+                ApplyTargetBox.Items.RemoveAt(ApplyTargetBox.Items.Count - 1);
+            if (afterMarket || requested == (string)HarnessTargetItem.Tag) InspectTarget(HarnessTargetItem);
+            foreach (var installed in _extensionStore.Installed)
+            {
+                var item = new ComboBoxItem
+                {
+                    Tag = installed.Descriptor.Id,
+                    Content = installed.Descriptor.Name,
+                    DataContext = installed.Adapter,
+                    ToolTip = installed.Error,
+                    IsEnabled = installed.Adapter is not null
+                };
+                ToolTipService.SetShowOnDisabled(item, true);
+                InspectTarget(item);
+                ApplyTargetBox.Items.Add(item);
+            }
 
-    private string? DetectHarness()
+            var selected = ApplyTargetBox.Items.Cast<ComboBoxItem>()
+                .FirstOrDefault(item => (string)item.Tag == requested && item.IsEnabled) ?? CodexTargetItem;
+            ApplyTargetBox.SelectedItem = selected;
+            return selected;
+        }
+        finally
+        {
+            _switchingTarget = false;
+        }
+    }
+
+    private void ApplyTargetBox_DropDownOpened(object sender, EventArgs e)
+    {
+        foreach (ComboBoxItem item in ApplyTargetBox.Items)
+            InspectTarget(item);
+    }
+
+    private static void InspectTarget(ComboBoxItem item)
+    {
+        if (item.DataContext is not ISkinExtension adapter) return;
+        var unavailable = UnavailableReason(adapter);
+        item.IsEnabled = unavailable is null;
+        item.ToolTip = unavailable ?? item.Content;
+    }
+
+    private static string? UnavailableReason(ISkinExtension adapter)
     {
         try
         {
-            var status = _harnessInstallation.Inspect();
-            HarnessTargetItem.IsEnabled = status.Compatible && status.Enabled && status.InstalledVersion is not null;
-            HarnessTargetItem.ToolTip = HarnessTargetItem.IsEnabled ? null
-                : AppLocalization.Get("请先在拓展市场安装并启用 DeepSeek Harness 拓展。");
-            return HarnessTargetItem.IsEnabled ? status.InstalledVersion : null;
+            var status = adapter.Inspect();
+            return status.Enabled ? null : status.Detail ?? AppLocalization.Get("拓展暂不可用");
         }
         catch (Exception ex)
         {
-            HarnessTargetItem.IsEnabled = false;
-            HarnessTargetItem.ToolTip = ex.Message;
-            return null;
+            return ex.Message;
         }
     }
 
     private async void ApplyTargetBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (!_hasLoaded || _switchingTarget) return;
-        var harness = ApplyTargetBox.SelectedItem == HarnessTargetItem;
-        if (harness == _useHarness) return;
-        var installedVersion = harness ? DetectHarness() : null;
-        if (harness && installedVersion is null)
+        if (!_hasLoaded || _switchingTarget || ApplyTargetBox.SelectedItem is not ComboBoxItem item ||
+            (string)item.Tag == TargetId) return;
+
+        InspectTarget(item);
+        if (!item.IsEnabled)
         {
-            ApplyTargetBox.SelectedIndex = 0;
-            SetStartupStatus((string)HarnessTargetItem.ToolTip);
+            ApplyTargetBox.SelectedItem = ApplyTargetBox.Items.Cast<ComboBoxItem>().First(t => (string)t.Tag == TargetId);
+            SetStartupStatus((string)item.ToolTip);
             return;
         }
+        await SwitchTargetAsync(item);
+    }
+
+    private async Task SwitchTargetAsync(ComboBoxItem item)
+    {
+        StartupPreferencesState preferences;
         try
         {
-            var preferences = _startupPreferencesService.Read();
-            _startupPreferencesService.SelectTarget(harness);
-            PresentTarget(installedVersion, preferences);
-            _isMissingStartupSkin = false;
-            _startupStatusMessage = null;
-            var skinId = harness ? preferences.HarnessSkinId : preferences.LastSelectedSkinId;
-            var selected = _skins.FirstOrDefault(card =>
-                string.Equals(card.Entry.Id, skinId, StringComparison.OrdinalIgnoreCase));
-            if (selected is not null && selected != SkinList.SelectedItem)
-            {
-                RevealLibraryCard(selected);
-                SetSkinSelectionSilently(selected);
-                SkinList.ScrollIntoView(selected);
-            }
-            else if (skinId is not null && selected is null)
-            {
-                SetSkinSelectionSilently(null);
-                _isMissingStartupSkin = true;
-                SetStartupStatus(AppLocalization.Format("上次选择的皮肤“{0}”已删除或不可用。请在管理器中选择其他皮肤。", skinId));
-            }
-            else
-            {
-                await UpdatePreviewFromOptionsAsync();
-            }
-            if (harness && skinId is null && _selectedPackage is { } initial)
-                RememberLastSelectedSkin(initial.Id);
-            if (!harness)
-                await RefreshRuntimeStatusAsync();
+            preferences = _startupPreferencesService.Read();
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
         {
-            ApplyTargetBox.SelectedIndex = _useHarness ? 1 : 0;
+            PresentTarget(item, new(false, false, (string)item.Tag, new()));
             SetStartupStatus(AppLocalization.Format("无法切换应用目标。{0}", ex.Message));
+            await UpdatePreviewFromOptionsAsync();
+            return;
         }
+
+        PresentTarget(item, preferences);
+        _isMissingStartupSkin = false;
+        _startupStatusMessage = null;
+        try
+        {
+            _startupPreferencesService.SelectTarget(TargetId);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
+        {
+            SetStartupStatus(AppLocalization.Format("无法保存应用目标。{0}", ex.Message));
+        }
+
+        var skinId = preferences.ForTarget(TargetId).SkinId;
+        var selected = _skins.FirstOrDefault(card =>
+            string.Equals(card.Entry.Id, skinId, StringComparison.OrdinalIgnoreCase));
+        if (selected is not null && selected != SkinList.SelectedItem)
+        {
+            RevealLibraryCard(selected);
+            SetSkinSelectionSilently(selected);
+            SkinList.ScrollIntoView(selected);
+        }
+        else if (skinId is not null && selected is null)
+        {
+            SetSkinSelectionSilently(null);
+            _isMissingStartupSkin = true;
+            SetStartupStatus(AppLocalization.Format("上次选择的皮肤“{0}”已删除或不可用。请在管理器中选择其他皮肤。", skinId));
+        }
+        else
+        {
+            if (UsingExtension && skinId is null && _selectedPackage is { } initial)
+                RememberLastSelectedSkin(initial.Id);
+            await UpdatePreviewFromOptionsAsync();
+        }
+        if (!UsingExtension) await RefreshRuntimeStatusAsync();
     }
 
-    private void PresentTarget(string? installedVersion, StartupPreferencesState preferences)
+    private void PresentTarget(ComboBoxItem item, StartupPreferencesState preferences)
     {
-        var harness = installedVersion is not null;
         Interlocked.Increment(ref _runtimeStatusSequence);
         _switchingTarget = true;
         try
         {
-            _useHarness = harness;
-            _harnessError = false;
+            _extension = item.DataContext as ISkinExtension;
+            TargetId = (string)item.Tag;
+            TargetName = (string)item.Content;
+            _extensionError = false;
             _appearanceSkinId = null;
-            ApplyTargetBox.SelectedIndex = harness ? 1 : 0;
-            var codex = harness ? Visibility.Collapsed : Visibility.Visible;
+            var codex = UsingExtension ? Visibility.Collapsed : Visibility.Visible;
             CodexTargetRow.Visibility = CodexStatusRow.Visibility = codex;
             SelectRuntimeTargetButton.Visibility = AdvancedSettingsExpander.Visibility = codex;
-            HarnessStatusRow.Visibility = harness ? Visibility.Visible : Visibility.Collapsed;
-            var transparency = harness ? preferences.HarnessTransparency : _codexTransparency;
+            HarnessStatusRow.Visibility = UsingExtension ? Visibility.Visible : Visibility.Collapsed;
+            var transparency = UsingExtension ? preferences.ForTarget(TargetId).Transparency : _codexTransparency;
             _previewTransparency = transparency ?? 30;
             PreviewTransparencyFollowCheckBox.IsChecked = transparency is null;
             RestoreTransparencyInput();
             UpdateTransparencyControls();
-            LoadTargetPreview(installedVersion);
-            if (harness) RefreshHarnessStatus();
+            LoadTargetPreview();
+            if (UsingExtension) RefreshExtensionStatus();
             UpdateRuntimeControls();
         }
         finally
@@ -141,23 +209,25 @@ public partial class MainWindow
         }
     }
 
-    private bool LoadTargetPreview(string? installedVersion)
+    private bool LoadTargetPreview(bool sameAdapter = false)
     {
-        var previous = _harnessPreview;
-        _harnessPreviewError = null;
+        var previous = _extensionPreview;
+        _extensionPreviewError = null;
         try
         {
-            _harnessPreview = installedVersion is null ? null : _harnessInstallation.LoadPreview(installedVersion);
+            var preview = _extension?.LoadPreview();
+            // Reuse a frame only for the same adapter. Different targets can ship identical scripts.
+            if (!sameAdapter || preview != previous) _extensionPreview = preview;
         }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
+        catch (Exception ex)
         {
-            _harnessPreview = null;
-            _harnessPreviewError = ex.Message;
+            _extensionPreview = null;
+            _extensionPreviewError = ex.Message;
         }
 
         UpdatePreviewHeading();
         UpdatePreviewBaseLabels();
-        if (_harnessPreview == previous) return false;
+        if (ReferenceEquals(_extensionPreview, previous)) return false;
 
         _previewNeedsRefresh = true;
         if (!_showingOriginal && !_previewClosed) PreviewBrowser.Visibility = Visibility.Collapsed;
@@ -165,20 +235,22 @@ public partial class MainWindow
     }
 
     private void UpdatePreviewHeading() =>
-        PreviewHeading.Text = AppLocalization.Get(_useHarness && _harnessPreview is null ? "Codex 示意预览" :
-            _isEditing ? "草稿预览" : _useHarness ? "DeepSeek Harness 预览" : "预览");
+        PreviewHeading.Text = UsingExtension && _extensionPreview is null ? AppLocalization.Get("Codex 示意预览") :
+            _isEditing ? AppLocalization.Get("草稿预览") : UsingExtension
+                ? AppLocalization.Format("{0} 预览", TargetName) : AppLocalization.Get("预览");
 
     private void SaveTargetTransparency()
     {
         int? transparency = PreviewTransparencyFollowCheckBox.IsChecked == true ? null : _previewTransparency;
-        if (!_useHarness)
+        if (!UsingExtension)
         {
             _codexTransparency = transparency;
             return;
         }
+
         try
         {
-            _startupPreferencesService.SetHarnessTransparency(transparency);
+            _startupPreferencesService.SetTransparency(TargetId, transparency);
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
         {
@@ -186,31 +258,31 @@ public partial class MainWindow
         }
     }
 
-    private async Task ApplyHarnessAsync(bool restore, bool appearanceOnly = false)
+    private async Task ApplyExtensionAsync(bool restore, bool appearanceOnly = false)
     {
         var package = _selectedPackage;
-        if (_runtimeOperationInProgress || (!restore && package is null)) return;
+        if (_runtimeOperationInProgress || _extension is not { } adapter || (!restore && package is null)) return;
         SetRuntimeOperationInProgress(true);
-        _harnessError = false;
+        _extensionError = false;
         try
         {
-            if (DetectHarness() is null)
+            if (UnavailableReason(adapter) is { } reason)
             {
-                ShowHarnessError((string)HarnessTargetItem.ToolTip);
+                ShowExtensionError(reason);
                 return;
             }
 
             if (restore)
             {
-                ShowHarnessStatus("正在恢复", AppLocalization.Get("正在恢复原生外观…"), "Accent");
-                await _harnessBridge.RestoreAsync(CancellationToken.None);
+                ShowExtensionStatus("正在恢复", AppLocalization.Get("正在恢复原生外观…"), "Accent");
+                await adapter.RestoreAsync(CancellationToken.None);
             }
             else
             {
                 double? transparency = PreviewTransparencyFollowCheckBox.IsChecked == true ? null : _previewTransparency;
                 if (appearanceOnly)
                 {
-                    var state = _harnessBridge.Inspect();
+                    var state = adapter.ReadState();
                     if (!string.Equals(state.SkinId, package!.Id, StringComparison.OrdinalIgnoreCase)) return;
                     transparency = state.Transparency;
                 }
@@ -218,15 +290,15 @@ public partial class MainWindow
                 {
                     RememberLastSelectedSkin(package!.Id);
                 }
-                ShowHarnessStatus("正在应用", package.Name, "Accent");
-                await _harnessBridge.ApplyAsync(package, PreferredSkinAppearance(package),
+                ShowExtensionStatus("正在应用", package.Name, "Accent");
+                await adapter.ApplyAsync(package, PreferredSkinAppearance(package),
                     transparency, ReadVideoSound().EffectiveVolume / 100d, CancellationToken.None);
             }
-            RefreshHarnessStatus();
+            RefreshExtensionStatus();
         }
         catch (Exception ex)
         {
-            ShowHarnessError(ex.Message);
+            ShowExtensionError(ex.Message);
         }
         finally
         {
@@ -234,16 +306,21 @@ public partial class MainWindow
         }
     }
 
-    private void RefreshHarnessStatus()
+    private void RefreshExtensionStatus()
     {
-        if (_harnessError) return;
+        if (_extensionError || _extension is null) return;
+        if (UnavailableReason(_extension) is { } reason)
+        {
+            ShowExtensionStatus("操作未完成", reason, "ErrorText");
+            return;
+        }
         try
         {
-            var state = _harnessBridge.Inspect();
+            var state = _extension.ReadState();
             if (string.IsNullOrEmpty(state.Revision))
             {
-                ShowHarnessStatus(state.Connected ? "已连接，尚未应用" : "已就绪",
-                    AppLocalization.Get("选择皮肤后即可应用到 DeepSeek Harness 主工作区。"), "Accent");
+                ShowExtensionStatus(state.Connected ? "已连接，尚未应用" : "已就绪",
+                    AppLocalization.Format("选择皮肤后即可应用到 {0}。", TargetName), "Accent");
                 return;
             }
 
@@ -253,35 +330,35 @@ public partial class MainWindow
             if (synced)
             {
                 if (name is null)
-                    ShowHarnessStatus("已恢复", AppLocalization.Get("已恢复 DeepSeek Harness 原生外观。"), "SuccessText");
+                    ShowExtensionStatus("已恢复", AppLocalization.Format("已恢复 {0} 原生外观。", TargetName), "SuccessText");
                 else
-                    ShowHarnessStatus("已应用", AppLocalization.Format("DeepSeek Harness 当前皮肤为“{0}”。", name), "SuccessText");
+                    ShowExtensionStatus("已应用", AppLocalization.Format("{0} 当前皮肤为“{1}”。", TargetName, name), "SuccessText");
             }
             else if (state.Connected)
             {
-                ShowHarnessStatus("已连接，等待同步", name is null
+                ShowExtensionStatus("已连接，等待同步", name is null
                     ? AppLocalization.Get("正在恢复原生外观…") : AppLocalization.Format("正在同步“{0}”。", name), "Accent");
             }
             else
             {
-                ShowHarnessStatus("待同步", name is null
+                ShowExtensionStatus("待同步", name is null
                     ? AppLocalization.Get("已保存恢复请求。拓展连接后将恢复原生外观。")
-                    : AppLocalization.Format("已保存“{0}”。打开 DeepSeek Harness 后将自动同步。", name), "WarningText");
+                    : AppLocalization.Format("已保存“{0}”。打开 {1} 后将自动同步。", name, TargetName), "WarningText");
             }
         }
         catch (Exception ex)
         {
-            ShowHarnessError(ex.Message);
+            ShowExtensionError(ex.Message);
         }
     }
 
-    private void ShowHarnessError(string message)
+    private void ShowExtensionError(string message)
     {
-        _harnessError = true;
-        ShowHarnessStatus("操作未完成", message, "ErrorText");
+        _extensionError = true;
+        ShowExtensionStatus("操作未完成", message, "ErrorText");
     }
 
-    private void ShowHarnessStatus(string label, string message, string color)
+    private void ShowExtensionStatus(string label, string message, string color)
     {
         HarnessStatusIndicator.SetResourceReference(Ellipse.FillProperty, color);
         HarnessStatusText.SetResourceReference(TextBlock.ForegroundProperty, color);

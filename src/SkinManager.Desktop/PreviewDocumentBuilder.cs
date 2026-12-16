@@ -40,11 +40,11 @@ internal static class PreviewDocumentBuilder
         var appearancePreference = ResolveAppearance(package, options);
         var initialAppearance = appearancePreference == "dark" ? "dark" : "light";
         var sidebar = options.SidebarVisible ? "open" : "closed";
-        var html = options.Harness is null ? StrictUtf8.GetString(basePackage.EntryBytes) :
+        var html = options.Extension is null ? StrictUtf8.GetString(basePackage.EntryBytes) :
             """<!doctype html><html><head><meta charset="utf-8"></head><body><div id="root"></div></body></html>""";
         html = SetRootAttribute(html, "data-theme", initialAppearance);
         html = SetRootAttribute(html, "data-skin-preview-mode", (package is null && marketStyle is null) || options.ShowOriginalBase ? "base" : "package");
-        if (options.Harness is null)
+        if (options.Extension is null)
         {
             html = SetRootAttribute(html, "data-fixture-page", fixturePage);
             html = SetRootAttribute(html, "data-fixture-sidebar", sidebar);

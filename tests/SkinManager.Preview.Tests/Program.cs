@@ -222,6 +222,16 @@ internal static class Program
                     _cleanupRoot = Directory.CreateTempSubdirectory("SkinManagerExtensions").FullName;
                     await ExtensionMarketChecks.RunAsync(_cleanupRoot);
                 }
+                else if (args is ["--extension-catalog-only"])
+                {
+                    _cleanupRoot = Directory.CreateTempSubdirectory("SkinManagerCatalog").FullName;
+                    await ExtensionCatalogChecks.RunAsync(_cleanupRoot);
+                }
+                else if (args is ["--targets-only"])
+                {
+                    _cleanupRoot = Directory.CreateTempSubdirectory("SkinManagerTargets").FullName;
+                    await TargetChecks.RunAsync(_cleanupRoot);
+                }
                 else if (args is ["--support-site-only"])
                 {
                     _cleanupRoot = Directory.CreateTempSubdirectory("SkinManagerSupport").FullName;
@@ -660,8 +670,8 @@ internal static class Program
     {
         var appAssembly = typeof(MainWindow).Assembly;
         var version = UpdateCoordinator.ReadCurrentVersion(appAssembly);
-        Check(version == new Version(3, 3, 3) && UpdateCoordinator.ReadCurrentVersionTag(appAssembly) == "3.3.3",
-            "更新比较读取正式版本 3.3.3");
+        Check(version == new Version(3, 4, 0) && UpdateCoordinator.ReadCurrentVersionTag(appAssembly) == "3.4.0",
+            "更新比较读取正式版本 3.4.0");
         var reviewRoot = Path.Combine(Path.GetTempPath(), "SkinManagerPreviewReview", Guid.NewGuid().ToString("N"));
         _cleanupRoot = reviewRoot;
         Directory.CreateDirectory(reviewRoot);

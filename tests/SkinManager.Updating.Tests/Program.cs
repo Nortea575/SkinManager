@@ -185,16 +185,18 @@ internal static class Program
         var archive = new { name = "ancimen-skinmanager-harness-999.0.0.tgz" };
         var mixed = ReleasesJson(
             Release(extensionTag, archive),
+            Release("ext-sample-target-v1000.0.0", new { name = "skinmanager-sample-target-1000.0.0.dll" }),
             Release("harness-v1000.0.0-beta.1", archive, prerelease: true),
             Release("v3.3.1", Asset("v3.3.1", [1])),
             Release("v3.4.0-beta.1", Asset("v3.4.0-beta.1", [2]), prerelease: true),
             Release("v3.5.0", Asset("v3.5.0", [3]), draft: true),
             Release("v3.3.0", Asset("v3.3.0", [4])));
+        foreach (var latestTag in new[] { extensionTag, "ext-sample-target-v1000.0.0" })
         foreach (var includePrereleases in new[] { false, true })
         {
             var handler = new FakeHandler((request, _) => Task.FromResult(JsonResponse(request.RequestUri!.AbsoluteUri switch
             {
-                releases + "/latest" => ReleaseJson(extensionTag, [archive]),
+                releases + "/latest" => ReleaseJson(latestTag, [archive]),
                 releases + "?per_page=100&page=1" => mixed,
                 _ => throw new InvalidOperationException($"Unexpected request {request.RequestUri}")
             }, request)));

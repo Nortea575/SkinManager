@@ -610,7 +610,8 @@
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock x:Name="PreviewHeading" Text="{local:Loc '预览'}" FontSize="16" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" />
+                        <TextBlock x:Name="PreviewHeading" Text="{local:Loc '预览'}" FontSize="16" Style="{StaticResource SectionTitle}" VerticalAlignment="Center"
+                                   MaxWidth="260" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
                         <DockPanel Grid.Column="1">
                             <TextBlock x:Name="PreviewStatus" FontSize="11"
                                        Foreground="{DynamicResource SecondaryText}" TextTrimming="CharacterEllipsis"
@@ -762,8 +763,8 @@
                                           SelectedIndex="0" AutomationProperties.Name="{local:Loc '应用目标'}"
                                           DropDownOpened="ApplyTargetBox_DropDownOpened"
                                           SelectionChanged="ApplyTargetBox_SelectionChanged">
-                                    <ComboBoxItem Content="Codex" />
-                                    <ComboBoxItem x:Name="HarnessTargetItem" Content="DeepSeek Harness" IsEnabled="False"
+                                    <ComboBoxItem x:Name="CodexTargetItem" Tag="codex" Content="Codex" />
+                                    <ComboBoxItem x:Name="HarnessTargetItem" Tag="harness" Content="DeepSeek Harness" IsEnabled="False"
                                                   ToolTipService.ShowOnDisabled="True" />
                                 </ComboBox>
                             </Grid>

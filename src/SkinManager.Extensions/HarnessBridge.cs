@@ -6,9 +6,6 @@ using SkinManager.Core;
 
 namespace SkinManager.Extensions;
 
-public sealed record HarnessState(bool Connected, string? AppliedRevision, string? Revision,
-    string? SkinId, double? Transparency, SkinAppearance Appearance, double Volume);
-
 public sealed class HarnessBridge
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
@@ -46,13 +43,13 @@ public sealed class HarnessBridge
     private sealed record Selection(string? Revision, string? SkinId, double? Transparency, SkinAppearance Appearance, double Volume);
     private sealed record Receipt(string? Revision, long Timestamp);
 
-    public HarnessState Inspect()
+    public ExtensionState Inspect()
     {
         var selection = Read<Selection>(_manifest);
         var receipt = Read<Receipt>(Path.Combine(_directory, "status.json"));
         var connected = receipt is not null &&
             DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - receipt.Timestamp is >= 0 and <= 30_000;
-        return new HarnessState(connected, connected ? receipt!.Revision : null, selection?.Revision,
+        return new ExtensionState(connected, connected ? receipt!.Revision : null, selection?.Revision,
             selection?.SkinId, selection?.Transparency, selection?.Appearance ?? SkinAppearance.System, selection?.Volume ?? 0);
     }
 
@@ -88,7 +85,7 @@ public sealed class HarnessBridge
                 var skin = SkinResolver.Resolve(package, mode, scene, (100 - transparency) / 100);
                 var image = skin.Background?.ImagePath;
                 var music = image + SkinDraft.VideoAudioSuffix;
-                scenes[scene == SkinScene.Home ? "home" : "conversation"] = SceneStyle(skin,
+                scenes[scene == SkinScene.Home ? "home" : "conversation"] = SkinStyle.SceneStyle(skin,
                     image is null ? null : Asset(image),
                     SkinPackageReader.IsSupportedVideoPath(image) && package.Files.ContainsKey(music) ? Asset(music) : null);
             }
@@ -111,29 +108,6 @@ public sealed class HarnessBridge
         PruneMedia(assets.Keys);
         return revision;
     }, token);
-
-    // The offline preview owns its media layer and never writes to the desktop profile.
-    public static string SerializePreviewStyle(ResolvedSkin skin) =>
-        JsonSerializer.Serialize(SceneStyle(skin, null, null), Json);
-
-    private static object SceneStyle(ResolvedSkin skin, string? image, string? audio) => new
-    {
-        tokens = Values(skin.Tokens),
-        components = skin.Components.ToDictionary(pair => pair.Key, pair => new
-        {
-            properties = Values(pair.Value.Properties),
-            states = pair.Value.States.ToDictionary(s => s.Key, s => Values(s.Value))
-        }),
-        panelOpacity = skin.PanelOpacityOverride,
-        background = skin.Background is not { } bg ? null : new
-        {
-            bg.Color, bg.Fit, bg.FocusX, bg.FocusY, bg.Opacity, bg.OverlayColor, bg.OverlayOpacity, image, audio
-        }
-    };
-
-    private static Dictionary<string, object> Values(IReadOnlyDictionary<string, SkinValue> values) =>
-        values.ToDictionary(pair => pair.Key, pair =>
-            (object?)pair.Value.Number ?? (object?)pair.Value.Shadow ?? pair.Value.Text!);
 
     public Task<string> SetVolumeAsync(double volume, CancellationToken token) => WriteAsync(() =>
     {

@@ -15,7 +15,7 @@ public partial class MainWindow
         if (_isBusy || _isEditing || _editingColor || _runtimeOperationInProgress ||
             sender is not Button { DataContext: ColorSwatch swatch } || _selectedPackage is not { } package ||
             _previewRenderer is not { CurrentResolvedSkin: { } resolved } renderer ||
-            !renderer.IsCurrentPackageReady(package, _harnessPreview) || !resolved.Colors.ContainsKey(swatch.RawName)) return;
+            !renderer.IsCurrentPackageReady(package, _extensionPreview) || !resolved.Colors.ContainsKey(swatch.RawName)) return;
 
         var draft = SkinDraft.FromPackage(package);
         var key = swatch.RawName;

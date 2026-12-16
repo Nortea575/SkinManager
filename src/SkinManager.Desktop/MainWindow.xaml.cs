@@ -137,7 +137,8 @@ public partial class MainWindow : Window
         IStartupPreferencesService? startupPreferencesService = null,
         bool launchedByAutostart = false,
         HarnessInstallation? harnessInstallation = null,
-        HarnessBridge? harnessBridge = null)
+        HarnessBridge? harnessBridge = null,
+        ExtensionStore? extensionStore = null)
     {
         _store = store;
         _skinOrderStore = new SkinOrderStore(Path.Combine(store.DataDirectory, ".skin-order.json"));
@@ -156,6 +157,7 @@ public partial class MainWindow : Window
         _launchedByAutostart = launchedByAutostart;
         _harnessInstallation = harnessInstallation ?? new HarnessInstallation();
         _harnessBridge = harnessBridge ?? new HarnessBridge();
+        _extensionStore = extensionStore ?? new ExtensionStore();
         _confirmInstanceClose = confirmInstanceClose;
         _confirmInstanceForceClose = confirmInstanceForceClose;
         _runtimeStatusReader = runtimeStatusReader;
@@ -165,6 +167,7 @@ public partial class MainWindow : Window
         _marketAccountAuthProviderFactory = marketAccountAuthProviderFactory;
         _closeAfterSuccessfulInstall = closeAfterSuccessfulInstall;
         InitializeComponent();
+        HarnessTargetItem.DataContext = new HarnessExtension(_harnessInstallation, _harnessBridge);
         Icon = App.ReadApplicationIcon();
         WindowMotion.Attach(this, animateWindow: false, animateClose: false, animateButtonPress: false);
         AppThemeService.ThemeChanged += MainWindow_ThemeChanged;
@@ -212,6 +215,7 @@ public partial class MainWindow : Window
             _windowClosed = true;
             StopLibraryThumbnailLoading();
             CloseTrayResources();
+            if (extensionStore is null) _extensionStore.Dispose();
             _startupLifetimeCancellation.Cancel();
             AppThemeService.ThemeChanged -= MainWindow_ThemeChanged;
             AppThemeService.MenuLayoutChanged -= MainWindow_MenuLayoutChanged;
@@ -259,8 +263,8 @@ public partial class MainWindow : Window
 
     private async void ApplyRuntimeButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_useHarness)
-            await ApplyHarnessAsync(restore: false);
+        if (UsingExtension)
+            await ApplyExtensionAsync(restore: false);
         else
             await ApplySelectedSkinAsync(fromAutostart: false);
     }
@@ -438,7 +442,7 @@ public partial class MainWindow : Window
 
     private async void LaunchDebugButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_useHarness || _runtimeOperationInProgress || !TryReadRuntimePort(out var port))
+        if (UsingExtension || _runtimeOperationInProgress || !TryReadRuntimePort(out var port))
         {
             return;
         }
@@ -460,9 +464,9 @@ public partial class MainWindow : Window
 
     private async void RemoveRuntimeButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_useHarness)
+        if (UsingExtension)
         {
-            await ApplyHarnessAsync(restore: true);
+            await ApplyExtensionAsync(restore: true);
             return;
         }
 
@@ -503,7 +507,7 @@ public partial class MainWindow : Window
         var sequence = Volatile.Read(ref _runtimeStatusSequence);
         _ = Dispatcher.InvokeAsync(() =>
         {
-            if (!_windowClosed && !_useHarness && sequence == Volatile.Read(ref _runtimeStatusSequence))
+            if (!_windowClosed && !UsingExtension && sequence == Volatile.Read(ref _runtimeStatusSequence))
             {
                 DisplayRuntimeStatus(status, preserveRuntimeResult: true);
             }
@@ -575,7 +579,7 @@ public partial class MainWindow : Window
 
     private async void SelectRuntimeTargetButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_useHarness || _runtimeOperationInProgress || _isBusy || _isEditing || _codexInstanceService is not { } instanceService)
+        if (UsingExtension || _runtimeOperationInProgress || _isBusy || _isEditing || _codexInstanceService is not { } instanceService)
         {
             return;
         }
@@ -744,10 +748,10 @@ public partial class MainWindow : Window
             if (_previewStatusSource is not null)
                 SetPreviewStatus(_previewStatusSource, _previewStatusPersistent);
 
-            if (_useHarness)
+            if (UsingExtension)
             {
-                RefreshHarnessStatus();
-                if (_harnessPreview is not null) _ = UpdatePreviewFromOptionsAsync();
+                RefreshExtensionStatus();
+                if (_extensionPreview is not null) _ = UpdatePreviewFromOptionsAsync();
             }
             else if (_lastRuntimeStatus is { } status)
             {
@@ -948,7 +952,7 @@ public partial class MainWindow : Window
 
     private async void LocateConnectedWindowButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_useHarness || _runtimeOperationInProgress || _isBusy || _codexInstanceService is not { } instanceService ||
+        if (UsingExtension || _runtimeOperationInProgress || _isBusy || _codexInstanceService is not { } instanceService ||
             _lastRuntimeStatus?.ConnectedInstance is not { } connectedIdentity)
         {
             return;
@@ -1011,7 +1015,7 @@ public partial class MainWindow : Window
         if (_runtimeOperationInProgress != inProgress)
         {
             Interlocked.Increment(ref _runtimeStatusSequence);
-            if (inProgress && !_useHarness)
+            if (inProgress && !UsingExtension)
             {
                 _protectedRuntimeResultMessage = null;
             }
@@ -1039,32 +1043,32 @@ public partial class MainWindow : Window
             return;
         }
 
-        RuntimePortInput.IsEnabled = !_useHarness && !_runtimeOperationInProgress;
+        RuntimePortInput.IsEnabled = !UsingExtension && !_runtimeOperationInProgress;
         var ready = !_runtimeOperationInProgress && !_isBusy && !_isEditing;
         TopSupportButton.IsEnabled = MarketEntryButton.IsEnabled = ready;
         ApplyTargetBox.IsEnabled = ExtensionMarketButton.IsEnabled = ready;
         WallpaperEntryButton.IsEnabled = ImportWallpaperMenuItem.IsEnabled = CompactImportWallpaperMenuItem.IsEnabled =
             !_runtimeOperationInProgress && !_isBusy && !_isEditing && _sources is not null;
-        LaunchDebugButton.IsEnabled = !_useHarness && !_runtimeOperationInProgress && !_isEditing;
+        LaunchDebugButton.IsEnabled = !UsingExtension && !_runtimeOperationInProgress && !_isEditing;
         ApplyRuntimeButton.IsEnabled = ready && _selectedPackage is not null;
         RemoveRuntimeButton.IsEnabled = !_runtimeOperationInProgress && !_isEditing;
-        SelectRuntimeTargetButton.IsEnabled = !_useHarness && ready && _codexInstanceService is not null;
+        SelectRuntimeTargetButton.IsEnabled = !UsingExtension && ready && _codexInstanceService is not null;
         SettingsEntryButton.IsEnabled = !_runtimeOperationInProgress && !_isBusy && !_isEditing;
         TopSettingsButton.IsEnabled = SettingsEntryButton.IsEnabled;
-        LocateConnectedWindowButton.IsEnabled = !_useHarness && ready &&
+        LocateConnectedWindowButton.IsEnabled = !UsingExtension && ready &&
             _codexInstanceService is not null && _lastRuntimeStatus?.ConnectedInstance is not null;
         CancelRuntimeActionButton.Visibility = _runtimeOperationInProgress && _runtimeActionCancellable
             ? Visibility.Visible : Visibility.Collapsed;
         CancelRuntimeActionButton.IsEnabled = _runtimeOperationInProgress && _runtimeActionCancellable &&
             _runtimeActionCancellation?.IsCancellationRequested != true;
-        var currentPortMatches = !_useHarness && _lastRuntimeStatus is { State: RuntimeStatusState.Connected } connectedStatus &&
+        var currentPortMatches = !UsingExtension && _lastRuntimeStatus is { State: RuntimeStatusState.Connected } connectedStatus &&
             TryParseRuntimePort(RuntimePortInput.Text, out var requestedPort) &&
             TryReadRuntimeStatusPort(connectedStatus, out var connectedPort) && requestedPort == connectedPort;
         var hasActiveConnection = currentPortMatches;
         RuntimeSelectedSkinText.Text = _selectedPackage is { } package
             ? package.Name
-            : AppLocalization.Get(_useHarness ? "先选择要应用的皮肤" : "尚未选择皮肤；可以先启动调试版 Codex");
-        RuntimePrimaryActionText.Text = AppLocalization.Get(_useHarness ? "应用皮肤" : RuntimeConnectionViewState.GetPrimaryActionLabel(
+            : AppLocalization.Get(UsingExtension ? "先选择要应用的皮肤" : "尚未选择皮肤；可以先启动调试版 Codex");
+        RuntimePrimaryActionText.Text = AppLocalization.Get(UsingExtension ? "应用皮肤" : RuntimeConnectionViewState.GetPrimaryActionLabel(
             hasActiveConnection,
             _selectedConnectionInstance is not null,
             _selectedPackage is not null));
@@ -2170,7 +2174,7 @@ public partial class MainWindow : Window
                     await _previewDisplayGate.WaitAsync();
                     try
                     {
-                        var packageReady = renderer.IsCurrentPackageReady(package, _harnessPreview) ||
+                        var packageReady = renderer.IsCurrentPackageReady(package, _extensionPreview) ||
                                            await renderer.DisplayPackageAsync(package, GetPreviewOptions(package));
                         if (packageReady && await renderer.DisplayOriginalImageAsync(originalPath) &&
                             transition == _originalTransitionSequence && ReferenceEquals(_selectedPackage, package))
@@ -2264,7 +2268,7 @@ public partial class MainWindow : Window
                     var options = GetPreviewOptions(package);
                     var displayed = await renderer.DisplayPackageAsync(package, options);
                     if (transition != _originalTransitionSequence || !ReferenceEquals(_selectedPackage, package) ||
-                        options.Harness != _harnessPreview)
+                        !ReferenceEquals(options.Extension, _extensionPreview))
                     {
                         return;
                     }
@@ -2497,7 +2501,7 @@ public partial class MainWindow : Window
                 ? null
                 : _previewTransparency,
             ShowOriginalBase: PreviewOriginalBaseCheckBox.IsChecked == true,
-            Harness: _harnessPreview);
+            Extension: _extensionPreview);
     }
 
     private static string SelectedPreviewValue(ComboBox comboBox, string fallback) =>
@@ -2559,20 +2563,20 @@ public partial class MainWindow : Window
 
     private void UpdatePreviewBaseLabels()
     {
-        if (_harnessPreview is { } preview)
+        if (_extensionPreview is { } preview)
         {
-            PreviewBaseVersion.Text = AppLocalization.Format("Harness 拓展 · {0}", preview.Version);
+            PreviewBaseVersion.Text = AppLocalization.Format("拓展 · {0}", preview.Version);
             PreviewViewport.ToolTip = PreviewBaseVersion.ToolTip =
-                AppLocalization.Format("DeepSeek Harness 离线示例 · 拓展 {0}", preview.Version);
+                AppLocalization.Format("{0} 离线示例 · 拓展 {1}", TargetName, preview.Version);
             return;
         }
-        if (_useHarness)
+        if (UsingExtension)
         {
-            var notice = AppLocalization.Get(_harnessPreviewError is null
-                ? "请在拓展市场更新 Harness 拓展" : "请在拓展市场重装 Harness 拓展");
+            var notice = AppLocalization.Get(_extensionPreviewError is null
+                ? "暂无专属预览，可在拓展市场检查更新" : "预览加载失败，请在拓展市场重装拓展");
             PreviewBaseVersion.Text = notice;
-            PreviewViewport.ToolTip = PreviewBaseVersion.ToolTip = _harnessPreviewError is null
-                ? notice : notice + Environment.NewLine + _harnessPreviewError;
+            PreviewViewport.ToolTip = PreviewBaseVersion.ToolTip = _extensionPreviewError is null
+                ? notice : notice + Environment.NewLine + _extensionPreviewError;
             return;
         }
 
@@ -2629,15 +2633,15 @@ public partial class MainWindow : Window
         try
         {
             var preferences = _startupPreferencesService.Read();
-            var restoreHarness = preferences.UseHarness &&
-                !(_launchedByAutostart && preferences.ShouldApplyLastSelectedSkinOnAutostart);
-            PresentTarget(restoreHarness ? DetectHarness() : null, preferences);
-            if (restoreHarness && !_useHarness)
-                _startupStatusMessage = AppLocalization.Get("上次使用的 Harness 拓展暂不可用。当前目标为 Codex，请在拓展市场检查安装状态。");
+            var requested = _launchedByAutostart && preferences.ShouldApplyLastSelectedSkinOnAutostart
+                ? "codex" : preferences.TargetId;
+            PresentTarget(RefreshTargetItems(requested), preferences);
+            if (requested != TargetId)
+                _startupStatusMessage = AppLocalization.Get("上次使用的拓展暂不可用。当前目标为 Codex，请在拓展市场检查安装状态。");
             _startupAutostartSkinId = preferences.ShouldApplyLastSelectedSkinOnAutostart
                 ? preferences.LastSelectedSkinId
                 : null;
-            var savedSkinId = _useHarness ? preferences.HarnessSkinId : preferences.LastSelectedSkinId;
+            var savedSkinId = preferences.ForTarget(TargetId).SkinId;
             var catalog = _store.GetCatalog();
             var hasSavedSkin = !string.IsNullOrWhiteSpace(savedSkinId);
             var selectedSkinExists = hasSavedSkin &&
@@ -2700,7 +2704,7 @@ public partial class MainWindow : Window
     {
         try
         {
-            _startupPreferencesService.RecordLastSelectedSkin(skinId, _useHarness);
+            _startupPreferencesService.RecordLastSelectedSkin(skinId, TargetId);
         }
         catch (Exception exception)
         {
@@ -2710,9 +2714,9 @@ public partial class MainWindow : Window
 
     private void SetStartupStatus(string message)
     {
-        if (_useHarness)
+        if (UsingExtension)
         {
-            ShowHarnessError(message);
+            ShowExtensionError(message);
             return;
         }
 
@@ -2764,14 +2768,14 @@ public partial class MainWindow : Window
 
     private async Task RefreshRuntimeStatusAsync(bool checkTarget = true)
     {
-        if (_windowClosed || !_readRuntimeStatusOnLoad || _runtimeStatusRefreshInProgress || _runtimeOperationInProgress)
+        if (_windowClosed || !_readRuntimeStatusOnLoad || _runtimeStatusRefreshInProgress || _runtimeOperationInProgress || _switchingTarget)
         {
             return;
         }
 
-        if (_useHarness)
+        if (UsingExtension)
         {
-            RefreshHarnessStatus();
+            RefreshExtensionStatus();
             return;
         }
 
@@ -2847,14 +2851,14 @@ public partial class MainWindow : Window
 
     private async void RuntimeStatusRefreshTimer_Tick(object? sender, EventArgs e)
     {
-        if (_useHarness || _lastRuntimeStatus?.State is RuntimeStatusState.Connected or RuntimeStatusState.Applying)
+        if (UsingExtension || _lastRuntimeStatus?.State is RuntimeStatusState.Connected or RuntimeStatusState.Applying)
             await RefreshRuntimeStatusAsync(checkTarget: false);
     }
 
     private async Task RenderPreviewAsync(SkinPackage package)
     {
         await _previewDisplayGate.WaitAsync();
-        var target = _harnessPreview;
+        var target = _extensionPreview;
         try
         {
             if (!_previewInitialized || _showingOriginal)
@@ -2877,7 +2881,7 @@ public partial class MainWindow : Window
             }
 
             var displayed = await renderer.DisplayPackageAsync(package, GetPreviewOptions(package));
-            if (target != _harnessPreview) return;
+            if (!ReferenceEquals(target, _extensionPreview)) return;
             if (!displayed || !ReferenceEquals(_selectedPackage, package) || _showingOriginal)
             {
                 if (ReferenceEquals(_selectedPackage, package) && !_showingOriginal)
@@ -2898,7 +2902,7 @@ public partial class MainWindow : Window
         }
         catch (Exception exception)
         {
-            if (ReferenceEquals(_selectedPackage, package) && target == _harnessPreview)
+            if (ReferenceEquals(_selectedPackage, package) && ReferenceEquals(target, _extensionPreview))
             {
                 ShowPreviewError(exception);
             }
@@ -2911,7 +2915,7 @@ public partial class MainWindow : Window
 
     private void ShowPreviewError(Exception exception)
     {
-        _previewInitializationFailed = !_previewInitialized || _harnessPreview is null;
+        _previewInitializationFailed = !_previewInitialized || _extensionPreview is null;
         _previewErrorMessage = exception.Message;
         PreviewBrowser.Visibility = Visibility.Collapsed;
         OriginalImageLayer.Visibility = Visibility.Collapsed;
@@ -3127,18 +3131,18 @@ public partial class MainWindow : Window
                     var resolvedMissingSkin = _isMissingStartupSkin;
                     _isMissingStartupSkin = false;
                     _startupStatusMessage = null;
-                    if (resolvedMissingSkin && !_useHarness)
+                    if (resolvedMissingSkin && !UsingExtension)
                     {
                         _protectedRuntimeResultMessage = null;
                     }
 
                     try
                     {
-                        _startupPreferencesService.RecordLastSelectedSkin(card.Entry.Id, _useHarness);
-                        if (resolvedMissingSkin && _useHarness)
+                        _startupPreferencesService.RecordLastSelectedSkin(card.Entry.Id, TargetId);
+                        if (resolvedMissingSkin && UsingExtension)
                         {
-                            _harnessError = false;
-                            RefreshHarnessStatus();
+                            _extensionError = false;
+                            RefreshExtensionStatus();
                         }
                         else if (resolvedMissingSkin)
                         {
@@ -3223,7 +3227,7 @@ public partial class MainWindow : Window
         {
             try
             {
-                _startupPreferencesService.RecordLastSelectedSkin(selection.Entry.Id, _useHarness);
+                _startupPreferencesService.RecordLastSelectedSkin(selection.Entry.Id, TargetId);
             }
             catch (Exception exception)
             {
@@ -3359,7 +3363,7 @@ public partial class MainWindow : Window
     private void UpdateColorItemsFromResolvedSkin(SkinPackage package)
     {
         if (_editingColor || !ReferenceEquals(_selectedPackage, package) ||
-            _previewRenderer?.CurrentResolvedSkin is not { } resolved || !_previewRenderer.IsCurrentPackageReady(package, _harnessPreview))
+            _previewRenderer?.CurrentResolvedSkin is not { } resolved || !_previewRenderer.IsCurrentPackageReady(package, _extensionPreview))
         {
             return;
         }

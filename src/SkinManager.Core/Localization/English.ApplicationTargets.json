@@ -1,0 +1,16 @@
+{
+  "拓展暂不可用": "Extension unavailable",
+  "无法保存应用目标。{0}": "Couldn't save the target app. {0}",
+  "上次使用的拓展暂不可用。当前目标为 Codex，请在拓展市场检查安装状态。": "The last extension is unavailable. Codex is selected. Check the installation in Extensions.",
+  "{0} 预览": "{0} preview",
+  "拓展 · {0}": "Extension · {0}",
+  "{0} 离线示例 · 拓展 {1}": "Offline {0} sample · Extension {1}",
+  "暂无专属预览，可在拓展市场检查更新": "No preview available. Check for updates in Extensions.",
+  "预览加载失败，请在拓展市场重装拓展": "Preview failed. Reinstall in Extensions.",
+  "拓展预览加载失败，请在拓展市场更新或重装拓展。": "Couldn't load the preview. Update or reinstall the extension in Extensions.",
+  "选择皮肤后即可应用到 {0}。": "Choose a skin to apply to {0}.",
+  "已恢复 {0} 原生外观。": "{0} is back to its original appearance.",
+  "{0} 当前皮肤为“{1}”。": "{0} is using “{1}”.",
+  "已保存“{0}”。打开 {1} 后将自动同步。": "“{0}” is saved. It will sync when you open {1}.",
+  "{0} 皮肤音量": "{0} skin volume"
+}

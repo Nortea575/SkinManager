@@ -172,6 +172,21 @@ internal static class InstallationTests
             SetState("1.0.0", true);
             await manager.UninstallAsync(default);
             Check(manager.Inspect() is { InstalledVersion: null, Enabled: false }, "Removal also works without SkinManager's archive cache");
+            var manualHome = Path.Combine(root.FullName, "手动安装 与 预览");
+            var manual = new HarnessInstallation(manualHome, () => (exe, clientVersion, true),
+                _ => throw new Exception("Manual path preparation must not launch any CLI"), http);
+            var bundledPath = await manual.PrepareManualInstallAsync(null, null, default);
+            Check(Path.IsPathFullyQualified(bundledPath) && File.ReadAllBytes(bundledPath).SequenceEqual(ExtensionRelease.ReadBundled()),
+                "Manual install returns a persistent, verified absolute path even when Harness is open");
+            var manualUpdate = await manual.PrepareManualInstallAsync(update, null, default);
+            Check(File.ReadAllBytes(manualUpdate).SequenceEqual(remote)
+                && File.ReadAllBytes(manualUpdate + ".sha256").SequenceEqual(SHA256.HashData(remote))
+                && !Directory.Exists(Path.Combine(manualHome, "profiles")), "Manual update saves verified preview bytes without profile edits");
+            var manualClient = Path.Combine(manualHome, "profiles", "desktop", "node_modules", Id, "client.js");
+            Directory.CreateDirectory(Path.GetDirectoryName(manualClient)!);
+            File.WriteAllBytes(manualClient, ExtensionRelease.VerifyPackage(remote, update!.Version)!);
+            Check(manual.LoadPreview(update.Version)?.Version == update.Version, "Manual update preview after external installation");
+            await Fails<OperationCanceledException>(() => manual.PrepareManualInstallAsync(null, null, new CancellationToken(true)));
             await TestRecoveryAsync(home, exe, http, update!, SetState);
             await TestReleasesAsync();
             Console.WriteLine("Harness extension installation and release checks passed.");

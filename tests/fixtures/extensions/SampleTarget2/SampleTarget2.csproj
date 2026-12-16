@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyVersion>1.1.0.0</AssemblyVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\SampleTarget\Adapter.cs" Link="Adapter.cs" />
+    <ProjectReference Include="..\..\..\..\src\SkinManager.Extensions\SkinManager.Extensions.csproj" />
+  </ItemGroup>
+</Project>

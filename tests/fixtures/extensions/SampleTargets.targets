@@ -1,0 +1,12 @@
+<Project>
+  <ItemGroup>
+    <SampleAdapter Include="$(MSBuildThisFileDirectory)SampleTarget\SampleTarget.csproj;$(MSBuildThisFileDirectory)SampleTarget2\SampleTarget2.csproj" />
+    <ProjectReference Include="@(SampleAdapter)" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+  <Target Name="CopySampleAdapters" AfterTargets="Build">
+    <MSBuild Projects="@(SampleAdapter)" Targets="GetTargetPath">
+      <Output TaskParameter="TargetOutputs" ItemName="AdapterOutputs" />
+    </MSBuild>
+    <Copy SourceFiles="@(AdapterOutputs)" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

@@ -11,8 +11,6 @@ public sealed record HarnessStatus(
     string? ExecutablePath, string? ClientVersion, string? InstalledVersion,
     bool Running, bool Initialized, bool Compatible, bool Enabled);
 
-public sealed record HarnessPreview(string Version, string Script);
-
 public sealed class HarnessInstallation
 {
     public const string BundledVersion = "1.1.0";
@@ -75,7 +73,7 @@ public sealed class HarnessInstallation
         return new(path, version, installedVersion, running, true, compatible, enabled);
     }
 
-    public HarnessPreview? LoadPreview(string installedVersion)
+    public ExtensionPreview? LoadPreview(string installedVersion)
     {
         if (Version.Parse(installedVersion) < new Version(1, 1, 0)) return null;
 
@@ -104,7 +102,7 @@ public sealed class HarnessInstallation
         using var script = File.OpenRead(path);
         if (script.Length != client.Length || !SHA256.HashData(script).AsSpan().SequenceEqual(SHA256.HashData(client)))
             throw PreviewMismatch();
-        return new HarnessPreview(installedVersion, Encoding.UTF8.GetString(client));
+        return new ExtensionPreview(installedVersion, Encoding.UTF8.GetString(client));
     }
 
     private static InvalidDataException PreviewMismatch() =>
@@ -118,6 +116,54 @@ public sealed class HarnessInstallation
         ChangeAsync(false, release, progress, token, confirmCacheDownload);
 
     public Task UninstallAsync(CancellationToken token) => ChangeAsync(true, null, null, token, null);
+
+    // The desktop plugin manager accepts the absolute archive path while Harness is running.
+    public async Task<string> PrepareManualInstallAsync(ExtensionRelease? release, IProgress<double>? progress, CancellationToken token)
+    {
+        await _operation.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            var (archive, data, _) = await PreparePackageAsync(release, progress, token).ConfigureAwait(false);
+            if (release is not null && release.Version != BundledVersion)
+                await File.WriteAllBytesAsync(archive + ".sha256", SHA256.HashData(data), token).ConfigureAwait(false);
+            progress?.Report(1);
+            return archive;
+        }
+        finally
+        {
+            _operation.Release();
+        }
+    }
+
+    private async Task<(string Archive, byte[] Data, bool Cached)> PreparePackageAsync(
+        ExtensionRelease? release, IProgress<double>? progress, CancellationToken token, Action? beforeCommit = null)
+    {
+        var version = release?.Version ?? BundledVersion;
+        progress?.Report(0);
+        var data = release is null ? ExtensionRelease.ReadBundled()
+            : await release.DownloadAsync(_http, progress, token).ConfigureAwait(false);
+        ExtensionRelease.VerifyPackage(data, version);
+        token.ThrowIfCancellationRequested();
+
+        // pnpm keeps a file: dependency in the profile, including after a manual installation.
+        var directory = Path.Combine(_home, "skinmanager-packages");
+        Directory.CreateDirectory(directory);
+        var archive = Path.Combine(directory, ExtensionRelease.FileName(version));
+        var cached = File.Exists(archive);
+        var temp = $"{archive}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            await File.WriteAllBytesAsync(temp, data, token).ConfigureAwait(false);
+            beforeCommit?.Invoke();
+            token.ThrowIfCancellationRequested();
+            File.Move(temp, archive, overwrite: cached);
+        }
+        finally
+        {
+            File.Delete(temp);
+        }
+        return (archive, data, cached);
+    }
 
     private async Task ChangeAsync(bool remove, ExtensionRelease? release, IProgress<double>? progress, CancellationToken token,
         Func<Task<bool>>? confirmCacheDownload)
@@ -168,29 +214,11 @@ public sealed class HarnessInstallation
                     throw new InvalidOperationException(AppLocalization.Get("当前 Harness 拓展版本较新，已取消降级。"));
                 var fileName = ExtensionRelease.FileName(version);
                 var initial = ProfileFiles(fileName);
-                progress?.Report(0);
-                var data = release is null ? ExtensionRelease.ReadBundled()
-                    : await release.DownloadAsync(_http, progress, token).ConfigureAwait(false);
-                ExtensionRelease.VerifyPackage(data, version);
-                token.ThrowIfCancellationRequested();
-
-                // pnpm keeps a file: dependency in the profile. Keep this version available until it is replaced or removed.
-                Directory.CreateDirectory(directory);
-                var archive = Path.Combine(directory, fileName);
-                var cached = File.Exists(archive);
-                var temp = $"{archive}.{Guid.NewGuid():N}.tmp";
-                try
+                var (archive, data, cached) = await PreparePackageAsync(release, progress, token, () =>
                 {
-                    await File.WriteAllBytesAsync(temp, data, token).ConfigureAwait(false);
                     if (RequireReady() != before || ProfileFiles(fileName) != initial)
                         throw new InvalidOperationException(AppLocalization.Get("Harness 的版本或拓展状态已变化，请刷新后重试。"));
-                    token.ThrowIfCancellationRequested();
-                    File.Move(temp, archive, overwrite: cached);
-                }
-                finally
-                {
-                    File.Delete(temp);
-                }
+                }).ConfigureAwait(false);
                 cli.ArgumentList.Add("add");
                 cli.ArgumentList.Add($"file:{archive}");
                 cli.ArgumentList.Add("--offline");
