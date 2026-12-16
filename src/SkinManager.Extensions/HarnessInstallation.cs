@@ -13,7 +13,7 @@ public sealed record HarnessStatus(
 
 public sealed class HarnessInstallation
 {
-    public const string BundledVersion = "1.1.0";
+    public const string BundledVersion = "1.2.0";
     internal const string PackageName = "@ancimen/skinmanager-harness";
     internal const string ClientRange = ">=0.3.0-rc.2 <0.4.0";
     private const string ClientName = "DeepSeek Harness";

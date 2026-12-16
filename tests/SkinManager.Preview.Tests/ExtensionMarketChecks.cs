@@ -204,7 +204,7 @@ internal static class ExtensionMarketChecks
             releases.HasUpdate = true;
             Click(market.CheckButton);
             await WaitUntilAsync(() => market.DetectButton.IsEnabled);
-            Require(market.ExtensionVersion.Text.Contains("1.2.0") && market.InstallButton.IsVisible, "显示新版拓展");
+            Require(market.ExtensionVersion.Text.Contains(FakeReleases.UpdateVersion) && market.InstallButton.IsVisible, "显示新版拓展");
             Click(market.InstallButton);
             await WaitUntilAsync(() => market.DownloadPercentage.Text == "43%");
             market.UpdateLayout();
@@ -284,12 +284,25 @@ internal static class ExtensionMarketChecks
             Task WaitForCanvas(string condition, string label) => Program.WaitUntilAsync(async () =>
                 manager.PreviewStatus.Visibility == Visibility.Collapsed &&
                 await renderer.ExecuteScriptAsync(condition) == "true", label);
+            Task WaitForComposerFill(string opacity) => WaitForCanvas($$"""
+                (() => {
+                  const composer = document.querySelector('[data-skin-part="composer"]');
+                  const probe = document.createElement('div');
+                  probe.style.backgroundColor = 'rgb(from #1b2c36 r g b / {{opacity}})';
+                  if (!composer || !probe.style.backgroundColor) return false;
+                  document.body.append(probe);
+                  const matches = getComputedStyle(composer).backgroundColor === getComputedStyle(probe).backgroundColor;
+                  probe.remove();
+                  return matches;
+                })()
+                """, "Harness 输入面板实际透明度 " + opacity);
             const string homeCanvas = """
                 document.querySelector('#root')?.dataset.scene === 'home' &&
                 !!document.querySelector('[data-skin-part="home.hero"]') &&
                 !!document.querySelector('[data-skin-part="sidebar"]')
                 """;
             await WaitForCanvas(homeCanvas, "恢复后实际加载 Harness 首页和侧栏");
+            await WaitForComposerFill("0.4");
             var accent = Program.FindVisualChildren<Button>(manager.ColorItems)
                 .Single(button => AutomationProperties.GetHelpText(button) == "color.accent");
             const string changed = """
@@ -318,6 +331,7 @@ internal static class ExtensionMarketChecks
             input.Text = "71";
             input.RaiseEvent(new KeyboardFocusChangedEventArgs(Keyboard.PrimaryDevice, Environment.TickCount, input, manager)
                 { RoutedEvent = Keyboard.LostKeyboardFocusEvent });
+            await WaitForComposerFill("0.29");
             Click(manager.ApplyRuntimeButton);
             await WaitUntilAsync(() => manager.ApplyRuntimeButton.IsEnabled);
             var state = bridge.Inspect();
@@ -455,7 +469,7 @@ internal static class ExtensionMarketChecks
             await WaitUntilAsync(() => commands == before + 3);
             Require(removal.InstallProgress.IsVisible && removal.InstallProgress.IsIndeterminate && !removal.CancelButton.IsVisible &&
                 removal.ProgressStage.Text.Contains("补齐依赖") && !removal.ResultText.IsVisible,
-                "确认联网后清除旧错误并显示重试进度");
+                "确认联网后清除旧错误并显示重试进度（" + removal.ProgressStage.Text + "）");
             cli.SetResult();
             await retry;
             Require(removal.ResultText.Text.StartsWith("安装完成") && removal.SelectTargetButton.IsVisible &&
@@ -503,6 +517,9 @@ internal static class ExtensionMarketChecks
 
     private sealed class FakeReleases : HttpMessageHandler
     {
+        private static readonly Version Bundled = Version.Parse(HarnessInstallation.BundledVersion);
+        internal static readonly string UpdateVersion = new Version(Bundled.Major, Bundled.Minor, Bundled.Build + 1).ToString();
+
         internal bool CatalogOffline { get; set; }
         internal bool OfferSamples { get; set; } = true;
         internal bool PauseCatalog { get; set; }
@@ -530,11 +547,11 @@ internal static class ExtensionMarketChecks
                 return new HttpResponseMessage(HttpStatusCode.OK)
                     { Content = new StreamContent(new PausedDownload(CompleteDownload.Task)) };
             }
-            var release = """
-              [{"tag_name":"harness-v1.2.0","draft":false,"prerelease":false,"assets":[{
-                "name":"ancimen-skinmanager-harness-1.2.0.tgz","state":"uploaded","size":100,
+            var release = $$"""
+              [{"tag_name":"harness-v{{UpdateVersion}}","draft":false,"prerelease":false,"assets":[{
+                "name":"ancimen-skinmanager-harness-{{UpdateVersion}}.tgz","state":"uploaded","size":100,
                 "digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                "browser_download_url":"https://github.com/Nortea575/SkinManager/releases/download/harness-v1.2.0/ancimen-skinmanager-harness-1.2.0.tgz"
+                "browser_download_url":"https://github.com/Nortea575/SkinManager/releases/download/harness-v{{UpdateVersion}}/ancimen-skinmanager-harness-{{UpdateVersion}}.tgz"
               }]}]
               """;
             return new HttpResponseMessage(HttpStatusCode.OK)

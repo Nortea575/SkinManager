@@ -81,12 +81,16 @@ test('Host requires the local owner, restricts media to the current selection, a
   assert.throws(() => request('sync'), /Invalid skin media/)
 })
 
-test('Client switches scenes through the hero frame slot and removes overrides on disposal', async () => {
+test('Client switches scene and mode without importing absent tokens from the other mode', async () => {
   const element = () => ({ style: {}, dataset: {}, setAttribute() {}, append() {}, replaceChildren() {}, remove() {} })
-  let plugin, heroFrame, unmount, dispose, accent
-  const view = value => ({ tokens: { 'color.accent': value }, components: {} })
-  const scheme = { home: view('#abcdef'), conversation: view('#456789') }
-  const skin = { skinId: 'test', revision: 'd'.repeat(32), appearance: 'system', styles: { light: scheme, dark: scheme } }
+  let plugin, heroFrame, unmount, dispose, onThemeChange, overrides
+  let active = { colorScheme: 'light' }
+  const view = (accent, elevated) => ({ tokens: { 'color.accent': accent, 'color.surface.elevated': elevated }, components: {} })
+  const styles = {
+    light: { home: view('#abcdef', '#11223300'), conversation: view('#456789', '#eeeeee') },
+    dark: { home: view('#abcbef', '#121212'), conversation: view('#456799', '#242424') }
+  }
+  const skin = { skinId: 'test', revision: 'd'.repeat(32), appearance: 'system', styles }
   runInNewContext(client, {
     window: {
       addEventListener() {},
@@ -107,24 +111,38 @@ test('Client switches scenes through the hero frame slot and removes overrides o
       register(metadata, component) { heroFrame = component }
     },
     theme: {
-      getTheme: () => ({ active: { colorScheme: 'light' } }),
+      getTheme: () => ({ active }),
       overrideTokens(id, tokens) {
-        accent = tokens['--dsw-alias-state-business-primary'].light
-        return () => { accent = undefined }
+        overrides = tokens
+        return () => { overrides = undefined }
       }
     },
-    on() {}, effect(fn) { dispose = fn() }
+    on(name, fn) { assert.equal(name, 'theme/change'); onThemeChange = fn }, effect(fn) { dispose = fn() }
   })
+  const accent = () => overrides['--dsw-alias-state-business-primary'][active.colorScheme]
+  const menu = () => overrides['--dsw-menu-surface-fill']?.[active.colorScheme]
   await setImmediate()
-  assert.equal(accent, '#456789')
+  assert.equal(accent(), '#456789')
+  assert.equal(menu(), 'rgb(from #eeeeee r g b / 1)')
   assert.equal(heroFrame({ hero: true, children: 'center' }), 'center')
   await setImmediate()
-  assert.equal(accent, '#abcdef')
+  assert.equal(accent(), '#abcdef')
+  assert.equal(menu(), undefined)
+  assert.equal(overrides['--dsw-alias-bg-layer-2'], undefined)
+  active = { colorScheme: 'dark' }
+  onThemeChange({ active })
+  await setImmediate()
+  assert.equal(accent(), '#abcbef')
+  assert.equal(menu(), 'rgb(from #121212 r g b / 1)')
+  active = { colorScheme: 'light' }
+  onThemeChange({ active })
+  await setImmediate()
+  assert.equal(menu(), undefined, 'returning to light restores the host menu instead of borrowing dark')
   heroFrame({ hero: false })
   await setImmediate()
-  assert.equal(accent, '#456789')
+  assert.equal(accent(), '#456789')
   dispose()
-  assert.equal(accent, undefined)
+  assert.equal(overrides, undefined)
 })
 
 test('Preview API renders offline, preserves the host background and reuses live panel styles', () => {
@@ -157,7 +175,7 @@ test('Preview API renders offline, preserves the host background and reuses live
   assert.doesNotMatch(content, /(?:src|href)=/)
   const overrides = styles.at(-1)
   assert.match(overrides.textContent, /--dsw-alias-state-business-primary:#1973ef/)
-  assert.match(overrides.textContent, /\[data-composer-card\]\{background-color:rgb\(from #eeeeee r g b \/ 0.6\)!important;border-radius:13px/)
+  assert.match(overrides.textContent, /^:where\(.+\) \[data-conversation-content\]\[data-conversation-variant="main"\] \[data-composer-seat\] \[data-composer-card\]\{background-color:rgb\(from #eeeeee r g b \/ 0.6\)!important;border-radius:13px/m)
   preview.render({ ...options, appearance: 'dark', style: null })
   assert.equal(document.documentElement.dataset.theme, 'dark')
   assert.equal(overrides.textContent, '')

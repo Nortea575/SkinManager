@@ -1,6 +1,6 @@
 {
   "name": "@ancimen/skinmanager-harness",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Apply SkinManager backgrounds, colors and panel styles to DeepSeek Harness.",
   "author": "Ancimen",
   "type": "module",

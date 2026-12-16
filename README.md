@@ -127,7 +127,7 @@ SkinManager 可导入 Skin v1 和 v2 皮肤，并在市场中显示每款作品�
 
 **手动安装**时，在拓展卡片点击「复制安装路径」，打开 Harness 的「插件 → 添加插件」，粘贴完整路径，点击「安装 → 立即启用」。回到拓展市场点击「重新检测」。如果自动安装失败，也可以直接按这条指引操作。请保留复制路径指向的安装包，Harness 会继续引用它。
 
-**已安装拓展 1.0.0 的用户**请从系统托盘退出 Harness，在「拓展市场」点击「更新拓展」。SkinManager 3.4.0 内置拓展 1.1.0，已有 1.1.0 的用户只需更新 SkinManager。
+**更新到拓展 1.2.0**：从系统托盘完全退出 Harness，然后在 SkinManager 的「拓展市场 → DeepSeek Harness」点击「更新拓展」。这是拓展的独立更新，无需重装 SkinManager 或重新导入皮肤。
 
 ![SkinManager 中的 DeepSeek Harness 深色首页预览与配色面板](docs/images/harness-preview.png)
 
@@ -303,10 +303,11 @@ dotnet build .\SkinManager.sln -c Release --no-restore
 dotnet publish .\src\SkinManager.Desktop\SkinManager.Desktop.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o .\artifacts\publish\desktop
 dotnet publish .\src\SkinManager.Agent\SkinManager.Agent.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o .\artifacts\publish\agent
 .\build\Build-Installer.ps1
-.\build\Build-Harness.ps1 -OutputPath .\artifacts\release\ancimen-skinmanager-harness-1.1.0.tgz
+$harnessVersion = (Get-Content .\src\SkinManager.Harness\package.json -Raw | ConvertFrom-Json).version
+.\build\Build-Harness.ps1 -OutputPath ".\artifacts\release\ancimen-skinmanager-harness-$harnessVersion.tgz"
 ```
 
-Setup 安装包、Windows x64 便携 ZIP 和独立拓展包输出到 `artifacts/release`。如果编译器未加入 `PATH`，可给[构建脚本](build/Build-Installer.ps1)传入 `-CompilerPath` 指定 `ISCC.exe`。最后一条命令仅在单独分发拓展时需要。
+Setup 安装包、Windows x64 便携 ZIP 和独立拓展包输出到 `artifacts/release`。如果编译器未加入 `PATH`，可给[构建脚本](build/Build-Installer.ps1)传入 `-CompilerPath` 指定 `ISCC.exe`。最后两行仅在单独分发拓展时需要。
 
 要提供视频合成、转码与自动封面，请在执行 `Build-Installer.ps1` 时用 `-MediaToolsDirectory` 指定含 `ffmpeg.exe`、`ffprobe.exe` 和对应 `LICENSE` 的目录。省略该参数时，构建脚本不附带媒体工具。可从 [FFmpeg 下载页](https://ffmpeg.org/download.html) 查找 Windows 构建。
 

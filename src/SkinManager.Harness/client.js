@@ -1,27 +1,48 @@
 ;(() => {
   const id = '@ancimen/skinmanager-harness'
-  const frame = '#root [class*="_frame"]:has(> [data-shell-overlay])'
+  // Compatibility selectors for the shipped DSH layout, not public extension APIs.
+  // Prefer its semantic data hooks; use module-class suffixes only for unmarked surfaces.
+  const moduleClass = name => ':is([class$="_' + name + '"],[class*="_' + name + ' "])'
+  const main = '[data-conversation-content][data-conversation-variant="main"]'
+  const hero = main + '[data-content-phase="hero"]'
+  const active = main + '[data-content-phase="active"]'
+  const centerCol = moduleClass('centerCol')
+  const shell = '#root ' + moduleClass('frame')
+  const frame = shell + ':has(> [data-shell-overlay]):has(> ' + centerCol + ' ' + main + ')' +
+    ':not(:has(> ' + centerCol + ' > [data-global-panel]))'
+  const workspaceBody = 'body:has(' + shell + ' > ' + centerCol + ' ' + main + ')' +
+    ':has(' + shell + ' > [data-shell-overlay])' +
+    ':not(:has(' + shell + ' > ' + centerCol + ' > [data-global-panel]))'
+  const content = ':where(' + frame + ') > ' + centerCol
+  const center = ':where(' + content + ') '
+  const sidebar = ':where(' + frame + ') > ' + moduleClass('sidebarCol')
+  const conversationRoot = center + moduleClass('root') + '[data-phase]:has(' + main + ')'
+  const flow = center + main + ' [data-chat-flow] '
+  const composer = center + main + ' [data-composer-seat] '
+  const card = composer + '[data-composer-card]'
+  const outsideOverlay = ':not(:where([role="dialog"]:not([data-shortcut-modal="sidebar"]) *,[data-menu-material] *))'
   const parts = {
-    window: 'body',
-    content: frame + ' > [class*="_centerCol"]',
-    sidebar: frame + ' > [class*="_sidebarCol"]',
-    header: 'header:has([data-conversation-header-leading])',
-    home: '[data-conversation-variant="main"][data-content-phase="hero"]',
-    'home.hero': '[data-composer-seat] [class*="_headline"]',
-    projectList: '[data-slot="sidebar.workspaces"] :is([role="treeitem"],button[data-session-id],[data-workspace-row])',
-    conversation: '[data-conversation-variant="main"][data-content-phase="active"]',
-    'message.user': '[data-chat-flow] [class*="_userRow"] [class*="_bubble"]',
-    'message.assistant': '[data-chat-flow] [class*="_root"]:has(> [class*="_body"])',
-    codeBlock: '[data-chat-flow] pre',
-    composer: '[data-composer-card]',
-    'composer.editor': '[data-composer-input]',
-    'composer.toolbar': '[data-composer-card] > [class*="_row"]',
-    'button.primary': 'button[class*="_primary"]',
-    'button.secondary': 'button:is([class*="_ghost"],[class*="_outline"])',
-    dialog: '[role="dialog"]'
+    window: workspaceBody,
+    content,
+    sidebar,
+    header: conversationRoot + ' header:has(> [data-conversation-header-leading])',
+    home: center + hero,
+    'home.hero': center + hero + ' [data-composer-seat] ' + moduleClass('headline') + outsideOverlay,
+    projectList: ':where(' + sidebar + ') [data-slot="sidebar.workspaces"] [role="treeitem"]' + outsideOverlay,
+    conversation: center + active,
+    'message.user': flow + '[data-message-bubble]' + outsideOverlay,
+    'message.assistant': flow + ':is([data-chat-flow-kind="assistant"],[data-chat-flow-kind="assistant-step"]) ' +
+      moduleClass('root') + ':has(> ' + moduleClass('body') + ')' + outsideOverlay,
+    codeBlock: flow + '.md-code-block:has(> [data-code-block-content])' + outsideOverlay,
+    composer: card,
+    'composer.editor': card + ' [data-composer-input]' + outsideOverlay,
+    'composer.toolbar': card + ' > ' + moduleClass('row'),
+    'button.primary': card + ' > ' + moduleClass('row') + ' button' + moduleClass('primary') + outsideOverlay,
+    'button.secondary': composer + 'button:is(' + moduleClass('ghost') + ',' + moduleClass('outline') + ')' + outsideOverlay,
+    dialog: ':where(' + workspaceBody + ') [role="dialog"]:is([aria-modal="true"],[popover]):not([data-shortcut-modal="sidebar"])'
   }
   const states = {
-    selected: ':is([aria-selected="true"],[aria-pressed="true"],[data-selected="true"])',
+    selected: ':is([aria-selected="true"],[aria-pressed="true"],[aria-current="page"],[data-selected="true"])',
     hover: ':hover', focused: ':focus-within', pressed: ':active', disabled: ':is(:disabled,[aria-disabled="true"])'
   }
   const aliases = {
@@ -34,23 +55,30 @@
     'color.text.primary': ['alias-label-primary', 'alias-label-primary-dimmed', 'alias-brand-text', 'alias-menu-icon'],
     'color.text.secondary': ['alias-label-secondary', 'alias-label-tertiary', 'alias-label-caption'],
     'color.text.disabled': ['alias-label-dimmed'],
-    'color.accent': ['alias-state-business-primary', 'alias-button-info-fill', 'alias-button-info-hover', 'alias-button-primary-fill', 'alias-button-primary-hover', 'alias-link'],
+    'color.accent': ['alias-brand-primary', 'alias-state-business-primary', 'alias-button-info-fill', 'alias-button-info-hover', 'alias-button-primary-fill', 'alias-button-primary-hover', 'alias-link'],
     'color.text.link': ['alias-link'],
     'color.border.default': ['alias-border-l1', 'alias-border-l2', 'alias-border-l3', 'alias-border-l4'],
     'color.border.focus': ['alias-border-selected', 'focus-ring-color'],
     'color.border.error': ['alias-state-error-primary']
   }
+  const solidTokens = new Set(['alias-bg-layer-2', 'menu-surface-fill'])
   const surfaces = {
-    sidebar: 'specific-sidebar-fill', header: 'alias-bg-base', composer: 'specific-input-major', 'message.user': 'specific-bubble',
-    'message.assistant': 'alias-bg-layer-1', codeBlock: 'alias-markdown-code-block', dialog: 'alias-bg-layer-2'
+    window: 'alias-bg-base', content: 'alias-bg-base', sidebar: 'specific-sidebar-fill', header: 'alias-bg-base',
+    composer: 'specific-input-major', 'message.user': 'specific-bubble', 'message.assistant': 'alias-bg-layer-1',
+    codeBlock: 'alias-markdown-code-block', dialog: 'alias-bg-layer-2'
   }
+  const materialDefaults = new Set(['sidebar', 'composer', 'message.user', 'codeBlock'])
+  const nativeInteractive = new Set(['projectList', 'button.primary', 'button.secondary'])
 
   function color(raw) {
     if (raw === 'none') return 'transparent'
-    if (!/^(?:#[0-9a-f]{3,8}|rgba?\([\d\s,.]+\))$/i.test(raw.trim()) || !CSS.supports('color', raw)) {
+    const value = raw.trim()
+    if (!/^(?:#[0-9a-f]{3,8}|rgba?\([\d\s,.]+\))$/i.test(value) || !CSS.supports('color', value)) {
       throw new Error('Invalid skin color')
     }
-    return raw
+    if (/^#(?:[\da-f]{3}0|[\da-f]{6}00)$/i.test(value) ||
+        /^rgba?\([^,]+,[^,]+,[^,]+,\s*(?:0+(?:\.0*)?|\.0+)\s*\)$/i.test(value)) return 'transparent'
+    return value
   }
 
   function fill(value, opacity) {
@@ -65,7 +93,14 @@
   function palette(tokens) {
     const result = {}
     for (const [key, variables] of Object.entries(aliases)) {
-      if (tokens[key] != null) for (const name of variables) result['--dsw-' + name] = color(tokens[key])
+      if (tokens[key] == null) continue
+      const value = color(tokens[key])
+      for (const name of variables) {
+        if (name.endsWith('-hover') && value !== 'transparent') {
+          result['--dsw-' + name] = 'color-mix(in srgb,' + value + ' 88%,var(--dsw-alias-label-primary))'
+        } else if (!solidTokens.has(name)) result['--dsw-' + name] = value
+        else if (value !== 'transparent') result['--dsw-' + name] = fill(value, 1)
+      }
     }
     if (tokens['radius.control'] != null) result['--dsw-radius-md'] = Number(tokens['radius.control']) + 'px'
     if (tokens['radius.panel'] != null) result['--dsw-radius-panel'] = Number(tokens['radius.panel']) + 'px'
@@ -99,45 +134,70 @@
   function stylesheet({ tokens, components, panelOpacity, background }) {
     const rules = []
     const add = (selector, body) => { if (body) rules.push(selector + '{' + body + '}') }
+    const globalOpacity = tokens['material.fillOpacity']
     if (background) {
-      add('body', 'isolation:isolate')
-      add('#root,' + frame + ',' + parts.content + ',[data-phase]:has([data-conversation-content]),[data-composer-seat]',
-        'background:transparent!important')
-      add('[data-content-phase="active"] [data-composer-seat]', 'backdrop-filter:blur(14px);mask-image:linear-gradient(transparent,#000 32px)')
+      add(workspaceBody, 'isolation:isolate')
+      add('body:not(:where(' + workspaceBody + ')) > #skinmanager-wallpaper', 'display:none')
+      add(':where(' + workspaceBody + ') > #root,' + frame + ',' + content + ',' + conversationRoot,
+        'background-color:transparent!important')
+      // Remove the opaque dock gradient, not the containing block or overlay/mask behavior.
+      add(center + active + ' [data-composer-seat]', 'background-image:none!important')
+      add(parts['home.hero'], 'width:fit-content;max-width:100%;margin-inline:auto;padding-inline:12px;' +
+        'border-radius:var(--dsw-radius-panel);background-color:' + fill('var(--dsw-alias-bg-layer-2)', .86))
+      const heroChoices = center + hero + ' [data-composer-seat] ' + moduleClass('heroWorkspaceRow')
+      add(':is(' + heroChoices + ' > button,' + heroChoices + ' > :is([data-slot="conversation.hero.agentPreset"],' + moduleClass('heroOptions') + ') button)' +
+        outsideOverlay + ':not(:where(:hover,:active,[aria-expanded="true"],[aria-pressed="true"]))',
+        'background-color:' + fill('var(--dsw-alias-bg-layer-2)', .92))
+      add(flow + '[data-clock]' + outsideOverlay + ',' + composer + '[data-composer-dock]:not(:empty)' + outsideOverlay,
+        'background-color:' + fill('var(--dsw-alias-bg-layer-2)', .92) + ';border-radius:var(--dsw-radius-md);padding-inline:6px;' +
+        '--dsw-alias-label-tertiary:var(--dsw-alias-label-primary);--dsw-alias-label-caption:var(--dsw-alias-label-secondary)')
     }
-    if (components.sidebar?.properties?.background || panelOpacity != null || tokens['material.fillOpacity'] != null) {
-      add('[data-slot="sidebar"] > [class*="_root"]', 'background:transparent!important')
+    // Shared menu material has its own token; panel-opacity controls never touch its alpha.
+    if (background || panelOpacity != null || globalOpacity != null) {
+      add(':where(' + workspaceBody + ') [data-menu-material="translucent"]',
+        '--dsw-menu-surface-fill:' + fill('var(--dsw-alias-bg-layer-2)', 1))
     }
-    if (tokens['color.border.focus']) add('[data-composer-card]:focus-within', 'border-color:var(--dsw-alias-border-selected)')
+    if (tokens['color.border.focus']) {
+      add(card + ':has([data-composer-input]:focus-within)', 'outline:1px solid var(--dsw-focus-ring-color);outline-offset:2px')
+    }
     for (const [part, selector] of Object.entries(parts)) {
       const component = components[part]
       const base = component?.properties ?? {}
-      const layerColor = (face, opacity) => {
-        if (part === 'dialog') {
-          // Opaque dialogs keep the foreground legible over the workspace and its text.
-          return fill(face === 'transparent' ? 'var(--dsw-alias-bg-layer-2)' : face, 1)
-        }
-        return fill(face, opacity)
+      const tokenFace = part === 'message.assistant' ? tokens['color.surface.assistantMessage'] : undefined
+      const surface = surfaces[part]
+      const wallpaperWindow = background && part === 'window'
+      const wallpaperAssistant = background && part === 'message.assistant'
+      const fallback = tokenFace != null ? color(tokenFace) : surface && 'var(--dsw-' + surface + ')'
+      const paint = values => {
+        if (wallpaperWindow) return
+        const face = values?.background ?? base.background
+        const opacity = (surface ? panelOpacity : undefined) ?? values?.fillOpacity ?? base.fillOpacity ??
+          (surface ? globalOpacity : undefined) ?? (wallpaperAssistant ? .88 : undefined)
+        const layer = face != null ? color(face) : fallback
+        if (part === 'dialog') return fill(layer === 'transparent' ? fallback : layer, 1)
+        return fill(layer, opacity)
       }
-      if (background && part === 'window') add('body', declarations(base))
-      else {
-        const variable = surfaces[part]
-        let fallback = variable && 'var(--dsw-' + variable + ')'
-        if (part === 'message.assistant') {
-          fallback = tokens['color.surface.assistantMessage'] && color(tokens['color.surface.assistantMessage'])
-        }
-        const opacity = (variable && panelOpacity) ?? base.fillOpacity ?? (variable && tokens['material.fillOpacity'])
-        const layer = base.background != null ? color(base.background) : fallback
-        if (!component && opacity == null && part !== 'message.assistant') continue
-        add(selector, declarations(base, layerColor(layer, opacity)))
+      const hasBaseFill = base.background != null || base.fillOpacity != null || tokenFace != null || wallpaperAssistant ||
+        (materialDefaults.has(part) && (panelOpacity != null || globalOpacity != null))
+      const baseLayer = hasBaseFill ? paint() : undefined
+      if (part === 'sidebar' && (baseLayer || tokens['color.surface.sidebar'] != null ||
+        Object.values(component?.states ?? {}).some(values => values.background != null || values.fillOpacity != null))) {
+        // Paint once on the column. Its own list fade uses the unmodified sidebar token.
+        add(selector + ' [data-slot="sidebar"] > ' + moduleClass('root'), 'background-color:transparent!important')
+        add(selector + ' [data-sidebar-scrollport] + ' + moduleClass('scrollFade'), 'background-image:none!important')
       }
+      if (part === 'message.assistant' && baseLayer && baseLayer !== 'transparent') {
+        add(selector, 'border-radius:var(--dsw-radius-panel);padding:8px 12px')
+      }
+      if (nativeInteractive.has(part)) {
+        // A resting face must not erase the host's own hover, focus, or selected feedback.
+        add(selector, declarations(base))
+        if (baseLayer) add(selector + ':not(:where(' + Object.values(states).join(',') + '))', declarations({}, baseLayer))
+      } else add(selector, declarations(base, baseLayer))
       for (const [state, pseudo] of Object.entries(states)) {
         const values = component?.states?.[state]
         if (!values) continue
-        const face = values.background ?? base.background
-        const opacity = (surfaces[part] && panelOpacity) ?? values.fillOpacity ?? base.fillOpacity
-        const layer = face != null ? color(face) : surfaces[part] && 'var(--dsw-' + surfaces[part] + ')'
-        add(selector + pseudo, declarations(values, (values.background != null || values.fillOpacity != null) && layerColor(layer, opacity)))
+        add(selector + pseudo, declarations(values, values.background != null || values.fillOpacity != null ? paint(values) : undefined))
       }
     }
     return rules.join('\n')
@@ -161,98 +221,152 @@
       const overlay = document.createElement('div')
       overlay.style.cssText = 'position:absolute;inset:0;pointer-events:none'
       layer.append(overlay)
-      let image, video, song, volume = 0
+      let visual, sound, stagedVisual, stagedSound, events, volume = 0
 
       function playback() {
-        if (!video) return
+        const video = visual?.element?.tagName === 'VIDEO' ? visual.element : undefined
+        const song = sound?.available ? sound.element : undefined
+        if (!video) {
+          events?.abort()
+          events = undefined
+          if (song) {
+            song.muted = true
+            song.pause()
+          }
+          return
+        }
+        if (!events) {
+          events = new AbortController()
+          const options = { capture: true, signal: events.signal }
+          for (const name of ['focus', 'blur', 'click', 'keydown']) window.addEventListener(name, playback, options)
+          document.addEventListener('visibilitychange', playback, options)
+        }
         const audible = volume > 0 && document.hasFocus() && !document.hidden && navigator.userActivation.hasBeenActive
         video.volume = volume
-        video.muted = Boolean(song) || !audible
+        // A missing or broken separate soundtrack must never expose the video's own audio.
+        video.muted = Boolean(sound) || !audible
         if (song) {
           song.volume = volume
           song.muted = !audible
         }
         for (const item of [video, song]) {
           if (!item) continue
-          if (document.hidden || (item === song && !audible)) item.pause()
-          else if (item.paused) item.play().catch(error => {
+          if (document.hidden) item.pause()
+          else if (item.paused && (item !== song || audible)) item.play().catch(error => {
             if (error.name !== 'AbortError') console.error('SkinManager media', error)
           })
         }
       }
 
-      function clear() {
-        for (const item of [video, song]) {
-          if (!item) continue
-          item.pause()
-          item.removeAttribute('src')
-          item.load()
-        }
-        layer.remove()
-        layer.replaceChildren(overlay)
-        image = video = song = undefined
+      function cancel() {
+        stagedVisual?.release()
+        stagedSound?.release()
+        stagedVisual = stagedSound = undefined
       }
 
-      function load(tag, file, signal) {
+      function clear() {
+        events?.abort()
+        events = undefined
+        cancel()
+        visual?.release()
+        sound?.release()
+        visual = sound = undefined
+        layer.remove()
+      }
+
+      function load(tag, file) {
         const element = document.createElement(tag)
-        element.dataset.file = file
         if (tag !== 'img') Object.assign(element, {
           muted: true, defaultMuted: true, loop: true, preload: 'auto', playsInline: true,
           disableRemotePlayback: true, disablePictureInPicture: true
         })
+        const item = { file, element }
         const listeners = new AbortController()
         const options = { signal: listeners.signal }
-        const loaded = new Promise((resolve, reject) => {
-          element.addEventListener(tag === 'img' ? 'load' : tag === 'video' ? 'loadeddata' : 'loadedmetadata', resolve, options)
-          element.addEventListener('error', () => reject(new Error('Failed to load ' + file)), options)
-          signal.addEventListener('abort', () => reject(signal.reason), options)
-        }).finally(() => listeners.abort())
-        layer.insertBefore(element, overlay)
+        item.ready = new Promise(resolve => {
+          function fail(reason) {
+            console.error('SkinManager media ' + reason, file)
+            item.release()
+            if (item === visual) {
+              overlay.style.visibility = 'hidden'
+              playback()
+            }
+          }
+          const timeout = setTimeout(() => fail('load timed out'), 8000)
+          item.release = () => {
+            const node = item.element
+            if (!node) return
+            item.element = undefined
+            listeners.abort()
+            clearTimeout(timeout)
+            if (tag !== 'img') node.pause()
+            node.removeAttribute('src')
+            if (tag !== 'img') node.load()
+            node.remove()
+            resolve()
+          }
+          const ready = tag === 'img' ? 'load' : tag === 'video' ? 'loadeddata' : 'loadedmetadata'
+          element.addEventListener(ready, () => {
+            clearTimeout(timeout)
+            item.available = true
+            resolve()
+            if (item === sound) playback()
+          }, { ...options, once: true })
+          element.addEventListener('error', () => fail('failed to load'), options)
+        })
         element.src = '/skinmanager/media/' + file
-        return { element, loaded }
+        return item
       }
 
-      async function show(background, level, signal) {
-        if (!background) return clear()
-        volume = level
-        const file = background.image ?? undefined
-        const track = background.audio ?? undefined
-        if (image?.dataset.file !== file || song?.dataset.file !== track) {
-          clear()
-          const pending = []
-          if (file) {
-            const isVideo = /\.(mp4|webm)$/.test(file)
-            const visual = load(isVideo ? 'video' : 'img', file, signal)
-            image = visual.element
-            pending.push(visual.loaded)
-            if (isVideo) video = image
-          }
-          if (track) {
-            const sound = load('audio', track, signal)
-            song = sound.element
-            pending.push(sound.loaded)
-          }
-          try {
-            await Promise.all(pending)
-          } catch (error) {
-            clear()
-            throw error
-          }
+      function prepare(current, staged, file, tag) {
+        if (staged && staged.file === file) return staged
+        staged?.release()
+        if (file) return current?.file === file ? current : load(tag, file)
+      }
+
+      async function show(background, level, signal, commit) {
+        const { image: file, audio: track } = background
+        const base = background.color ? color(background.color) : 'var(--dsw-alias-bg-base)'
+        const tint = background.overlayColor ? color(background.overlayColor) : 'transparent'
+        const nextVisual = prepare(visual, stagedVisual, file, /\.(mp4|webm)$/.test(file) ? 'video' : 'img')
+        let nextSound = prepare(sound, stagedSound, track, 'audio')
+        stagedVisual = nextVisual !== visual ? nextVisual : undefined
+        stagedSound = nextSound !== sound ? nextSound : undefined
+        if (stagedVisual) await stagedVisual.ready
+        signal.throwIfAborted()
+        if (!nextVisual?.element) {
+          stagedSound?.release()
+          nextSound = undefined
         }
-        layer.style.backgroundColor = background.color ? color(background.color) : 'var(--dsw-alias-bg-base)'
-        if (image) Object.assign(image.style, {
+        commit()
+        // Keep the mounted resources in place when just placement, opacity, or volume changes.
+        if (nextVisual !== visual) {
+          visual?.release()
+          visual = nextVisual
+          if (visual?.element) layer.insertBefore(visual.element, overlay)
+        }
+        if (nextSound !== sound) {
+          sound?.release()
+          sound = nextSound
+          if (sound?.element) layer.insertBefore(sound.element, overlay)
+        }
+        stagedVisual = stagedSound = undefined
+        volume = level
+        layer.style.backgroundColor = base
+        if (visual?.element) Object.assign(visual.element.style, {
           position: 'absolute', inset: '0', width: '100%', height: '100%',
           objectFit: background.fit ?? 'cover',
           objectPosition: (background.focusX ?? 0.5) * 100 + '% ' + (background.focusY ?? 0.5) * 100 + '%',
           opacity: background.opacity ?? 1
         })
-        overlay.style.backgroundColor = background.overlayColor ? color(background.overlayColor) : 'transparent'
+        overlay.style.visibility = visual && !visual.element ? 'hidden' : ''
+        overlay.style.backgroundColor = tint
         overlay.style.opacity = background.overlayOpacity ?? 1
         if (!layer.isConnected) document.body.prepend(layer)
         playback()
       }
 
-      return { show, clear, playback }
+      return { show, clear, cancel }
     }
 
     return {
@@ -261,17 +375,27 @@
         const style = document.createElement('style')
         style.dataset.plugin = id
         const media = mediaLayer()
-        const events = new AbortController()
         const theme = ctx.theme
-        let request, disposeOverrides, disposeTheme, original, forced
+        let latest, applied, update, disposeOverrides, disposeTheme, original, forced
         let scene = 'conversation'
-        let active = false, updating = false
+        let updating = false
         let nativeScheme = theme.getTheme().active.colorScheme
+
+        function originalTheme() {
+          return theme.getTheme().themes.find(entry => entry.id === original)
+        }
+
+        function modeFor(appearance) {
+          if (appearance) return appearance
+          const { active, preference } = theme.getTheme()
+          if (!forced || preference !== id + '/' + forced) return active.colorScheme
+          return originalTheme()?.colorScheme ?? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+        }
 
         function selectScheme(scheme) {
           if (scheme !== forced) {
             if (forced) {
-              if (theme.getTheme().preference === id + '/' + forced) theme.setTheme(original)
+              if (theme.getTheme().preference === id + '/' + forced) theme.setTheme(originalTheme()?.id ?? 'system')
               disposeTheme()
             }
             forced = scheme
@@ -285,82 +409,138 @@
         }
 
         function reset() {
-          active = false
-          style.remove()
-          media.clear()
-          disposeOverrides?.()
-          disposeOverrides = undefined
-          selectScheme(undefined)
-        }
-
-        async function render(skin, signal) {
-          if (skin?.skinId == null) return reset()
-          const appearance = skin.appearance === 'system' ? undefined : skin.appearance
           updating = true
           try {
-            selectScheme(appearance)
-            const { light, dark } = skin.styles
-            const mode = appearance ?? nativeScheme
-            const chosen = skin.styles[mode][scene]
-            const css = stylesheet(chosen)
-            const day = palette(light[scene].tokens), night = palette(dark[scene].tokens)
-            const entries = {}
-            for (const key of new Set([...Object.keys(day), ...Object.keys(night)])) {
-              entries[key] = { light: day[key] ?? night[key], dark: night[key] ?? day[key] }
-            }
-            if (Object.keys(entries).length) disposeOverrides = theme.overrideTokens(id, entries)
-            else {
-              disposeOverrides?.()
-              disposeOverrides = undefined
-            }
-            style.textContent = css
-            if (css && !style.isConnected) document.head.append(style)
-            if (!css) style.remove()
-            active = true
+            style.remove()
+            media.clear()
+            disposeOverrides?.()
+            disposeOverrides = undefined
+            selectScheme(undefined)
           } finally {
             updating = false
           }
-          await media.show(skin.styles[appearance ?? nativeScheme][scene].background, skin.volume, signal)
         }
 
-        async function sync(signal) {
-          let applied
-          while (!signal.aborted) {
-            try {
-              const response = await fetch('/skinmanager/sync', {
-                method: 'POST', cache: 'no-store', signal,
-                headers: applied ? { 'X-SkinManager-Applied': applied } : {}
-              })
-              if (response.status === 204) continue
-              if (!response.ok) throw new Error('SkinManager sync failed (' + response.status + ')')
-              const skin = await response.json()
+        async function render(skin, signal) {
+          const revision = skin?.revision ?? 'empty'
+          if (skin?.skinId == null) {
+            reset()
+            applied = revision
+            return
+          }
+          const appearance = skin.appearance === 'system' ? undefined : skin.appearance
+          const { light, dark } = skin.styles
+          const mode = modeFor(appearance)
+          const chosen = skin.styles[mode][scene]
+          const css = stylesheet(chosen)
+          const day = palette(light[scene].tokens), night = palette(dark[scene].tokens)
+          const entries = {}
+          // Missing tokens in the committed mode belong to DSH, even when the other mode supplies one.
+          for (const [key, value] of Object.entries(mode === 'light' ? day : night)) {
+            entries[key] = { light: day[key] ?? value, dark: night[key] ?? value }
+          }
+          const commit = () => {
+            // A skin may stop forcing a scheme after the system scheme changed during media preparation.
+            if (mode !== modeFor(appearance)) {
+              refresh()
               signal.throwIfAborted()
-              await render(skin, signal)
-              applied = skin?.revision ?? 'empty'
-            } catch (error) {
-              if (signal.aborted) return
-              console.error('SkinManager', error)
-              reset()
-              applied = undefined
-              await new Promise(resolve => setTimeout(resolve, 3000))
+            }
+            updating = true
+            try {
+              selectScheme(appearance)
+              if (Object.keys(entries).length) disposeOverrides = theme.overrideTokens(id, entries)
+              else {
+                disposeOverrides?.()
+                disposeOverrides = undefined
+              }
+              style.textContent = css
+              if (css && !style.isConnected) document.head.append(style)
+              if (!css) style.remove()
+            } finally {
+              updating = false
             }
           }
+          if (chosen.background) await media.show(chosen.background, skin.volume, signal, commit)
+          else {
+            commit()
+            media.clear()
+          }
+          if (!signal.aborted) applied = revision
         }
 
         function refresh() {
-          request?.abort()
-          request = new AbortController()
-          void sync(request.signal)
+          if (latest === undefined) return
+          update?.abort()
+          const { signal } = update = new AbortController()
+          void render(latest, signal).catch(error => {
+            if (signal.aborted) return
+            console.error('SkinManager', error)
+            latest = undefined
+            if (applied === undefined) reset()
+            else media.cancel()
+          })
+        }
+
+        function wait(ms, signal) {
+          return new Promise(resolve => {
+            const timer = setTimeout(done, ms)
+            function done() {
+              clearTimeout(timer)
+              signal.removeEventListener('abort', done)
+              resolve()
+            }
+            signal.addEventListener('abort', done)
+          })
+        }
+
+        async function sync(signal) {
+          while (!signal.aborted) {
+            try {
+              // The Host treats the header as a receipt, not a long-poll cursor.
+              const receipt = latest !== undefined && (latest?.revision ?? 'empty') === applied ? applied : undefined
+              const response = await fetch('/skinmanager/sync', {
+                method: 'POST', cache: 'no-store', signal,
+                headers: receipt ? { 'X-SkinManager-Applied': receipt } : {}
+              })
+              signal.throwIfAborted()
+              if (response.status === 204) continue
+              if (!response.ok) {
+                // A rejected or missing endpoint is different from an interrupted connection.
+                if ([401, 403, 404].includes(response.status)) {
+                  update?.abort()
+                  applied = undefined
+                  reset()
+                }
+                throw new Error('SkinManager sync failed (' + response.status + ')')
+              }
+              const skin = await response.json()
+              signal.throwIfAborted()
+              const revision = skin?.revision ?? 'empty'
+              if (latest === undefined || revision !== (latest?.revision ?? 'empty')) {
+                latest = skin
+                refresh()
+              }
+              // Pending media must not prevent observing a newer revision or acknowledging a completed one.
+              if (applied !== revision) await wait(latest === undefined ? 3000 : 250, signal)
+            } catch (error) {
+              if (signal.aborted) return
+              console.error('SkinManager', error)
+              update?.abort()
+              latest = undefined
+              media.cancel()
+              await wait(3000, signal)
+            }
+          }
         }
 
         function HeroFrame({ hero, children }) {
           React.useLayoutEffect(() => {
             if (!hero) return
             scene = 'home'
-            if (active) refresh()
+            refresh()
             return () => {
               scene = 'conversation'
-              if (active) refresh()
+              refresh()
             }
           }, [hero])
           return children
@@ -370,18 +550,17 @@
           name: 'conversation.hero.frame', id: 'ancimen-skinmanager'
         }, HeroFrame))
         ctx.on('theme/change', ({ active: next }) => {
-          if (updating || !active || (forced ? next.id === id + '/' + forced : next.colorScheme === nativeScheme)) return
+          if (updating || (forced ? next.id === id + '/' + forced : next.colorScheme === nativeScheme)) return
           nativeScheme = next.colorScheme
           refresh()
         })
         ctx.effect(() => {
-          for (const name of ['focus', 'blur', 'click', 'keydown', 'visibilitychange']) {
-            window.addEventListener(name, media.playback, { capture: true, signal: events.signal })
-          }
-          refresh()
+          const request = new AbortController()
+          void sync(request.signal)
           return () => {
-            events.abort()
             request.abort()
+            update?.abort()
+            latest = applied = undefined
             reset()
           }
         })
@@ -400,12 +579,14 @@
         color-scheme: light;
         --dsw-alias-bg-base: light-dark(#fff, #17181b);
         --dsw-specific-sidebar-fill: light-dark(#f9fafb, #111215);
+        --dsw-alias-bg-layer-1: light-dark(#f7f8fa, #202126);
         --dsw-alias-bg-layer-2: light-dark(#fff, #24262b);
         --dsw-specific-input-major: light-dark(#fff, #23252a);
         --dsw-specific-bubble: light-dark(#eef3fd, #293653);
         --dsw-alias-markdown-code-block: light-dark(#f6f7f9, #101114);
         --dsw-alias-label-primary: light-dark(#191c22, #ebedf2);
         --dsw-alias-label-secondary: light-dark(#636975, #aeb3bc);
+        --dsw-alias-label-tertiary: var(--dsw-alias-label-secondary);
         --dsw-alias-label-dimmed: light-dark(#9ca1aa, #797e88);
         --dsw-alias-state-business-primary: light-dark(#4176e6, #75a3ff);
         --dsw-alias-border-l1: light-dark(#e4e5e9, #33353a);
@@ -449,6 +630,7 @@
       [data-slot="sidebar.workspaces"] .session { padding-left: 29px; font-size: 13px }
       .session time { font-size: 12px; color: var(--dsw-alias-label-secondary) }
       .sm_centerCol { flex: 1; min-width: 0; display: flex; flex-direction: column }
+      .conversation-layout { flex: 1; min-height: 0; display: flex; flex-direction: column }
       header { display: flex; align-items: center; height: 41px; gap: 12px; padding: 0 20px; font-weight: 500 }
       header > span { flex: 1 }
       [data-conversation-content] { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; padding-right: 6px }
@@ -468,6 +650,9 @@
       }
       [data-content-phase="hero"] [data-composer-card] { border-style: dashed !important; box-shadow: none }
       [data-composer-input] { flex: 1; padding: 6px 6px 14px; font-size: var(--dsh-content-font-size, 14px); outline: 0 }
+      [data-composer-card]:has([data-composer-input]:focus-visible) {
+        outline: 1px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px;
+      }
       [data-composer-input] span { color: var(--dsw-alias-label-secondary) }
       .sm_row { display: flex; gap: 12px; align-items: center; color: var(--dsw-alias-label-secondary) }
       .attach, .sm_primary { width: 32px; height: 32px; background: var(--hover); border-radius: 50% }
@@ -479,14 +664,14 @@
       .sm_bubble { max-width: 86%; padding: 10px 16px; background: var(--dsw-specific-bubble); border-radius: var(--dsw-radius-panel, 16px) }
       .answer { display: flex; gap: 12px; align-items: flex-start }
       .answer > svg { margin-top: 10px; color: var(--dsw-alias-state-business-primary) }
-      .sm_root { flex: 1; min-width: 0; padding: 8px 14px; border-radius: var(--dsw-radius-panel, 12px) }
+      .answer > .sm_root { flex: 1; min-width: 0; padding: 8px 14px; border-radius: var(--dsw-radius-panel, 12px) }
       pre { margin: 14px 0; padding: 12px 15px 15px; white-space: pre-wrap; font: 15px/1.75 Consolas, monospace;
         background: var(--dsw-alias-markdown-code-block); border-radius: var(--dsw-radius-md, 10px) }
       code { font: inherit }
       code b { color: var(--dsw-alias-state-business-primary) }
       .code-title, .actions { display: flex; align-items: center; gap: 16px; color: var(--dsw-alias-label-secondary); font: 12px/1.5 "Segoe UI", sans-serif }
       .code-title { margin-bottom: 10px; padding-bottom: 9px; border-bottom: 1px solid var(--dsw-alias-border-l1) }
-      .actions { margin-top: 14px; height: 20px }
+      .actions { margin-top: 14px; height: 20px; width: fit-content; color: var(--dsw-alias-label-tertiary) }
       [role="dialog"] { width: 348px; padding: 20px; background: var(--dsw-alias-bg-layer-2); color: inherit;
         border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-panel, 14px); box-shadow: 0 12px 50px #0002 }
       [role="dialog"]::backdrop { background: #0003 }
@@ -538,33 +723,34 @@
           <section data-slot="sidebar.workspaces" data-skin-part="projectList">
             <div class="workspaces"><span>${t('工作区', 'Workspaces')}</span>${icon('search')}${icon('filter')}${icon('newFolder')}</div>
             ${home ? `<div class="empty">${icon('empty', 24)}${t('暂无会话', 'No chats yet')}</div>` : `
-              <button data-workspace-row>${icon('folder')}${workspace}${icon('down', 12)}</button>
-              <button class="session" data-session-id="today" data-selected="true"><span>${title}</span><time>${t('刚刚', 'Now')}</time></button>
-              <button class="session" data-session-id="yesterday"><span>${t('添加周视图', 'Add a week view')}</span><time>${t('昨天', '1d')}</time></button>`}
+              <button role="treeitem" data-workspace-row>${icon('folder')}${workspace}${icon('down', 12)}</button>
+              <button role="treeitem" class="session" data-session-id="today" data-selected="true"><span>${title}</span><time>${t('刚刚', 'Now')}</time></button>
+              <button role="treeitem" class="session" data-session-id="yesterday"><span>${t('添加周视图', 'Add a week view')}</span><time>${t('昨天', '1d')}</time></button>`}
           </section>
           <button class="more">${icon('more')}${t('更多', 'More')}</button>
         </div>
       </aside>`
       const messages = `<div data-chat-flow>
         <div class="sm_userRow">
-          <div class="sm_bubble" data-skin-part="message.user">${t('用 JavaScript 把任务按日期分组，同一天的任务保持原来的顺序。', 'Group tasks by date in JavaScript. Keep tasks on the same day in their original order.')}</div>
+          <div class="sm_bubble" data-message-bubble data-skin-part="message.user">${t('用 JavaScript 把任务按日期分组，同一天的任务保持原来的顺序。', 'Group tasks by date in JavaScript. Keep tasks on the same day in their original order.')}</div>
         </div>
-        <div class="answer">${whale(26)}
+        <div class="answer" data-chat-flow-kind="assistant">${whale(26)}
           <article class="sm_root" data-skin-part="message.assistant">
             <div class="sm_body">
               ${t('如果每个任务都有 date 字段，可以用 Object.groupBy() 按日期分组。', 'If each task has a date field, use Object.groupBy() to group the tasks.')}
-              <pre data-skin-part="codeBlock"><span class="code-title"><span>JavaScript</span><button>${icon('copy', 14)}${t('复制', 'Copy')}</button></span><code><b>const</b> byDate = Object.groupBy(tasks, task =&gt; task.date)
+              <pre class="md-code-block" data-skin-part="codeBlock"><span class="code-title"><span>JavaScript</span><button>${icon('copy', 14)}${t('复制', 'Copy')}</button></span><code data-code-block-content><b>const</b> byDate = Object.groupBy(tasks, task =&gt; task.date)
 <b>const</b> monday = byDate['2026-05-11'] ?? []</code></pre>
               ${t('同一天的任务会按输入顺序排好。如果周一没有任务，monday 就是空数组。', 'The tasks for each day stay in their original order. If Monday has no tasks, monday is an empty array.')}
             </div>
-            <div class="actions">${icon('copy')}${icon('like')}${icon('retry')}${icon('more')}</div>
+            <div class="actions" data-clock="end">${icon('copy')}${icon('like')}${icon('retry')}${icon('more')}</div>
           </article>
         </div>
       </div>`
       const phase = home ? 'hero' : 'active'
       return `<div class="sm_frame">
         ${sidebarVisible ? sidebar : ''}
-        <main class="sm_centerCol" data-skin-part="content" data-phase="${phase}">
+        <main class="sm_centerCol" data-skin-part="content">
+          <div class="conversation-layout sm_root" data-phase="${phase}">
           <header data-skin-part="header">
             <span data-conversation-header-leading>${sidebarVisible ? '' : icon('split')}</span>
             ${home ? '' : `<button>${title}${icon('down', 13)}</button><span></span>${icon('more')}`}
@@ -573,7 +759,7 @@
             ${home ? '' : messages}
             <div data-composer-seat>
               ${home ? `<h1 class="sm_headline" data-skin-part="home.hero">${whale(36)}${t('探索未至之境', 'Into the unknown')}<small>${t('预览版', 'Preview')}</small></h1>
-                <div class="choices">
+                <div class="choices sm_heroWorkspaceRow">
                   <button class="sm_ghost" data-skin-part="button.secondary" popovertarget="workspace">${icon('folder')}${select}${icon('down', 12)}</button>
                   <button>${icon('mode')}${t('标准模式', 'Standard mode')}${icon('down', 12)}</button>
                 </div>` : ''}
@@ -587,6 +773,7 @@
               </div>
             </div>
           </section>
+          </div>
         </main>
         <div data-shell-overlay></div>
         <div id="workspace" role="dialog" popover data-skin-part="dialog">
@@ -606,7 +793,8 @@
       document.documentElement.lang = language
       document.documentElement.dataset.theme = appearance
       const tokens = style ? Object.entries(palette(style.tokens)).map(([name, value]) => name + ':' + value) : []
-      overrides.textContent = style ? ':root{' + tokens.join(';') + '}\n' + stylesheet(style) : ''
+      const css = style ? stylesheet(style) : ''
+      overrides.textContent = [tokens.length ? ':root{' + tokens.join(';') + '}' : '', css].filter(Boolean).join('\n')
     }
   }
 })()

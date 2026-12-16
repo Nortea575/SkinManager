@@ -2,6 +2,8 @@ import { createReadStream, existsSync, lstatSync, mkdirSync, readFileSync, realp
 import { homedir } from 'node:os'
 import { extname, join } from 'node:path'
 
+const { version } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
+
 const types = {
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif',
   '.mp4': 'video/mp4', '.webm': 'video/webm', '.m4a': 'audio/mp4'
@@ -84,7 +86,7 @@ export function apply(ctx) {
             response.writeHead(200, { 'Content-Type': 'application/json' })
             return response.end(JSON.stringify(skin))
           }
-          writeFileSync(status + '.tmp', JSON.stringify({ pid: process.pid, revision, version: '1.1.0', timestamp: Date.now() }))
+          writeFileSync(status + '.tmp', JSON.stringify({ pid: process.pid, revision, version, timestamp: Date.now() }))
           renameSync(status + '.tmp', status)
           // Acknowledged revisions wait for a file change or the next heartbeat.
           const resume = () => {
