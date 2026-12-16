@@ -127,7 +127,11 @@ SkinManager 可导入 Skin v1 和 v2 皮肤，并在市场中显示每款作品�
 
 **手动安装**时，在拓展卡片点击「复制安装路径」，打开 Harness 的「插件 → 添加插件」，粘贴完整路径，点击「安装 → 立即启用」。回到拓展市场点击「重新检测」。如果自动安装失败，也可以直接按这条指引操作。请保留复制路径指向的安装包，Harness 会继续引用它。
 
-**更新到拓展 1.2.0**：从系统托盘完全退出 Harness，然后在 SkinManager 的「拓展市场 → DeepSeek Harness」点击「更新拓展」。这是拓展的独立更新，无需重装 SkinManager 或重新导入皮肤。
+**更新到拓展 1.3.0**：从系统托盘完全退出 Harness，然后在 SkinManager 的「拓展市场 → DeepSeek Harness」点击「更新拓展」。这是拓展的独立更新，无需重装 SkinManager 或重新导入皮肤。
+
+**第三方插件页面（默认关闭）**：为 Harness 应用一款皮肤后，在 Harness 的「插件」中打开 SkinManager Harness 详情，再进入拓展配置，开启「将皮肤应用到兼容的第三方插件页面」并保存。它只给能确认归属的中央面板外层应用背景和边框，不改插件内的按钮、表格或布局，也不注入 iframe 或 WebView。图片可作为容器壁纸；视频只使用底色，不在第三方面板渲染。插件自带的不透明背景可能遮住壁纸。关闭后撤销这部分额外样式；使用 Harness 全局主题色的插件仍可继承配色。此设置不改变任何插件权限。
+
+第三方中央面板使用与加载模块一致的包名作为注册前缀（例如 `@vendor/dashboard:overview`），才能由 SkinManager 自动识别；无法证实归属的面板会保持原样。
 
 ![SkinManager 中的 DeepSeek Harness 深色首页预览与配色面板](docs/images/harness-preview.png)
 

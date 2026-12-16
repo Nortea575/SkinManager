@@ -203,6 +203,81 @@
     return rules.join('\n')
   }
 
+  function thirdPartyPanelStyles(ctx) {
+    const style = document.createElement('style')
+    style.dataset.plugin = id
+    style.dataset.skinmanagerThirdPartyPanels = ''
+    let stop
+
+    function clear() {
+      stop?.()
+      stop = undefined
+      style.remove()
+    }
+
+    function show(skin) {
+      clear()
+      if (!skin) return
+      // rc.3 observable and registry winner; older shells without this face stay unstyled.
+      const panelInfo = ctx.get('layout')?.panelInfo
+      const slots = ctx.slots
+      if (!panelInfo || typeof slots.entriesOfSlot !== 'function' || typeof slots.subscribe !== 'function') return
+
+      const { tokens, components, panelOpacity, background } = skin
+      const content = components.content?.properties ?? {}
+      const face = content.background ?? background?.color ?? tokens['color.surface.elevated'] ?? tokens['color.surface.window']
+      const opacity = panelOpacity ?? content.fillOpacity ?? tokens['material.fillOpacity']
+      const border = content.borderColor ?? tokens['color.border.default']
+      let body = 'background-color:' + fill(face == null ? 'var(--dsw-alias-bg-layer-1)' : color(face), opacity) +
+        ';box-shadow:inset 0 0 0 ' + Number(content.borderWidth ?? 1) + 'px ' +
+        (border == null ? 'var(--dsw-alias-border-l1)' : color(border))
+      const file = background?.image
+      if (typeof file === 'string' && /^[a-f0-9]{64}\.(?:png|jpe?g|gif)$/.test(file)) {
+        const alpha = Number(background.opacity ?? 1)
+        const url = 'url("/skinmanager/media/' + file + '")'
+        // Blink 150+ image(<color>) does not participate in cross-fade sizing.
+        const image = alpha <= 0 ? 'none' : alpha >= 1 ? url :
+          '-webkit-cross-fade(' + url + ',image(transparent),' + (100 - alpha * 100) + '%)'
+        if (CSS.supports('background-image', image)) {
+          const tintColor = background.overlayColor ? color(background.overlayColor) : 'transparent'
+          const tint = tintColor === 'transparent' || background.overlayOpacity == null ? tintColor :
+            'color-mix(in srgb,' + tintColor + ' ' + Number(background.overlayOpacity) * 100 + '%,transparent)'
+          const position = Number(background.focusX ?? .5) * 100 + '% ' + Number(background.focusY ?? .5) * 100 + '%'
+          body += ';background-image:linear-gradient(' + tint + ',' + tint + '),' + image +
+            ';background-size:100% 100%,' + (background.fit === 'contain' ? 'contain' : 'cover') +
+            ';background-repeat:no-repeat;background-position:center,' + position
+        }
+      }
+
+      function updatePanel() {
+        const { activePanelId } = panelInfo.getSnapshot()
+        // An open main key alone does not establish origin. A package-qualified key
+        // must match a winner returned by the registry and the rendered outlet's Loader module mark.
+        const key = typeof activePanelId === 'string' && /^((?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*):([a-z0-9][a-z0-9._-]*)$/.exec(activePanelId)
+        const owner = key && key[1]
+        const reserved = key && /^(?:log-?in|sign-?in|auth(?:entication|orization)?|oauth|permissions?|settings?|config(?:uration)?|bridge|remote-(?:access|connection|permissions?)|plugins?)(?:[._-]|$)/.test(key[2])
+        if (!owner || reserved || owner === id || owner.startsWith('@deepseek-ai/') || owner === '@deepoex/desktop' ||
+            !slots.entriesOfSlot('main').some(entry => entry.options.key === activePanelId && entry.module === owner)) {
+          style.remove()
+          return
+        }
+        const rootSlot = '#root [data-slot="root"]:not([data-slot="root"] [data-slot="root"])'
+        const selector = rootSlot + ' > ' + moduleClass('frame') + ':has(> [data-shell-overlay]) > ' + centerCol + ' > ' + moduleClass('mainPanel') +
+          '[data-global-panel="true"]:has(> [data-slot="main"][data-plugin="' + owner + '"])'
+        const css = selector + '{' + body + '}'
+        if (style.textContent !== css) style.textContent = css
+        if (!style.isConnected) document.head.append(style)
+      }
+
+      const stopLayout = panelInfo.subscribe(updatePanel)
+      const stopSlots = slots.subscribe('main', updatePanel)
+      stop = () => { stopSlots(); stopLayout() }
+      updatePanel()
+    }
+
+    return { show, clear }
+  }
+
   const preview = window.__SKIN_MANAGER_PREVIEW__
   if (preview?.api === 1) {
     preview.render = createPreview()
@@ -369,14 +444,81 @@
       return { show, clear, cancel }
     }
 
+    function registerPanelConfiguration(ctx) {
+      const locale = 'ancimenSkinManager'
+      ctx.effect(() => ctx.locale.register(locale, {
+        zh: {
+          label: '将皮肤应用到兼容的第三方插件页面',
+          hint: '请先在 SkinManager 中为 Harness 应用一款皮肤。此设置仅调整兼容页面的外观，不更改插件权限。关闭后会撤除额外页面样式；已有的全局主题色仍可能影响使用这些颜色的插件。',
+          location: '如需将皮肤应用到兼容的第三方插件页面，请在下方组件列表中打开 SkinManager 的配置。',
+          unavailable: '此配置当前不可编辑。', save: '保存', failed: '未能保存设置。请重试。'
+        },
+        en: {
+          label: 'Apply the skin to compatible third-party plugin pages',
+          hint: 'First apply a skin to Harness in SkinManager. This only changes the appearance of compatible pages, not plugin permissions. Turning it off removes the additional page styles. Plugins that use global theme colors may still inherit those colors.',
+          location: 'To apply the skin to compatible third-party plugin pages, open the SkinManager configuration from the component list below.',
+          unavailable: 'This setting is not currently editable.', save: 'Save', failed: 'The setting could not be saved. Try again.'
+        }
+      }))
+      const h = React.createElement
+      function PanelConfiguration({ view, form, t }) {
+        const hintId = React.useId()
+        const [draft, setDraft] = React.useState()
+        const [saving, setSaving] = React.useState(false)
+        const [failed, setFailed] = React.useState(false)
+        if (view === 'summary') return t('label')
+        const accepted = form?.state.value?.styleThirdPartyPanels === true
+        const writable = form?.state.status === 'ready' && form.state.writable
+        async function save(event) {
+          event.preventDefault()
+          if (!writable || saving || !draft || draft.value === accepted) return
+          setSaving(true)
+          setFailed(false)
+          try {
+            setFailed(!await form.mutate([{ op: 'set', path: ['styleThirdPartyPanels'], value: draft.value }], draft.revision))
+          } catch (error) {
+            console.error('SkinManager configuration', error)
+            setFailed(true)
+          } finally {
+            setDraft(undefined)
+            setSaving(false)
+          }
+        }
+        return h('form', { onSubmit: save, 'aria-busy': saving },
+          h('label', null, h('input', {
+            type: 'checkbox', role: 'switch', 'aria-describedby': hintId,
+            checked: draft?.value ?? accepted, disabled: !writable || saving,
+            onChange: event => {
+              setDraft({ value: event.target.checked, revision: form.state.revision })
+              setFailed(false)
+            }
+          }), ' ', t('label')),
+          h('p', { id: hintId }, t('hint')),
+          writable ? h('button', { type: 'submit', disabled: saving || !draft || draft.value === accepted }, t('save'))
+            : h('p', { role: 'status' }, t('unavailable')),
+          failed ? h('p', { role: 'alert' }, t('failed')) : null)
+      }
+      ctx.slots.inject('plugins.row.config', () => ctx.slots.register({
+        name: 'plugins.row.config', key: id + '#ancimen-skinmanager-harness', locale
+      }, PanelConfiguration))
+      // The bundle slot in rc.3 supplies no form. Only show the pointer while the Host serves the row.
+      const forms = ctx.get('configForms')
+      if (forms) ctx.effect(() => forms.whileServed(['ancimen-skinmanager-harness'], () =>
+        ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
+          name: 'plugins.bundle.config', key: id, locale
+        }, ({ t }) => h('p', null, t('location'))))))
+    }
+
     return {
-      inject: ['slots', 'theme'],
+      inject: ['slots', 'theme', 'locale'],
       apply(ctx) {
         const style = document.createElement('style')
         style.dataset.plugin = id
         const media = mediaLayer()
+        const thirdPartyPanels = thirdPartyPanelStyles(ctx)
         const theme = ctx.theme
         let latest, applied, update, disposeOverrides, disposeTheme, original, forced
+        let styleThirdPartyPanels = false, appliedSceneStyle
         let scene = 'conversation'
         let updating = false
         let nativeScheme = theme.getTheme().active.colorScheme
@@ -413,6 +555,8 @@
           try {
             style.remove()
             media.clear()
+            appliedSceneStyle = undefined
+            thirdPartyPanels.clear()
             disposeOverrides?.()
             disposeOverrides = undefined
             selectScheme(undefined)
@@ -456,6 +600,8 @@
               style.textContent = css
               if (css && !style.isConnected) document.head.append(style)
               if (!css) style.remove()
+              appliedSceneStyle = chosen
+              thirdPartyPanels.show(styleThirdPartyPanels ? chosen : undefined)
             } finally {
               updating = false
             }
@@ -494,16 +640,16 @@
         }
 
         async function sync(signal) {
+          const panelHeader = 'x-skinmanager-style-third-party-panels'
           while (!signal.aborted) {
             try {
               // The Host treats the header as a receipt, not a long-poll cursor.
               const receipt = latest !== undefined && (latest?.revision ?? 'empty') === applied ? applied : undefined
               const response = await fetch('/skinmanager/sync', {
                 method: 'POST', cache: 'no-store', signal,
-                headers: receipt ? { 'X-SkinManager-Applied': receipt } : {}
+                headers: receipt ? { 'X-SkinManager-Applied': receipt, [panelHeader]: String(styleThirdPartyPanels) } : {}
               })
               signal.throwIfAborted()
-              if (response.status === 204) continue
               if (!response.ok) {
                 // A rejected or missing endpoint is different from an interrupted connection.
                 if ([401, 403, 404].includes(response.status)) {
@@ -513,6 +659,13 @@
                 }
                 throw new Error('SkinManager sync failed (' + response.status + ')')
               }
+              const nextPanels = response.headers.get(panelHeader) === 'true'
+              if (nextPanels !== styleThirdPartyPanels) {
+                styleThirdPartyPanels = nextPanels
+                // Changing the panel setting must not re-register the global theme layer.
+                thirdPartyPanels.show(nextPanels ? appliedSceneStyle : undefined)
+              }
+              if (response.status === 204) continue
               const skin = await response.json()
               signal.throwIfAborted()
               const revision = skin?.revision ?? 'empty'
@@ -549,6 +702,7 @@
         ctx.slots.inject('conversation.hero.frame', () => ctx.slots.register({
           name: 'conversation.hero.frame', id: 'ancimen-skinmanager'
         }, HeroFrame))
+        registerPanelConfiguration(ctx)
         ctx.on('theme/change', ({ active: next }) => {
           if (updating || (forced ? next.id === id + '/' + forced : next.colorScheme === nativeScheme)) return
           nativeScheme = next.colorScheme

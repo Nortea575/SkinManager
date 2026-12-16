@@ -74,6 +74,7 @@ function harness(t, initial) {
 
   let now = 0, timerId = 0, stopped = false
   const timers = new Map(), requests = [], errors = []
+  const responseHeaders = new Headers()
   runInNewContext(client, {
     window, document, CSS: { supports: () => true }, AbortController,
     navigator: { userActivation: { hasBeenActive: true } },
@@ -87,20 +88,22 @@ function harness(t, initial) {
       const receipt = headers['X-SkinManager-Applied']
       requests.push(receipt)
       if (offline) throw new TypeError('Network connection lost')
-      if (receipt !== (selection?.revision ?? 'empty')) return { ok: true, status: 200, json: async () => selection }
+      if (receipt !== (selection?.revision ?? 'empty')) return { ok: true, status: 200, headers: responseHeaders, json: async () => selection }
       return new Promise((resolve, reject) => {
         const abort = () => { pending = undefined; reject(signal.reason) }
         signal.addEventListener('abort', abort, { once: true })
         pending = () => {
           pending = undefined
           signal.removeEventListener('abort', abort)
-          resolve({ ok: true, status: 204 })
+          resolve({ ok: true, status: 204, headers: responseHeaders })
         }
       })
     }
   })
   plugin.apply({
-    slots: { inject(_, fn) { fn() }, register(_, component) { heroFrame = component } },
+    get: () => undefined,
+    slots: { inject(_, fn) { fn() }, register({ name }, component) { if (name === 'conversation.hero.frame') heroFrame = component } },
+    locale: { register: () => () => {} },
     theme, on(_, fn) { onTheme = fn }, effect(fn) { dispose = fn() }
   })
   const stop = () => { if (!stopped) { stopped = true; dispose() } }

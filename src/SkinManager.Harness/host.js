@@ -1,8 +1,30 @@
 import { createReadStream, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, watch, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { extname, join } from 'node:path'
 
 const { version } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
+// Resolve the active DSH distribution's schema library, not another package from the profile.
+const installDir = process.env.DSH_INSTALL_DIR || (process.versions.electron
+  ? join(process.resourcesPath, 'app.asar', 'dsh', 'node_modules', '@deepseek-ai', 'dsh') : undefined)
+const installManifest = installDir && join(installDir, 'package.json')
+function loadDshSchema() {
+  if (!installManifest || !existsSync(installManifest)) return
+  const requireDsh = createRequire(installManifest)
+  let schemaPath
+  try {
+    schemaPath = requireDsh.resolve('@deepseek-ai/schemastery')
+  } catch (error) {
+    if (error.code === 'MODULE_NOT_FOUND') return
+    throw error
+  }
+  return requireDsh(schemaPath)
+}
+const z = loadDshSchema()
+const panelSetting = z?.boolean().default(false)
+export const Config = panelSetting?.volatile ? z.object({ styleThirdPartyPanels: panelSetting.volatile() }) : undefined
+
+const panelHeader = 'x-skinmanager-style-third-party-panels'
 
 const types = {
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif',
@@ -59,16 +81,18 @@ function serveMedia(request, response, path) {
   stream.on('error', error => response.destroy(error)).pipe(response)
 }
 
-export function apply(ctx) {
+export function apply(ctx, { styleThirdPartyPanels } = {}) {
   const home = process.env.DSH_HOME?.trim() || '~/.dsh'
   const path = join(home.replace(/^~(?=[/\\]|$)/, homedir()), 'skinmanager')
   mkdirSync(path, { recursive: true })
   const directory = realpathSync(path)
   const status = join(directory, 'status.json')
+  const panelPreference = () => String(styleThirdPartyPanels?.get() === true)
   ctx.effect(() => {
     const waiting = new Set()
+    const wake = () => { for (const resume of waiting) resume() }
     const watcher = watch(directory, (_, name) => {
-      if (!name || name === 'current.json') for (const resume of waiting) resume()
+      if (!name || name === 'current.json') wake()
     })
     const unregister = ctx.webServer.register({
       kind: 'prefix', path: '/skinmanager', auth: 'required',
@@ -83,6 +107,7 @@ export function apply(ctx) {
         if (target === '/skinmanager/sync' && request.method === 'POST') {
           const revision = skin?.revision ?? null
           if (request.headers['x-skinmanager-applied'] !== (revision ?? 'empty')) {
+            response.setHeader(panelHeader, panelPreference())
             response.writeHead(200, { 'Content-Type': 'application/json' })
             return response.end(JSON.stringify(skin))
           }
@@ -92,6 +117,7 @@ export function apply(ctx) {
           const resume = () => {
             waiting.delete(resume)
             clearTimeout(timeout)
+            response.setHeader(panelHeader, panelPreference())
             response.writeHead(204).end()
           }
           const timeout = setTimeout(resume, 10000)
@@ -100,6 +126,8 @@ export function apply(ctx) {
             waiting.delete(resume)
             clearTimeout(timeout)
           })
+          const knownPanels = request.headers[panelHeader]
+          if (knownPanels !== undefined && knownPanels !== panelPreference()) resume()
           return
         }
         if (target.startsWith('/skinmanager/media/') && ['GET', 'HEAD'].includes(request.method)) {
@@ -109,10 +137,12 @@ export function apply(ctx) {
         response.writeHead(404).end()
       }
     })
+    const offConfig = styleThirdPartyPanels && ctx.on('loader/volatile-update', wake)
     return () => {
+      offConfig?.()
       unregister()
       watcher.close()
-      for (const resume of waiting) resume()
+      wake()
     }
   })
 }

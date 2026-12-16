@@ -101,15 +101,20 @@ test('Client switches scene and mode without importing absent tokens from the ot
     document: { createElement: element, head: element() },
     CSS: { supports: () => true }, AbortController,
     fetch: async (url, { headers, signal }) => {
-      if (!headers['X-SkinManager-Applied']) return { ok: true, json: async () => skin }
+      if (!headers['X-SkinManager-Applied']) return { ok: true, status: 200, headers: new Headers(), json: async () => skin }
       return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)))
     }
   })
   plugin.apply({
+    get: () => undefined,
     slots: {
-      inject(name, fn) { assert.equal(name, 'conversation.hero.frame'); fn() },
-      register(metadata, component) { heroFrame = component }
+      inject(name, fn) {
+        assert(['conversation.hero.frame', 'plugins.row.config', 'plugins.bundle.config'].includes(name))
+        fn()
+      },
+      register(metadata, component) { if (metadata.name === 'conversation.hero.frame') heroFrame = component }
     },
+    locale: { register: () => () => {} },
     theme: {
       getTheme: () => ({ active }),
       overrideTokens(id, tokens) {

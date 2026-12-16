@@ -340,21 +340,23 @@ internal static class InstallationTests
 
     private static async Task TestReleasesAsync()
     {
-        var bytes = Package("1.2.1");
+        var bundled = Version.Parse(HarnessInstallation.BundledVersion);
+        var candidate = new Version(bundled.Major, bundled.Minor, bundled.Build + 1).ToString();
+        var bytes = Package(candidate);
         using var unpublished = new HttpClient(new Handler(_ => new HttpResponseMessage(HttpStatusCode.NotFound)));
         Check(await ExtensionRelease.CheckAsync(unpublished, null, default) is null, "Unpublished release");
         using var limited = new HttpClient(new Handler(_ => new HttpResponseMessage(HttpStatusCode.TooManyRequests)));
         await Fails<HttpRequestException>(() => ExtensionRelease.CheckAsync(limited, null, default));
         foreach (var bad in new[]
         {
-            Release("1.2.1", bytes, digest: "missing"),
-            Release("1.2.1", bytes, url: "https://example.com/fake.tgz")
+            Release(candidate, bytes, digest: "missing"),
+            Release(candidate, bytes, url: "https://example.com/fake.tgz")
         })
         {
             using var http = new HttpClient(new Handler(_ => new HttpResponseMessage { Content = JsonContent.Create(new[] { bad }) }));
             await Fails<InvalidDataException>(() => ExtensionRelease.CheckAsync(http, null, default));
         }
-        using var feed = new HttpClient(new Handler(_ => new HttpResponseMessage { Content = JsonContent.Create(new[] { Release("1.2.1", bytes) }) }));
+        using var feed = new HttpClient(new Handler(_ => new HttpResponseMessage { Content = JsonContent.Create(new[] { Release(candidate, bytes) }) }));
         var release = (await ExtensionRelease.CheckAsync(feed, null, default))!;
         using var foreign = new HttpClient(new Handler(_ => Redirect("https://example.com/x")));
         await Fails<InvalidDataException>(() => release.DownloadAsync(foreign, null, default));
@@ -363,8 +365,8 @@ internal static class InstallationTests
             using var http = new HttpClient(new Handler(_ => new HttpResponseMessage { Content = new ByteArrayContent(bad) }));
             await Fails<InvalidDataException>(() => release.DownloadAsync(http, null, default));
         }
-        foreach (var bad in new[] { Package("1.3.0"), Package("1.2.1", "another-package"), Package("1.2.1", extra: "package/../file.js") })
-            await Fails<InvalidDataException>(() => Task.Run(() => ExtensionRelease.VerifyPackage(bad, "1.2.1")));
+        foreach (var bad in new[] { Package(bundled.ToString()), Package(candidate, "another-package"), Package(candidate, extra: "package/../file.js") })
+            await Fails<InvalidDataException>(() => Task.Run(() => ExtensionRelease.VerifyPackage(bad, candidate)));
     }
 
     private static object Release(string version, byte[] bytes, bool draft = false, bool prerelease = false,
