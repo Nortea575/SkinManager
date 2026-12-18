@@ -7,7 +7,7 @@ namespace SkinManager.Claude;
 public sealed class ClaudeExtension : ISkinExtension
 {
     public string Id => "claude";
-    public string Version => "1.0.0";
+    public string Version => "1.1.0";
 
     public ExtensionStatus Inspect() => new(true, AppLocalization.IsEnglish
         ? "Offline export. Run the snippet manually in Claude Desktop."
@@ -20,8 +20,9 @@ public sealed class ClaudeExtension : ISkinExtension
     public async Task<string> ApplyAsync(SkinPackage package, SkinAppearance appearance, double? transparency,
         double volume, CancellationToken token)
     {
-        var delivery = await Task.Run(() => Snippets.Create(package, appearance, transparency, token), token);
-        return await PresentAsync(delivery, false, token);
+        var delivery = await Task.Run(() => Snippets.Create(package, appearance, transparency, token, volume), token);
+        return await PresentAsync(delivery, false, token, (path, ct) => Task.Run(() =>
+            Snippets.FromWebFile(package, appearance, transparency, path, ct), ct));
     }
 
     public Task<string> RestoreAsync(CancellationToken token) => PresentAsync(null, false, token);
@@ -38,7 +39,8 @@ public sealed class ClaudeExtension : ISkinExtension
             throw new OperationCanceledException(AppLocalization.IsEnglish ? "Removal cancelled." : "已取消卸载。", token);
     }
 
-    private static async Task<string> PresentAsync(Delivery? delivery, bool uninstall, CancellationToken token)
+    private static async Task<string> PresentAsync(Delivery? delivery, bool uninstall, CancellationToken token,
+        Func<string, CancellationToken, Task<Delivery>>? importWeb = null)
     {
         token.ThrowIfCancellationRequested();
         var app = Application.Current ?? throw new InvalidOperationException(AppLocalization.IsEnglish
@@ -46,7 +48,7 @@ public sealed class ClaudeExtension : ISkinExtension
         return await app.Dispatcher.InvokeAsync(() =>
         {
             var owner = app.Windows.OfType<Window>().FirstOrDefault(w => w.IsActive);
-            var dialog = new DeliveryWindow(delivery, Snippets.Restore, AppLocalization.IsEnglish, uninstall);
+            var dialog = new DeliveryWindow(delivery, Snippets.Restore, AppLocalization.IsEnglish, uninstall, importWeb);
             if (owner != null) dialog.Owner = owner;
             using var registration = token.Register(() => dialog.Dispatcher.InvokeAsync(() =>
             {

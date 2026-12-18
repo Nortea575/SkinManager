@@ -2,13 +2,14 @@
   const { tokens: t = {}, components: parts = {}, panelOpacity, background } = style;
   const rules = [];
   const editor = ':is([data-testid="chat-input"],.ProseMirror[contenteditable="true"],div[role="textbox"][contenteditable="true"])';
-  const main = ':is(main,[role="main"])';
+  const mainBox = ':is(main,[role="main"])';
+  const main = `${mainBox}:not(:has(${mainBox}))`;
   const sidebarBox = ':is(nav,aside,[data-testid="sidebar"])';
-  const sidebar = `${sidebarBox}:has(a:is([href="/new"],[href^="/chat/"]))`;
+  const sidebar = `${sidebarBox}:has(a:is([href="/new"],[href^="/chat/"])):not(${sidebarBox} ${sidebarBox})`;
   const user = '[data-testid="user-message"]';
   const reply = ':is([data-testid="assistant-message"],.font-claude-response)';
   const surface = ':is([class*="bg-surface-"],[class*="bg-bg-"],[class*="bg-background"])';
-  const inputBox = ':is(form,[data-testid="input-area"],div.rounded-2xl,div.rounded-3xl)';
+  const inputBox = ':is(form,[data-testid="input-area"],div.rounded-2xl,div.rounded-3xl,[data-cds-part="composer-card"])';
   const input = `${inputBox}:has(${editor})`;
   const scope = 'body:has(> #sm-claude-wallpaper-v1)';
   const protectedArea = ':is(dialog,[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],[popover])';
@@ -79,15 +80,17 @@
   add('[data-sm="root"]', { color: primary });
   if (background || windowColor) {
     // Only clear structural wrappers, never arbitrary cards, buttons, popovers or dialogs.
-    const wrappers = `${surface}:has(${main},${sidebarBox} a[href="/new"],${editor}),${main},${main} ${surface}:has(${user},${reply})`;
+    const wrappers = `${surface}:has(${mainBox},${sidebarBox} a[href="/new"],${editor}),${mainBox},${mainBox} ${surface}:has(${user},${reply})`;
     add(live(wrappers), { background: 'none' });
   }
   component('content', target('main', main), { color: primary });
   component('home', target('home', `${main}:not(:has(${user},${reply}))`));
   component('conversation', target('chat', `${main}:has(${user},${reply})`));
-  component('home.hero', target('hero', `${main} h1`), { color: primary });
-  component('header', target('header', `${main} > header,[data-testid="chat-header"]`), { color: primary }, true);
+  component('home.hero', target('hero', `${main} :is(h1,[data-testid="greeting"])`), { color: primary });
+  component('header', target('header', `:is([data-testid="primary-pane"] > header,[data-testid="chat-header"],${main} > header)`), { color: primary }, true);
   component('sidebar', target('sidebar', sidebar), { background: t['color.surface.sidebar'], color: primary }, true);
+  // Claude's inner sidebar boxes inherit or repaint the sidebar surface; keep a single translucent layer.
+  add(live(`${sidebarBox} ${sidebarBox}`), { background: 'none' });
   component('projectList', target('navitem', `${sidebar} a[href^="/"]`));
   component('message.user', target('user', user), { background: t['color.surface.userMessage'], color: primary }, true);
   component('message.assistant', target('assistant', reply), { background: t['color.surface.assistantMessage'], color: primary }, true);
@@ -103,8 +106,8 @@
   }, true);
   component('composer.editor', target('editor', editor), { color: primary });
   component('composer.toolbar', target('toolbar', `${input} [role="toolbar"]`));
-  component('button.primary', target('primary', 'button[data-testid="send-button"]'), { background: t['color.accent'] });
-  component('button.secondary', target('button', `${input} button:not([data-testid="send-button"])`));
+  component('button.primary', target('primary', 'button[data-testid="send-button"],button[data-testid="chat-input-send"]'), { background: t['color.accent'] });
+  component('button.secondary', target('button', `${input} button:not([data-testid="send-button"],[data-testid="chat-input-send"])`));
   add(target('muted', `${sidebar} .text-secondary,${input} .text-secondary`), { color: t['color.text.secondary'] });
   add(target('link', `${reply} a[href]`), { color: t['color.text.link'] ?? t['color.accent'] });
   return rules.join('\n');

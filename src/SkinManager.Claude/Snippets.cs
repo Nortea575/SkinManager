@@ -1,4 +1,5 @@
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -9,7 +10,8 @@ using SkinManager.Extensions;
 
 namespace SkinManager.Claude;
 
-internal sealed record Delivery(string Name, string Appearance, string Script, string Notes);
+internal sealed record Delivery(string Name, string Appearance, string Script, string Notes,
+    byte[]? MediaFile = null, string MediaName = "");
 
 internal static class Snippets
 {
@@ -30,43 +32,97 @@ internal static class Snippets
     internal const int MaxScriptBytes = 4 * 1024 * 1024;
     private const int MaxEdge = 2560;
 
+    internal static Delivery FromWebFile(SkinPackage package, SkinAppearance appearance, double? transparency,
+        string path, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (Path.GetExtension(path).ToLowerInvariant() is not (".html" or ".htm") || !Path.IsPathFullyQualified(path)
+            || !char.IsAsciiLetter(path[0]) || path[1] != ':' || path.AsSpan(2).Contains(':')
+            || new DriveInfo(path).DriveType == DriveType.Network || File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
+            throw new InvalidDataException(AppLocalization.IsEnglish ? "Select a local HTML file." : "请选择本地 HTML 文件，不能是链接。");
+        using var file = File.OpenRead(path);
+        if (file.Length is 0 or > WebWallpaper.MaxBytes)
+            throw new InvalidDataException(AppLocalization.IsEnglish ? "Use a non-empty HTML file up to 512 KiB." : "HTML 文件不能为空或超过 512 KiB。");
+        var bytes = new byte[file.Length];
+        file.ReadExactly(bytes);
+        var html = new UTF8Encoding(false, true).GetString(bytes).TrimStart('\uFEFF');
+        return Create(package, appearance, transparency, token, web: WebWallpaper.Parse(html));
+    }
+
     internal static Delivery Create(SkinPackage package, SkinAppearance appearance, double? transparency,
-        CancellationToken token)
+        CancellationToken token, double volume = 0, string? web = null)
     {
         var en = AppLocalization.IsEnglish;
         var mode = package.ResolveAppearance(appearance);
         var images = new List<string>();
         var paths = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        var imageBytes = 0;
+        var mediaChars = 0;
+        bool hasVideo = false;
+
+        int Media(string path, string mime)
+        {
+            if (paths.TryGetValue(path, out int existing)) return existing;
+            var bytes = package.Files[path];
+            var url = mime switch
+            {
+                "image/png" or "image/jpeg" => Encode(bytes, token),
+                "video/mp4" or "video/webm" or "audio/mp4" => "data:" + mime + ";base64," + Convert.ToBase64String(bytes),
+                _ => throw new NotSupportedException(en
+                    ? "Use PNG, JPEG, MP4 or WebM. Convert animated GIF to a video first."
+                    : "支持 PNG、JPEG、MP4 和 WebM。GIF 请先转为视频。")
+            };
+            mediaChars += url.Length;
+            var index = images.Count;
+            paths.Add(path, index);
+            images.Add(url);
+            return index;
+        }
 
         JsonNode Scene(SkinAppearance variant, SkinScene scene)
         {
             token.ThrowIfCancellationRequested();
             var skin = SkinResolver.Resolve(package, variant, scene, (100 - transparency) / 100);
             var style = JsonNode.Parse(SkinStyle.SerializePreviewStyle(skin))!;
-            if (skin.Background?.ImagePath is not { } path) return style;
-            if (!paths.TryGetValue(path, out int index))
+            if (web != null)
             {
-                if (SkinPackageReader.GetBackgroundMediaType(path) is not ("image/png" or "image/jpeg"))
-                    throw new NotSupportedException(en
-                        ? "Claude 1.0.0 exports static PNG/JPEG or solid colors only. Select a static skin instead of GIF, video or web content."
-                        : "Claude 1.0.0 仅支持纯色、PNG 和 JPEG。GIF、视频或网页皮肤请先改用静态版本。");
-                var image = Encode(package.Files[path], token);
-                imageBytes += image.Length;
-                if (imageBytes > MaxScriptBytes) throw TooLarge(en);
-                index = images.Count;
-                paths.Add(path, index);
-                images.Add(image);
+                style["background"] ??= new JsonObject();
+                return style;
             }
-            style["background"]!["image"] = index;
+            if (skin.Background?.ImagePath is not { } path) return style;
+            var background = style["background"]!;
+            background["image"] = Media(path, SkinPackageReader.GetBackgroundMediaType(path));
+            if (SkinPackageReader.IsSupportedVideoPath(path))
+            {
+                hasVideo = true;
+                var track = path + SkinDraft.VideoAudioSuffix;
+                if (volume > 0 && package.Files.ContainsKey(track)) background["audio"] = Media(track, "audio/mp4");
+            }
             return style;
         }
 
         object Scenes(SkinAppearance variant) => new { home = Scene(variant, SkinScene.Home), chat = Scene(variant, SkinScene.Conversation) };
         var light = Scenes(mode == SkinAppearance.Dark ? SkinAppearance.Dark : SkinAppearance.Light);
         var dark = mode == SkinAppearance.System ? Scenes(SkinAppearance.Dark) : light;
-        var data = JsonSerializer.Serialize(new { light, dark, appearance = mode.ToString().ToLowerInvariant(), images });
-        var script = Template.Replace("__SM_DATA__", data);
+        token.ThrowIfCancellationRequested();
+        var config = JsonSerializer.Serialize(new { light, dark, appearance = mode.ToString().ToLowerInvariant(), web,
+            volume = hasVideo ? Math.Clamp(volume, 0, 1) : 0 });
+        byte[]? sidecar = null;
+        string mediaName = "";
+        string media;
+        // Keep the executable template small. Only a SHA-256 bound array of media URLs may be loaded externally.
+        if (hasVideo && mediaChars + config.Length + Template.Length > 2 * 1024 * 1024)
+        {
+            sidecar = JsonSerializer.SerializeToUtf8Bytes(images);
+            var digest = Convert.ToHexStringLower(SHA256.HashData(sidecar));
+            mediaName = $"SM-{digest[..12]}.json";
+            media = $"await ({Asset("pick.js")})(\"{digest}\", {sidecar.Length})";
+        }
+        else
+        {
+            if (mediaChars > MaxScriptBytes) throw TooLarge(en);
+            media = JsonSerializer.Serialize(images);
+        }
+        var script = Template.Replace("__SM_DATA__", $"{{...{config},images:{media}}}");
         if (Encoding.UTF8.GetByteCount(script) > MaxScriptBytes) throw TooLarge(en);
         var label = mode switch
         {
@@ -74,9 +130,13 @@ internal static class Snippets
             SkinAppearance.Dark => en ? "Dark" : "深色",
             _ => en ? "Auto" : "自动"
         };
-        return new(package.Name, label, script, en
-            ? "Static chat backgrounds and mapped components only. No sound, video, Code or Cowork layouts."
-            : "仅适配聊天页静态背景及部分组件，不支持音视频、Code 或 Cowork 专属布局。");
+        var notes = web != null
+            ? en ? "Local HTML/CSS in an isolated frame. No scripts or external resources." : "本地 HTML/CSS 在隔离框架内展示，不运行脚本、不加载外部资源。"
+            : hasVideo
+                ? en ? $"Looping video · volume {volume:P0} at export. Playback may be muted. Media retains embedded audio and metadata."
+                     : $"循环视频 · 导出音量 {volume:P0}。客户端可能限制有声播放；原视频内嵌音轨和元数据仍随资源保留。"
+                : en ? "Static chat wallpaper and mapped components." : "聊天页静态壁纸及适配组件。";
+        return new(package.Name + (web != null ? "-Web" : ""), label, script, notes, sidecar, mediaName);
     }
 
     private static InvalidDataException TooLarge(bool en) => new(en
