@@ -1,0 +1,61 @@
+using System.Windows;
+using SkinManager.Core;
+using SkinManager.Extensions;
+
+namespace SkinManager.Claude;
+
+public sealed class ClaudeExtension : ISkinExtension
+{
+    public string Id => "claude";
+    public string Version => "1.0.0";
+
+    public ExtensionStatus Inspect() => new(true, AppLocalization.IsEnglish
+        ? "Offline export. Run the snippet manually in Claude Desktop."
+        : "离线生成片段，需在 Claude Desktop 中手动运行。");
+
+    // An export isn't a pending command. A revision here would promise automatic sync in 3.4.0.
+    public ExtensionState ReadState() => new(false, null, null, null, null, SkinAppearance.System, 0);
+    public ExtensionPreview LoadPreview() => new(Version, Snippets.Preview);
+
+    public async Task<string> ApplyAsync(SkinPackage package, SkinAppearance appearance, double? transparency,
+        double volume, CancellationToken token)
+    {
+        var delivery = await Task.Run(() => Snippets.Create(package, appearance, transparency, token), token);
+        return await PresentAsync(delivery, false, token);
+    }
+
+    public Task<string> RestoreAsync(CancellationToken token) => PresentAsync(null, false, token);
+
+    public Task<string> SetVolumeAsync(double volume, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        return Task.FromResult(string.Empty);
+    }
+
+    public async Task UninstallAsync(CancellationToken token)
+    {
+        if (await PresentAsync(null, true, token) == string.Empty)
+            throw new OperationCanceledException(AppLocalization.IsEnglish ? "Removal cancelled." : "已取消卸载。", token);
+    }
+
+    private static async Task<string> PresentAsync(Delivery? delivery, bool uninstall, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var app = Application.Current ?? throw new InvalidOperationException(AppLocalization.IsEnglish
+            ? "Open SkinManager Desktop to manage Claude snippets." : "请在 SkinManager 桌面端管理 Claude 片段。");
+        return await app.Dispatcher.InvokeAsync(() =>
+        {
+            var owner = app.Windows.OfType<Window>().FirstOrDefault(w => w.IsActive);
+            var dialog = new DeliveryWindow(delivery, Snippets.Restore, AppLocalization.IsEnglish, uninstall);
+            if (owner != null) dialog.Owner = owner;
+            using var registration = token.Register(() => dialog.Dispatcher.InvokeAsync(() =>
+            {
+                if (dialog.IsVisible) dialog.Close();
+            }));
+            token.ThrowIfCancellationRequested();
+            var accepted = dialog.ShowDialog();
+            token.ThrowIfCancellationRequested();
+            return accepted == true ? Guid.NewGuid().ToString("N") : string.Empty;
+        });
+    }
+}

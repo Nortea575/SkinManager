@@ -1,4 +1,15 @@
 {
   "schema": 1,
-  "extensions": []
+  "extensions": [
+    {
+      "id": "claude",
+      "name": "Claude Desktop（手动触发）",
+      "description": "为 Claude Desktop 生成可手动运行的皮肤片段，复用现有皮肤。",
+      "descriptionEn": "Generate manually run skin snippets for Claude Desktop from your existing skins.",
+      "version": "1.0.0",
+      "apiVersion": 1,
+      "minAppVersion": "3.4.0",
+      "sha256": "07aec5c7621ed007cef6c72e7d87c8458a92f19248eb6991b82dfdf31d9434a5"
+    }
+  ]
 }
