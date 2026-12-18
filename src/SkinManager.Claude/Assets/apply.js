@@ -399,7 +399,7 @@
   panel.id = 'sm-claude-loader-panel';
   panel.className = 'panel';
   const heading = document.createElement('h2');
-  heading.textContent = 'SkinManager · 1.2.0';
+  heading.textContent = 'SkinManager · 1.3.0';
   const summary = document.createElement('p');
   summary.id = 'sm-claude-loader-summary';
   const actions = document.createElement('div');
@@ -422,8 +422,8 @@
   recentBox.id = 'sm-claude-loader-recent';
   recentBox.className = 'recent';
   const localNote = document.createElement('p');
-  localNote.textContent = T('只在当前 Claude 页面内工作；不会自动同步。重载或重启后，重新运行已保存的 SM-Load 即可恢复上次皮肤。',
-    'Works only inside this Claude page and never syncs automatically. After a reload or restart, run the saved SM-Load snippet again to restore the last skin.');
+  localNote.textContent = T('只在当前 Claude 页面内工作；不会自动同步。页面重载后，从 SkinManager 再次启动或重新运行 SM-Load 即可恢复上次皮肤。',
+    'Works only inside this Claude page and never syncs automatically. After a reload, start from SkinManager again or run SM-Load again to restore the last skin.');
   const file = document.createElement('input');
   file.type = 'file';
   file.id = 'sm-claude-loader-file';
