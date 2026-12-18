@@ -7,11 +7,11 @@ namespace SkinManager.Claude;
 public sealed class ClaudeExtension : ISkinExtension
 {
     public string Id => "claude";
-    public string Version => "1.1.0";
+    public string Version => "1.2.0";
 
     public ExtensionStatus Inspect() => new(true, AppLocalization.IsEnglish
-        ? "Offline export. Run the snippet manually in Claude Desktop."
-        : "离线生成片段，需在 Claude Desktop 中手动运行。");
+        ? "Offline skin packages. Run SM-Load manually in Claude Desktop."
+        : "离线生成皮肤数据包，需在 Claude Desktop 中手动运行 SM-Load。");
 
     // An export isn't a pending command. A revision here would promise automatic sync in 3.4.0.
     public ExtensionState ReadState() => new(false, null, null, null, null, SkinAppearance.System, 0);

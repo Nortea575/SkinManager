@@ -31,8 +31,8 @@ internal static class WebWallpaper
     };
 
     private static InvalidDataException Invalid(string zh, string en) => new(AppLocalization.IsEnglish
-        ? $"Unsupported HTML wallpaper: {en}. Use SkinManager WebWallGL to render scripted wallpapers to offline video."
-        : $"不支持的 HTML 壁纸：{zh}。动态脚本壁纸请使用 SkinManager 的 WebWallGL 离线合成视频。");
+        ? $"Unsupported HTML wallpaper: {en}. Use SkinManager WebWallGL to render scripted wallpapers to offline PNG or video."
+        : $"不支持的 HTML 壁纸：{zh}。动态脚本壁纸请使用 SkinManager 的 WebWallGL 离线合成为 PNG 或视频。");
 
     private static InvalidDataException Markup() => Invalid("仅支持自包含的 HTML 和 CSS 动画，请检查标签与属性", "expected self-contained HTML and CSS animation; check tags and attributes");
     private static InvalidDataException Style() => Invalid("样式含外部资源、转义或不支持的 CSS 语法", "external resources, escapes or unsupported CSS syntax");

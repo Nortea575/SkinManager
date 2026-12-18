@@ -11,7 +11,7 @@ using SkinManager.Extensions;
 namespace SkinManager.Claude;
 
 internal sealed record Delivery(string Name, string Appearance, string Script, string Notes,
-    byte[]? MediaFile = null, string MediaName = "");
+    byte[]? PackageFile = null, string PackageName = "");
 
 internal static class Snippets
 {
@@ -24,12 +24,12 @@ internal static class Snippets
     }
 
     private static readonly string Theme = Asset("theme.js");
-    private static readonly string Template = Asset("apply.js").Replace("__SM_THEME__", Theme);
+    private static readonly string Loader = Asset("apply.js").Replace("__SM_THEME__", Theme);
     internal static readonly string Preview = Asset("preview.js").Replace("__SM_THEME__", Theme);
     internal static readonly string Restore = Asset("restore.js");
 
-    // A local export budget, not a claim about a particular DevTools storage quota.
-    internal const int MaxScriptBytes = 4 * 1024 * 1024;
+    // The loader is fixed; the data package carries the skin and is read through a local file picker.
+    internal const int MaxBundleBytes = 96 * 1024 * 1024;
     private const int MaxEdge = 2560;
 
     internal static Delivery FromWebFile(SkinPackage package, SkinAppearance appearance, double? transparency,
@@ -56,7 +56,6 @@ internal static class Snippets
         var mode = package.ResolveAppearance(appearance);
         var images = new List<string>();
         var paths = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        var mediaChars = 0;
         bool hasVideo = false;
 
         int Media(string path, string mime)
@@ -71,7 +70,6 @@ internal static class Snippets
                     ? "Use PNG, JPEG, MP4 or WebM. Convert animated GIF to a video first."
                     : "支持 PNG、JPEG、MP4 和 WebM。GIF 请先转为视频。")
             };
-            mediaChars += url.Length;
             var index = images.Count;
             paths.Add(path, index);
             images.Add(url);
@@ -104,26 +102,6 @@ internal static class Snippets
         var light = Scenes(mode == SkinAppearance.Dark ? SkinAppearance.Dark : SkinAppearance.Light);
         var dark = mode == SkinAppearance.System ? Scenes(SkinAppearance.Dark) : light;
         token.ThrowIfCancellationRequested();
-        var config = JsonSerializer.Serialize(new { light, dark, appearance = mode.ToString().ToLowerInvariant(), web,
-            volume = hasVideo ? Math.Clamp(volume, 0, 1) : 0 });
-        byte[]? sidecar = null;
-        string mediaName = "";
-        string media;
-        // Keep the executable template small. Only a SHA-256 bound array of media URLs may be loaded externally.
-        if (hasVideo && mediaChars + config.Length + Template.Length > 2 * 1024 * 1024)
-        {
-            sidecar = JsonSerializer.SerializeToUtf8Bytes(images);
-            var digest = Convert.ToHexStringLower(SHA256.HashData(sidecar));
-            mediaName = $"SM-{digest[..12]}.json";
-            media = $"await ({Asset("pick.js")})(\"{digest}\", {sidecar.Length})";
-        }
-        else
-        {
-            if (mediaChars > MaxScriptBytes) throw TooLarge(en);
-            media = JsonSerializer.Serialize(images);
-        }
-        var script = Template.Replace("__SM_DATA__", $"{{...{config},images:{media}}}");
-        if (Encoding.UTF8.GetByteCount(script) > MaxScriptBytes) throw TooLarge(en);
         var label = mode switch
         {
             SkinAppearance.Light => en ? "Light" : "浅色",
@@ -136,12 +114,27 @@ internal static class Snippets
                 ? en ? $"Looping video · volume {volume:P0} at export. Playback may be muted. Media retains embedded audio and metadata."
                      : $"循环视频 · 导出音量 {volume:P0}。客户端可能限制有声播放；原视频内嵌音轨和元数据仍随资源保留。"
                 : en ? "Static chat wallpaper and mapped components." : "聊天页静态壁纸及适配组件。";
-        return new(package.Name + (web != null ? "-Web" : ""), label, script, notes, sidecar, mediaName);
+        var name = package.Name + (web != null ? "-Web" : "");
+        var payloadJson = JsonSerializer.Serialize(new
+        {
+            light, dark, appearance = mode.ToString().ToLowerInvariant(), web,
+            volume = hasVideo ? Math.Clamp(volume, 0, 1) : 0, images
+        });
+        var payload = Encoding.UTF8.GetBytes(payloadJson);
+        var digest = Convert.ToHexStringLower(SHA256.HashData(payload));
+        var packageJson = JsonSerializer.Serialize(new
+        {
+            kind = "skinmanager-claude-skin", formatVersion = 1, name, appearance = label, notes,
+            sha256 = digest, payloadBase64 = Convert.ToBase64String(payload)
+        });
+        var packageBytes = Encoding.UTF8.GetBytes(packageJson);
+        if (packageBytes.Length > MaxBundleBytes) throw TooLarge(en);
+        return new(name, label, Loader, notes, packageBytes, $"SM-{digest[..12]}.smjson");
     }
 
     private static InvalidDataException TooLarge(bool en) => new(en
-        ? "The snippet exceeds 4 MiB. Choose one appearance or reduce the background resolution."
-        : "片段超过 4 MiB。请选择单一外观或减小背景图片分辨率后重新生成。");
+        ? "The skin package exceeds 96 MiB. Choose one appearance or reduce the background resolution."
+        : "皮肤数据包超过 96 MiB。请选择单一外观或减小背景图分辨率后重新生成。");
 
     private static string Encode(byte[] source, CancellationToken token)
     {
