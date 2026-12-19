@@ -4,12 +4,12 @@
     {
       "id": "claude",
       "name": "Claude Desktop（自动启动）",
-      "description": "为 Claude Desktop 生成皮肤数据包，并从 SkinManager 自动启动和应用。",
-      "descriptionEn": "Prepare Claude skin packages and start Claude from SkinManager to apply them automatically.",
-      "version": "1.3.0",
+      "description": "一键为 Claude Desktop 换肤。可选在启动 SkinManager 时后台恢复上次的皮肤。",
+      "descriptionEn": "Apply a skin to Claude Desktop in one click. Optionally restore your last skin in the background when SkinManager starts.",
+      "version": "1.5.0",
       "apiVersion": 1,
       "minAppVersion": "3.4.0",
-      "sha256": "110e4ce7a99885e0015d23c999e15be94ea85fb22f00eb5ad49f9fba480f8cdc"
+      "sha256": "5dbb12ea60ee01d0e330d269da400564a3090b1b1d6acd09bf3ad58146a71685"
     }
   ]
 }
