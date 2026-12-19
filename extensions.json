@@ -3,13 +3,13 @@
   "extensions": [
     {
       "id": "claude",
-      "name": "Claude Desktop（自动启动）",
+      "name": "Claude Desktop",
       "description": "一键为 Claude Desktop 换肤。可选在启动 SkinManager 时后台恢复上次的皮肤。",
       "descriptionEn": "Apply a skin to Claude Desktop in one click. Optionally restore your last skin in the background when SkinManager starts.",
-      "version": "1.5.0",
+      "version": "1.5.1",
       "apiVersion": 1,
       "minAppVersion": "3.4.0",
-      "sha256": "5dbb12ea60ee01d0e330d269da400564a3090b1b1d6acd09bf3ad58146a71685"
+      "sha256": "67672e53d767a11ecfb5a5307cb7e50b43e31dd4297d55431a4345ecdc4c4417"
     }
   ]
 }
