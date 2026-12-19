@@ -20,6 +20,7 @@ internal partial class ExtensionMarketWindow : Window
     private CancellationTokenSource? _catalogRequest;
     private CancellationTokenSource? _operation;
     private bool _writing;
+    private bool _adapterOperation;
     private bool _closeAfterCancel;
 
     internal string? SelectedTargetId { get; private set; }
@@ -32,6 +33,7 @@ internal partial class ExtensionMarketWindow : Window
         _store = store;
         _copyPath = copyPath ?? Clipboard.SetText;
         InitializeComponent();
+        Height = Math.Min(Height, SystemParameters.WorkArea.Height);
         WindowMotion.Attach(this, animateClose: false);
         Closing += Window_Closing;
         Detect();
@@ -65,19 +67,24 @@ internal partial class ExtensionMarketWindow : Window
         var update = version is not null && Version.Parse(available) > Version.Parse(version);
         var usable = _status is { Compatible: true, Initialized: true };
         var active = usable && version is not null && _status!.Enabled;
-        InstalledStatus.Text = AppLocalization.Get(_status is null ? "检测失败" : version is null ? "未安装"
-            : _status.Enabled ? "已安装 · 已启用" : "已安装 · 已停用");
-        InstalledStatus.SetResourceReference(TextBlock.ForegroundProperty, active ? "SuccessText" : "SecondaryText");
-        ExtensionVersion.Text = "Ancimen · " + (version is null
-            ? AppLocalization.Format(_release is null ? "内置拓展 v{0}" : "GitHub 拓展 v{0}", available)
-            : update ? AppLocalization.Format("拓展 v{0} · 可更新至 v{1}", version, available)
-                     : AppLocalization.Format("拓展 v{0}", version));
-        ClientStatus.Text = _status?.ExecutablePath is null
-            ? AppLocalization.Get(_status is null ? "检测失败" : "未检测到")
-            : AppLocalization.Format(_status.Running ? "{0} · 运行中" : "{0} · 已退出", _status.ClientVersion);
-        ClientStatus.ToolTip = _status?.ExecutablePath;
+        HarnessCard.DataContext = new Card
+        {
+            Name = PlatformIdentity.DisplayName("harness", "DeepSeek Harness"),
+            Icon = PlatformIdentity.Icon("harness"),
+            Status = AppLocalization.Get(_status is null ? "检测失败" : version is null ? "未安装"
+                : _status.Enabled ? "已安装 · 已启用" : "已安装 · 已停用"),
+            Active = active,
+            Warning = _status is null or { ExecutablePath: not null, Compatible: false },
+            Version = Card.VersionLine("harness", version ?? available, update ? available : null),
+            Requirements = AppLocalization.Format(_release is null ? "内置拓展 v{0}" : "GitHub 拓展 v{0}", available),
+            Description = AppLocalization.Get("将皮肤库中的背景、配色和面板样式应用到 DeepSeek Harness 主工作区。"),
+            ClientStatus = _status?.ExecutablePath is null
+                ? AppLocalization.Get(_status is null ? "检测失败" : "未检测到")
+                : AppLocalization.Format(_status.Running ? "{0} · 运行中" : "{0} · 已退出", _status.ClientVersion),
+            ClientPath = _status?.ExecutablePath,
+            Info = AppLocalization.Get("0.3.x 桌面版（从 0.3.0-rc.2 起）")
+        };
         Guidance.Visibility = Visibility.Visible;
-        Guidance.Margin = default;
         Guidance.Text = AppLocalization.Get(_status switch
         {
             null => "请检查客户端和插件配置，再重新检测。",
@@ -97,7 +104,7 @@ internal partial class ExtensionMarketWindow : Window
         InstallButton.IsEnabled = usable;
         InstallButton.Content = AppLocalization.Get(update ? "更新拓展" : "安装拓展");
         SelectTargetButton.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
-        SelectTargetButton.Style = (Style)FindResource(update ? typeof(Button) : "PrimaryButton");
+        SelectTargetButton.Style = (Style)FindResource(update ? "CardAction" : "MainAction");
         CheckButton.Visibility = Visibility.Visible;
         UninstallButton.Visibility = version is null ? Visibility.Collapsed : Visibility.Visible;
         UninstallButton.IsEnabled = usable;
@@ -109,7 +116,7 @@ internal partial class ExtensionMarketWindow : Window
     private void DetectButton_Click(object sender, RoutedEventArgs e)
     {
         ResultText.Visibility = Visibility.Collapsed;
-        AdapterPanel.Visibility = Visibility.Collapsed;
+        PlatformIdentity.Refresh();
         Detect();
         RenderCatalog();
     }
@@ -186,13 +193,26 @@ internal partial class ExtensionMarketWindow : Window
 
     private void ShowStage(string stage)
     {
-        ProgressStage.Text = AppLocalization.Get(stage);
+        if (!_adapterOperation) Guidance.Visibility = Visibility.Collapsed;
+        ShowProgress(AppLocalization.Get(stage));
+    }
+
+    private void ShowProgress(string message)
+    {
+        ProgressStage.Text = message;
         DownloadPercentage.Text = "";
         InstallProgress.Value = 0;
         InstallProgress.IsIndeterminate = true;
         ProgressPanel.Visibility = Visibility.Visible;
-        Guidance.Visibility = Visibility.Collapsed;
-        ProgressPanel.BringIntoView();
+    }
+
+    private void ShowDownload(double value)
+    {
+        // The installer reports downloaded bytes in the 0–0.8 range.
+        ProgressStage.Text = AppLocalization.Get("正在下载拓展…");
+        InstallProgress.IsIndeterminate = false;
+        InstallProgress.Value = Math.Min(1, value / .8);
+        DownloadPercentage.Text = $"{Math.Floor((decimal)InstallProgress.Value * 100)}%";
     }
 
     internal async Task RunAsync(Operation operation)
@@ -202,7 +222,7 @@ internal partial class ExtensionMarketWindow : Window
         _operation = cancellation;
         var token = cancellation.Token;
         DetectButton.IsEnabled = RefreshCatalogButton.IsEnabled = ExtensionList.IsEnabled = false;
-        ManualInstallPanel.Visibility = AdapterPanel.Visibility = Visibility.Collapsed;
+        ManualInstallPanel.Visibility = Visibility.Collapsed;
         DownloadButton.Visibility = InstallButton.Visibility = SelectTargetButton.Visibility =
             CheckButton.Visibility = UninstallButton.Visibility = Visibility.Collapsed;
         ResultText.Visibility = Visibility.Collapsed;
@@ -241,14 +261,7 @@ internal partial class ExtensionMarketWindow : Window
                 {
                     ShowStage("正在验证拓展包…");
                 }
-                else if (value > 0)
-                {
-                    // The installer reports downloaded bytes in the 0–0.8 range.
-                    ProgressStage.Text = AppLocalization.Get("正在下载拓展…");
-                    InstallProgress.IsIndeterminate = false;
-                    InstallProgress.Value = value / .8;
-                    DownloadPercentage.Text = $"{Math.Floor((decimal)InstallProgress.Value * 100)}%";
-                }
+                else if (value > 0) ShowDownload(value);
             });
             if (operation == Operation.Manual)
             {
@@ -263,7 +276,6 @@ internal partial class ExtensionMarketWindow : Window
             if (status.Running)
             {
                 ShowStage("等待 Harness 退出");
-                Guidance.Margin = new Thickness(0, 8, 0, 0);
                 Guidance.Visibility = Visibility.Visible;
                 Guidance.Text = AppLocalization.Get("请保留拓展市场窗口，任务完成后从系统托盘退出 Harness。退出后将自动继续，关闭本窗口会取消等待。");
                 do
@@ -276,7 +288,10 @@ internal partial class ExtensionMarketWindow : Window
             if (status.InstalledVersion != _status!.InstalledVersion || status.ExecutablePath != _status.ExecutablePath)
                 throw new InvalidOperationException(AppLocalization.Get("客户端或拓展已变化，请重新检测后再操作。"));
 
-            ClientStatus.Text = AppLocalization.Format("{0} · 已退出", status.ClientVersion);
+            HarnessCard.DataContext = (Card)HarnessCard.DataContext with
+            {
+                ClientStatus = AppLocalization.Format("{0} · 已退出", status.ClientVersion)
+            };
             _writing = operation == Operation.Uninstall || _release is null;
             CancelButton.Visibility = _writing ? Visibility.Collapsed : Visibility.Visible;
             if (operation == Operation.Uninstall)
@@ -328,7 +343,7 @@ internal partial class ExtensionMarketWindow : Window
     private void ShowResult(string text, bool error = false)
     {
         ResultText.Text = text;
-        ResultText.SetResourceReference(TextBlock.ForegroundProperty, error ? "ErrorText" : "SuccessText");
+        ResultText.SetResourceReference(TextBlock.ForegroundProperty, error ? "ErrorText" : "SecondaryText");
         ResultText.Visibility = Visibility.Visible;
         ResultText.BringIntoView();
     }
@@ -340,14 +355,12 @@ internal partial class ExtensionMarketWindow : Window
         if (_writing)
         {
             e.Cancel = true;
-            var message = AppLocalization.Get("请等待当前拓展操作完成后再关闭。");
-            if (AdapterPanel.IsVisible) AdapterStatus.Text = message;
-            else ShowResult(message);
+            ShowResult(AppLocalization.Get("请等待当前拓展操作完成后再关闭。"));
             return;
         }
         _catalogRequest?.Cancel();
         // The store may have crossed its commit boundary before the progress callback reached the UI.
-        if (_operation != null && AdapterPanel.IsVisible)
+        if (_operation != null && _adapterOperation)
             e.Cancel = _closeAfterCancel = true;
         _operation?.Cancel();
     }

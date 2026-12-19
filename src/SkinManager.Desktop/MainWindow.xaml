@@ -11,6 +11,24 @@
         FontFamily="{StaticResource KlayBodyFont}"
         Foreground="{DynamicResource PrimaryText}">
     <Window.Resources>
+        <DataTemplate x:Key="ApplyTargetTemplate">
+            <DockPanel LastChildFill="True">
+                <Border x:Name="LogoFrame" Width="18" Height="18" CornerRadius="4" Margin="0,0,7,0" VerticalAlignment="Center">
+                    <Image x:Name="Logo" RenderOptions.BitmapScalingMode="HighQuality"
+                           Source="{Binding TemplatedParent.(local:MainWindow.TargetIcon), RelativeSource={RelativeSource TemplatedParent}}" />
+                </Border>
+                <TextBlock Text="{Binding}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+            </DockPanel>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding}" Value="Codex">
+                    <Setter TargetName="LogoFrame" Property="Background" Value="#222326" />
+                    <Setter TargetName="LogoFrame" Property="Padding" Value="2" />
+                </DataTrigger>
+                <Trigger SourceName="Logo" Property="Source" Value="{x:Null}">
+                    <Setter TargetName="LogoFrame" Property="Visibility" Value="Collapsed" />
+                </Trigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
         <Style x:Key="LibraryListItemStyle" TargetType="ListBoxItem">
             <Setter Property="Foreground" Value="{DynamicResource PrimaryText}" />
             <Setter Property="Padding" Value="0" />
@@ -759,12 +777,15 @@
                                            ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
                                 <TextBlock Grid.Column="2" Text="{local:Loc '应用目标'}" FontSize="12" Margin="10,0,7,0"
                                            VerticalAlignment="Center" Foreground="{DynamicResource SecondaryText}" />
-                                <ComboBox x:Name="ApplyTargetBox" Grid.Column="3" Width="173" MinHeight="28" Padding="8,2"
+                                <ComboBox x:Name="ApplyTargetBox" Grid.Column="3" Width="198" MinHeight="28" Padding="8,2"
+                                          local:MainWindow.TargetIcon="{Binding SelectedItem.(local:MainWindow.TargetIcon), RelativeSource={RelativeSource Self}}"
                                           SelectedIndex="0" AutomationProperties.Name="{local:Loc '应用目标'}"
                                           DropDownOpened="ApplyTargetBox_DropDownOpened"
                                           SelectionChanged="ApplyTargetBox_SelectionChanged">
-                                    <ComboBoxItem x:Name="CodexTargetItem" Tag="codex" Content="Codex" />
+                                    <ComboBoxItem x:Name="CodexTargetItem" Tag="codex" Content="Codex"
+                                                  ContentTemplate="{StaticResource ApplyTargetTemplate}" />
                                     <ComboBoxItem x:Name="HarnessTargetItem" Tag="harness" Content="DeepSeek Harness" IsEnabled="False"
+                                                  ContentTemplate="{StaticResource ApplyTargetTemplate}"
                                                   ToolTipService.ShowOnDisabled="True" />
                                 </ComboBox>
                             </Grid>

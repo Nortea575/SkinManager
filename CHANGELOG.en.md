@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.4.1 · 2026-12-20
+
+- DeepSeek Harness and Claude Desktop now share a card layout in Extensions. Client versions, running status and instructions are easier to find, with errors shown separately.
+- Extensions and the application target selector use native app icons when available. With Claude extension 1.5.1, you can also see whether background loading is enabled.
+- The bundled DeepSeek Harness extension has been updated to 1.3.0. You can still install and update the Claude extension separately.
+
 ## 3.4.0 · 2026-12-16
 
 - Opening Extensions now checks GitHub for new extensions and updates. Refresh the catalog at any time. Offline, you can still see the last successful catalog and installed extensions.

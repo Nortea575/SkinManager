@@ -17,7 +17,9 @@
 
 SkinManager 可以为 Codex 更换背景、调整颜色与透明度。安装对应拓展后，同一套皮肤也能用于 Claude Desktop 和 DeepSeek Harness。你可以从皮肤市场下载现成主题，也可以用图片、视频或纯色背景制作自己的皮肤。
 
-**3.4.0** 打开「拓展市场」即可发现新上架的兼容拓展，无需为每个新客户端升级 SkinManager。DeepSeek Harness 也可以复制安装包路径后手动安装。[使用拓展市场](#extension-market) · [更新日志](CHANGELOG.md)
+[**SkinManager 3.4.1**](https://github.com/Nortea575/SkinManager/releases/tag/v3.4.1) · [Claude Desktop 拓展 1.5.1](https://github.com/Nortea575/SkinManager/releases/tag/ext-claude-v1.5.1) · [DeepSeek Harness 拓展 1.3.0](https://github.com/Nortea575/SkinManager/releases/tag/harness-v1.3.0)
+
+在[拓展市场](#extension-market)中安装或更新拓展，查看客户端版本和运行状态。主窗口的「应用目标」会显示对应客户端的图标。
 
 ## 效果展示
 
@@ -139,7 +141,7 @@ SkinManager 可导入 Skin v1 和 v2 皮肤，并在市场中显示每款作品�
 
 | 在 SkinManager 中安装拓展 | 在 Harness 主工作区应用 DeepSeek 深色皮肤 |
 | --- | --- |
-| ![拓展市场中的安装拓展和检查更新按钮](docs/images/extension-market.png) | ![DeepSeek Harness 的深色首页与半透明侧栏](docs/images/harness-dark.png) |
+| ![拓展市场中 DeepSeek Harness 与 Claude Desktop 的图标和运行状态](docs/images/extension-market.png) | ![DeepSeek Harness 的深色首页与半透明侧栏](docs/images/harness-dark.png) |
 
 使用视频皮肤时，先选中 Harness 目标，在 SkinManager 托盘中取消静音并调节音量，再点击 Harness 工作区。视频声音和独立配乐只在窗口处于前台且获得焦点时播放。工作区的弹窗使用不透明底色，便于阅读。
 

@@ -670,8 +670,8 @@ internal static class Program
     {
         var appAssembly = typeof(MainWindow).Assembly;
         var version = UpdateCoordinator.ReadCurrentVersion(appAssembly);
-        Check(version == new Version(3, 4, 0) && UpdateCoordinator.ReadCurrentVersionTag(appAssembly) == "3.4.0",
-            "更新比较读取正式版本 3.4.0");
+        Check(version == new Version(3, 4, 1) && UpdateCoordinator.ReadCurrentVersionTag(appAssembly) == "3.4.1",
+            "更新比较读取正式版本 3.4.1");
         var reviewRoot = Path.Combine(Path.GetTempPath(), "SkinManagerPreviewReview", Guid.NewGuid().ToString("N"));
         _cleanupRoot = reviewRoot;
         Directory.CreateDirectory(reviewRoot);

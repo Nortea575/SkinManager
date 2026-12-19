@@ -66,17 +66,17 @@ internal static class ExtensionCatalogChecks
             if (feed.Downloads != 0 || store.Installed.Count != 0) throw new InvalidOperationException("取消授权后触发安装");
             await Confirm("AdapterInstallButton", "安装拓展", 6);
             if (!Find("AdapterSelectButton").IsVisible || store.Installed.Single().Adapter?.Version != "1.0.0")
-                throw new InvalidOperationException(market.AdapterStatus.Text);
+                throw new InvalidOperationException(market.ResultText.Text);
             feed.Updated = true;
             market.RefreshCatalogButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             await Program.WaitUntilAsync(() => Task.FromResult(market.RefreshCatalogButton.IsEnabled), "刷新可更新版本");
             if (feed.Downloads != 1 || feed.Requests != 2) throw new InvalidOperationException("刷新不应自动更新已安装拓展");
             await Confirm("AdapterInstallButton", "更新拓展", 6);
             if (feed.Downloads != 2 || store.Installed.Single().Adapter?.Version != "1.1.0")
-                throw new InvalidOperationException(market.AdapterStatus.Text);
+                throw new InvalidOperationException(market.ResultText.Text);
             await Confirm("AdapterUninstallButton", "卸载拓展", 6);
             if (store.Installed.Count != 0 || !Find("AdapterInstallButton").IsVisible)
-                throw new InvalidOperationException(market.AdapterStatus.Text);
+                throw new InvalidOperationException(market.ResultText.Text);
             Console.WriteLine("通过市场窗口自动发现、取消授权、安装、检查更新、更新与卸载");
         }
         finally { market.Close(); }

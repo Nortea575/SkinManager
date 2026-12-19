@@ -86,17 +86,20 @@ internal static class ExtensionMarketChecks
                 .Where(button => button.Name == "AdapterInstallButton").ToArray();
             Require(offers.Length == 2 && offers[0].IsEnabled && !offers[1].IsEnabled && !extensions.Installed.Any(),
                 "打开市场自动列出新拓展，不自动安装，不兼容版本不可安装");
+            Require(Program.FindVisualChildren<TextBlock>(market.ExtensionList)
+                    .Where(text => text.Name == "ExtensionVersion").All(text => !text.Text.Contains("Ancimen")),
+                "第三方拓展不会冒用内置拓展的作者");
             market.MarketScroll.ScrollToEnd();
             await Program.SaveWindowScreenshotAsync(market, Path.Combine(output, "extension-market-catalog.png"));
             var downloading = market.RunAdapterAsync("sample", remove: false);
-            await WaitUntilAsync(() => market.AdapterProgress.IsVisible && Math.Abs(market.AdapterProgress.Value - .43) < .005);
-            Require(!market.AdapterProgress.IsIndeterminate && market.AdapterCancelButton.IsVisible &&
+            await WaitUntilAsync(() => market.InstallProgress.IsVisible && Math.Abs(market.InstallProgress.Value - .43) < .005);
+            Require(!market.InstallProgress.IsIndeterminate && market.CancelButton.IsVisible &&
                     !market.DetectButton.IsEnabled && !market.RefreshCatalogButton.IsEnabled && !market.HarnessCard.IsEnabled,
                 "确认外部拓展后按下载字节显示进度，禁止并发操作");
             await Program.SaveWindowScreenshotAsync(market, Path.Combine(output, "extension-market-catalog-install.png"));
-            Click(market.AdapterCancelButton);
+            Click(market.CancelButton);
             await downloading;
-            Require(market.AdapterStatus.Text == "操作已取消。" && !market.AdapterProgress.IsVisible && !extensions.Installed.Any(),
+            Require(market.ResultText.Text == "操作已取消。" && !market.InstallProgress.IsVisible && !extensions.Installed.Any(),
                 "取消外部拓展下载后保留原目录");
             releases.CatalogOffline = true;
             Click(market.RefreshCatalogButton);
@@ -121,7 +124,7 @@ internal static class ExtensionMarketChecks
                 "损坏的安装记录可卸载，界面不显示占位版本");
             await cached.RunAdapterAsync("broken", remove: true);
             var pending = cached.RunAdapterAsync("sample", remove: false);
-            await WaitUntilAsync(() => cached.AdapterProgress.Value > 0);
+            await WaitUntilAsync(() => cached.InstallProgress.Value > 0);
             cached.Close();
             await pending;
             Require(releases.CatalogToken.IsCancellationRequested && !cached.IsVisible && !cachedStore.Installed.Any(),
@@ -132,6 +135,28 @@ internal static class ExtensionMarketChecks
             await WaitUntilAsync(() => market.RefreshCatalogButton.IsEnabled);
             Require(market.ExtensionList.Items.Count == 0 && extensions.CatalogError == null,
                 "目录恢复后移除已下架且未安装的拓展");
+            releases.OfferClaude = true;
+            Click(market.RefreshCatalogButton);
+            await WaitUntilAsync(() => market.RefreshCatalogButton.IsEnabled);
+            market.UpdateLayout();
+            var claudeCard = Program.FindVisualChildren<ContentControl>(market.ExtensionList)
+                .Single(card => card.Template == market.HarnessCard.Template);
+            Require(CardLabel(claudeCard, "PlatformName") == "Claude Desktop" &&
+                    CardLabel(claudeCard, "ExtensionVersion") == "Ancimen · v1.5.1" &&
+                    CardLabel(claudeCard, "InfoValue") == "未安装" &&
+                    CardLabel(claudeCard, "ClientStatus").Length > 0,
+                "统一卡片模板显示短名称和客户端检测结果，未安装时不误报已启用预加载");
+            var guidance = Program.FindVisualChildren<TextBlock>(claudeCard).Single(x => x.Name == "AdapterGuidance");
+            Require(guidance.IsVisible && guidance.Foreground == market.Guidance.Foreground, "常规使用提示采用统一中性色");
+            var check = Program.FindVisualChildren<Button>(claudeCard).Single(x => x.Name == "AdapterCheckButton");
+            Require(check.IsEnabled, "在线拓展可单独检查更新");
+            Click(check);
+            await WaitUntilAsync(() => market.RefreshCatalogButton.IsEnabled && market.ResultText.Text.Contains("v1.5.1"));
+            Require(extensions.Installed.Count == 0, "检查目录返回版本且不自动安装");
+            await Program.SaveWindowScreenshotAsync(market, Path.Combine(output, "extension-market-claude.png"));
+            releases.OfferClaude = false;
+            Click(market.RefreshCatalogButton);
+            await WaitUntilAsync(() => market.RefreshCatalogButton.IsEnabled);
             market.MarketScroll.ScrollToTop();
             found = true;
             Click(market.DetectButton);
@@ -178,7 +203,7 @@ internal static class ExtensionMarketChecks
             await WaitUntilAsync(() => market.ProgressStage.Text == "等待 Harness 退出");
             running = false;
             await WaitUntilAsync(() => commands == 1 && market.ProgressStage.Text == "正在通过 Harness 安装拓展…");
-            Require(market.ClientStatus.Text == "0.3.0-rc.2 · 已退出" && market.InstallProgress.IsIndeterminate &&
+            Require(CardLabel(market.HarnessCard, "ClientStatus") == "0.3.0-rc.2 · 已退出" && market.InstallProgress.IsIndeterminate &&
                 marker.IsVisible && marker.RenderTransform.HasAnimatedProperties && market.DownloadPercentage.Text == "",
                 "命令行安装时客户端显示已退出，动态指示持续显示且不虚构百分比");
             await Program.SaveWindowScreenshotAsync(market, Path.Combine(output, "extension-market-install.png"));
@@ -200,11 +225,11 @@ internal static class ExtensionMarketChecks
             AppLocalization.SetLanguage(AppLanguage.English);
             Click(market.DetectButton);
             await Program.SaveWindowScreenshotAsync(market, Path.Combine(output, "extension-market-en.png"));
-            Require(market.InstalledStatus.Text == "Installed · Enabled" && market.Title == "Extensions", "明亮模式英文拓展市场");
+            Require(CardLabel(market.HarnessCard, "InstalledStatus") == "Installed · Enabled" && market.Title == "Extensions", "明亮模式英文拓展市场");
             releases.HasUpdate = true;
             Click(market.CheckButton);
             await WaitUntilAsync(() => market.DetectButton.IsEnabled);
-            Require(market.ExtensionVersion.Text.Contains(FakeReleases.UpdateVersion) && market.InstallButton.IsVisible, "显示新版拓展");
+            Require(CardLabel(market.HarnessCard, "ExtensionVersion").Contains(FakeReleases.UpdateVersion) && market.InstallButton.IsVisible, "显示新版拓展");
             Click(market.InstallButton);
             await WaitUntilAsync(() => market.DownloadPercentage.Text == "43%");
             market.UpdateLayout();
@@ -228,7 +253,7 @@ internal static class ExtensionMarketChecks
                 commands == 1, "下载校验失败时收起进度并保留错误，不调用安装命令");
             File.WriteAllText(manifest, """{"dsh":{"profile":{"bundles":[]}}}""");
             Click(market.DetectButton);
-            Require(!market.SelectTargetButton.IsVisible && market.InstalledStatus.Text == "Installed · Disabled" &&
+            Require(!market.SelectTargetButton.IsVisible && CardLabel(market.HarnessCard, "InstalledStatus") == "Installed · Disabled" &&
                 market.Guidance.Text.Contains("Enable the extension"), "已停用的拓展不可选作目标，并指引用户启用");
             File.WriteAllText(manifest, """{"dsh":{"profile":{"bundles":["@ancimen/skinmanager-harness"]}}}""");
         }
@@ -458,9 +483,11 @@ internal static class ExtensionMarketChecks
             var decline = Program.ClickDialogButtonWhenVisibleAsync("联网补齐依赖", 2);
             await removal.RunAsync(ExtensionMarketWindow.Operation.Install);
             await decline;
-            Require(commands == before + 1 && removal.ResultText.IsVisible && removal.ResultText.Text.Contains("ERR_PNPM_NO_OFFLINE_META") &&
-                !removal.InstallProgress.IsVisible && removal.InstallButton.IsVisible && removal.InstallButton.IsEnabled &&
-                removal.CopyPathButton.IsVisible, "取消联网后显示离线缓存错误，保留手动安装及重试入口");
+            Require(commands == before + 1, "取消联网后不再运行安装命令");
+            Require(removal.ResultText.Text.Contains("ERR_PNPM_NO_OFFLINE_META"), "取消联网后保留离线缓存错误码");
+            Require(removal.ResultText.IsVisible && !removal.InstallProgress.IsVisible, "取消联网后显示错误并收起进度");
+            Require(removal.InstallButton.IsVisible && removal.InstallButton.IsEnabled && removal.CopyPathButton.IsVisible,
+                "取消联网后保留手动安装及重试入口");
 
             cli = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var accept = Program.ClickDialogButtonWhenVisibleAsync("联网补齐依赖", 1);
@@ -482,7 +509,7 @@ internal static class ExtensionMarketChecks
             uninstall.SetException(HarnessCliException.Create(1, "", "Error: EBUSY: resource busy or locked"));
             await blocked;
             Require(removal.ResultText.Text.Contains("EBUSY") && removal.ResultText.Text.Contains("重新检测") &&
-                !removal.ResultText.Text.Contains(manifest) && removal.InstalledStatus.Text == "检测失败",
+                !removal.ResultText.Text.Contains(manifest) && CardLabel(removal.HarnessCard, "InstalledStatus") == "检测失败",
                 "重检配置也失败时保留命令错误，不显示文件路径");
         }
         finally
@@ -492,6 +519,9 @@ internal static class ExtensionMarketChecks
             removal.Close();
         }
     }
+
+    private static string CardLabel(ContentControl card, string name) =>
+        ((TextBlock)card.Template.FindName(name, card)).Text;
 
     private static void ShowOffline(Window window)
     {
@@ -522,6 +552,7 @@ internal static class ExtensionMarketChecks
 
         internal bool CatalogOffline { get; set; }
         internal bool OfferSamples { get; set; } = true;
+        internal bool OfferClaude { get; set; }
         internal bool PauseCatalog { get; set; }
         internal CancellationToken CatalogToken { get; private set; }
         internal bool HasUpdate { get; set; }
@@ -534,7 +565,11 @@ internal static class ExtensionMarketChecks
                 if (CatalogOffline) throw new HttpRequestException("Offline");
                 CatalogToken = token;
                 if (PauseCatalog) await Task.Delay(Timeout.InfiniteTimeSpan, token);
-                var entries = OfferSamples ? new[]
+                ExtensionDescriptor[] entries = OfferClaude ?
+                [
+                    new("claude", "Claude Desktop（自动启动）", "为 Claude Desktop 应用皮肤。", "1.5.1",
+                        1, "3.4.0", new string('a', 64), "Apply skins to Claude Desktop.")
+                ] : OfferSamples ? new[]
                 {
                     new ExtensionDescriptor("sample", "Sample", "测试拓展", "1.0.0", 1, "3.4.0", new string('a', 64), "Test extension"),
                     new ExtensionDescriptor("future", "Future", "需要新版接口的拓展", "1.0.0", 2, "3.5.0", new string('b', 64), "Future extension")

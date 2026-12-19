@@ -2,6 +2,7 @@ using System.IO;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using System.Windows.Shapes;
 using SkinManager.Extensions;
 
@@ -21,6 +22,23 @@ public partial class MainWindow
     private bool UsingExtension => _extension is not null;
     private string TargetId { get; set; } = "codex";
     private string TargetName { get; set; } = "Codex";
+
+    public static readonly DependencyProperty TargetIconProperty =
+        DependencyProperty.RegisterAttached("TargetIcon", typeof(ImageSource), typeof(MainWindow));
+    public static ImageSource? GetTargetIcon(DependencyObject owner) => (ImageSource?)owner.GetValue(TargetIconProperty);
+    public static void SetTargetIcon(DependencyObject owner, ImageSource? icon) => owner.SetValue(TargetIconProperty, icon);
+
+    private int _targetIconRequest;
+
+    private async void RefreshTargetIcons()
+    {
+        var request = ++_targetIconRequest;
+        var items = ApplyTargetBox.Items.Cast<ComboBoxItem>().ToArray();
+        var ids = items.Select(item => (string)item.Tag).ToArray();
+        var icons = await Task.Run(() => ids.Select(PlatformIdentity.Icon).ToArray());
+        if (request != _targetIconRequest) return;
+        for (var i = 0; i < items.Length; i++) SetTargetIcon(items[i], icons[i]);
+    }
 
     private async void ExtensionMarketButton_Click(object sender, RoutedEventArgs e)
     {
@@ -65,7 +83,8 @@ public partial class MainWindow
                 var item = new ComboBoxItem
                 {
                     Tag = installed.Descriptor.Id,
-                    Content = installed.Descriptor.Name,
+                    Content = PlatformIdentity.DisplayName(installed.Descriptor.Id, installed.Descriptor.Name),
+                    ContentTemplate = (DataTemplate)FindResource("ApplyTargetTemplate"),
                     DataContext = installed.Adapter,
                     ToolTip = installed.Error,
                     IsEnabled = installed.Adapter is not null
@@ -78,6 +97,7 @@ public partial class MainWindow
             var selected = ApplyTargetBox.Items.Cast<ComboBoxItem>()
                 .FirstOrDefault(item => (string)item.Tag == requested && item.IsEnabled) ?? CodexTargetItem;
             ApplyTargetBox.SelectedItem = selected;
+            RefreshTargetIcons();
             return selected;
         }
         finally
@@ -88,6 +108,7 @@ public partial class MainWindow
 
     private void ApplyTargetBox_DropDownOpened(object sender, EventArgs e)
     {
+        RefreshTargetIcons();
         foreach (ComboBoxItem item in ApplyTargetBox.Items)
             InspectTarget(item);
     }

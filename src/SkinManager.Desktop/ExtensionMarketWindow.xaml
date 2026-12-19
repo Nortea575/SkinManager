@@ -2,18 +2,114 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:SkinManager.Desktop"
-        Title="{local:Loc '拓展市场'}" Width="678" Height="554" MinWidth="508" MinHeight="354"
+        Title="{local:Loc '拓展市场'}" Width="708" Height="670" MinWidth="508" MinHeight="354"
         Icon="{Binding Owner.Icon, RelativeSource={RelativeSource Self}}"
         WindowStartupLocation="CenterOwner" Background="{DynamicResource WindowSurface}"
         FontFamily="{StaticResource KlayBodyFont}" Foreground="{DynamicResource PrimaryText}">
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="VisibleWhen" />
-        <Style x:Key="ExtensionCard" TargetType="Border">
-            <Setter Property="Background" Value="{DynamicResource PanelSurface}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource Line}" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="12" />
-            <Setter Property="Padding" Value="16" />
+        <Style x:Key="ExtensionCard" TargetType="ContentControl">
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ContentControl">
+                        <Border Background="{DynamicResource PanelSurface}" BorderBrush="{DynamicResource Line}"
+                                BorderThickness="1" CornerRadius="12" Padding="15,13">
+                            <StackPanel>
+                                <DockPanel>
+                                    <Border DockPanel.Dock="Right" CornerRadius="6" Padding="9,4"
+                                            Background="{DynamicResource SoftSurface}" VerticalAlignment="Center">
+                                        <TextBlock x:Name="InstalledStatus" Text="{Binding Status}" FontSize="12"
+                                                   FontWeight="SemiBold" Foreground="{DynamicResource SecondaryText}" />
+                                    </Border>
+                                    <Grid DockPanel.Dock="Left" Width="40" Height="40" Margin="0,0,11,0">
+                                        <Border x:Name="Fallback" Background="{DynamicResource SelectedSurface}"
+                                                CornerRadius="10" Visibility="Collapsed">
+                                            <TextBlock Text="{Binding Initial}" HorizontalAlignment="Center"
+                                                       VerticalAlignment="Center" FontSize="20" FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource Accent}" />
+                                        </Border>
+                                        <Image x:Name="PlatformLogo" Source="{Binding Icon}" Stretch="Uniform"
+                                               RenderOptions.BitmapScalingMode="HighQuality">
+                                            <Image.Clip>
+                                                <RectangleGeometry Rect="0,0,40,40" RadiusX="9" RadiusY="9" />
+                                            </Image.Clip>
+                                        </Image>
+                                    </Grid>
+                                    <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
+                                        <TextBlock x:Name="PlatformName" Text="{Binding Name}" FontSize="18"
+                                                   Style="{StaticResource SectionTitle}" TextWrapping="Wrap" />
+                                        <TextBlock x:Name="ExtensionVersion" Text="{Binding Version}" TextWrapping="Wrap"
+                                                   FontSize="12" Margin="0,2,0,0" Foreground="{DynamicResource SecondaryText}"
+                                                   Visibility="{Binding HasMetadata, Converter={StaticResource VisibleWhen}}"
+                                                   ToolTip="{Binding Requirements}" />
+                                    </StackPanel>
+                                </DockPanel>
+                                <StackPanel Visibility="{Binding HasMetadata, Converter={StaticResource VisibleWhen}}">
+                                    <TextBlock Text="{Binding Description}" Margin="0,10,0,0" TextWrapping="Wrap" FontSize="13" />
+                                    <Grid Margin="0,4,0,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" SharedSizeGroup="MetadataLabel" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
+                                        <TextBlock Text="{local:Loc '桌面客户端'}" Margin="0,4,16,0" FontSize="13"
+                                                   Foreground="{DynamicResource SecondaryText}"
+                                                   Visibility="{Binding HasClient, Converter={StaticResource VisibleWhen}}" />
+                                        <TextBlock x:Name="ClientStatus" Grid.Column="1" Text="{Binding ClientStatus}"
+                                                   ToolTip="{Binding ClientPath}" TextWrapping="Wrap" Margin="0,4,0,0" FontSize="13"
+                                                   Visibility="{Binding HasClient, Converter={StaticResource VisibleWhen}}" />
+                                        <TextBlock Grid.Row="1" Text="{Binding InfoLabel}" Margin="0,4,16,0" FontSize="13"
+                                                   Foreground="{DynamicResource SecondaryText}" />
+                                        <TextBlock x:Name="InfoValue" Grid.Row="1" Grid.Column="1" Text="{Binding Info}"
+                                                   TextWrapping="Wrap" Margin="0,4,0,0" FontSize="13" ToolTip="{Binding Requirements}" />
+                                    </Grid>
+                                </StackPanel>
+                                <ContentPresenter />
+                            </StackPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <DataTrigger Binding="{Binding Active}" Value="True">
+                                <Setter TargetName="InstalledStatus" Property="Foreground" Value="{DynamicResource SuccessText}" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding Icon}" Value="{x:Null}">
+                                <Setter TargetName="Fallback" Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="GuidanceBox" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource SoftSurface}" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="10,7" />
+            <Setter Property="Margin" Value="0,9,0,0" />
+        </Style>
+        <Style x:Key="GuidanceText" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Foreground" Value="{DynamicResource SecondaryText}" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Warning}" Value="True">
+                    <Setter Property="Foreground" Value="{DynamicResource WarningText}" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="CardAction" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Padding" Value="12,5" />
+            <Setter Property="Margin" Value="0,6,7,0" />
+        </Style>
+        <Style x:Key="MainAction" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
+            <Setter Property="Padding" Value="12,5" />
+            <Setter Property="Margin" Value="0,6,7,0" />
+        </Style>
+        <Style x:Key="RemoveAction" TargetType="Button" BasedOn="{StaticResource CardAction}">
+            <Setter Property="Foreground" Value="{DynamicResource DangerText}" />
+            <Setter Property="Margin" Value="0,6,0,0" />
         </Style>
         <ControlTemplate x:Key="ProgressTemplate" TargetType="ProgressBar">
             <Grid>
@@ -66,7 +162,7 @@
             </StackPanel>
         </DockPanel>
         <ScrollViewer x:Name="MarketScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-            <StackPanel>
+            <StackPanel Grid.IsSharedSizeScope="True">
                 <StackPanel.Style>
                     <Style TargetType="StackPanel">
                         <Style.Triggers>
@@ -76,81 +172,23 @@
                         </Style.Triggers>
                     </Style>
                 </StackPanel.Style>
-                <Border x:Name="HarnessCard" Style="{StaticResource ExtensionCard}">
+                <ContentControl x:Name="HarnessCard" Style="{StaticResource ExtensionCard}">
                     <StackPanel>
-                        <DockPanel>
-                            <Border DockPanel.Dock="Right" Background="{DynamicResource SoftSurface}"
-                                    CornerRadius="6" Padding="9,4" VerticalAlignment="Center">
-                                <TextBlock x:Name="InstalledStatus" FontSize="12" FontWeight="SemiBold" />
-                            </Border>
-                            <Border DockPanel.Dock="Left" Width="40" Height="40" CornerRadius="10"
-                                    Background="{DynamicResource SelectedSurface}" Margin="0,0,11,0">
-                                <Path Width="23" Height="21" Stretch="Uniform"
-                                      Data="M3,2 H21 A2,2 0 0 1 23,4 V16 A2,2 0 0 1 21,18 H14 L8,23 V18 H3 A2,2 0 0 1 1,16 V4 A2,2 0 0 1 3,2 Z M6,8 H18 M6,12 H13"
-                                      Stroke="{DynamicResource Accent}" StrokeThickness="1.65"
-                                      StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
-                            </Border>
-                            <StackPanel VerticalAlignment="Center">
-                                <TextBlock Text="DeepSeek Harness" FontSize="18" Style="{StaticResource SectionTitle}" />
-                                <TextBlock x:Name="ExtensionVersion" FontSize="12" Margin="0,3,0,0" TextWrapping="Wrap"
-                                           Foreground="{DynamicResource SecondaryText}" />
-                            </StackPanel>
-                        </DockPanel>
-                        <TextBlock Margin="0,13,0,0" Text="{local:Loc '将皮肤库中的背景、配色和面板样式应用到 DeepSeek Harness 主工作区。'}"
-                                   TextWrapping="Wrap" FontSize="13" />
-                        <Grid Margin="0,15,0,14">
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
-                            </Grid.RowDefinitions>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="{local:Loc '桌面客户端'}" Margin="0,0,16,0" FontSize="13"
-                                       Foreground="{DynamicResource SecondaryText}" />
-                            <TextBlock x:Name="ClientStatus" Grid.Column="1" FontSize="13" TextWrapping="Wrap" />
-                            <TextBlock Text="{local:Loc '兼容版本'}" Grid.Row="1" Margin="0,7,16,0"
-                                       FontSize="13" Foreground="{DynamicResource SecondaryText}" />
-                            <TextBlock Grid.Row="1" Grid.Column="1" Margin="0,7,0,0" FontSize="13" TextWrapping="Wrap"
-                                       Text="{local:Loc '0.3.x 桌面版（从 0.3.0-rc.2 起）'}" />
-                        </Grid>
-                        <Border Background="{DynamicResource SoftSurface}" Padding="11,9" CornerRadius="8">
-                            <StackPanel>
-                                <StackPanel x:Name="ProgressPanel" Visibility="Collapsed">
-                                    <DockPanel Margin="0,0,0,7">
-                                        <TextBlock x:Name="DownloadPercentage" DockPanel.Dock="Right" FontSize="13"
-                                                   FontWeight="SemiBold" Foreground="{DynamicResource Accent}" />
-                                        <TextBlock x:Name="ProgressStage" FontSize="13" FontWeight="SemiBold"
-                                                   TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
-                                    </DockPanel>
-                                    <ProgressBar x:Name="InstallProgress" Height="8" Maximum="1"
-                                                 Background="{DynamicResource ControlLine}" Foreground="{DynamicResource Accent}"
-                                                 AutomationProperties.Name="{local:Loc '拓展安装进度'}"
-                                                 AutomationProperties.LabeledBy="{Binding ElementName=ProgressStage}"
-                                                 Template="{StaticResource ProgressTemplate}" />
-                                </StackPanel>
-                                <TextBlock x:Name="Guidance" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource SecondaryText}" />
-                                <TextBlock x:Name="ResultText" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0"
-                                           Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" />
-                            </StackPanel>
+                        <Border Style="{StaticResource GuidanceBox}" Visibility="{Binding Visibility, ElementName=Guidance}">
+                            <TextBlock x:Name="Guidance" Style="{StaticResource GuidanceText}" />
                         </Border>
-                        <WrapPanel Margin="0,10,0,0">
-                            <Button x:Name="DownloadButton" Content="{local:Loc '下载桌面版'}" Padding="13,6"
-                                    Margin="0,5,7,0" ToolTip="https://deepseek.com/download/"
-                                    Click="DownloadButton_Click" Style="{StaticResource PrimaryButton}" />
-                            <Button x:Name="InstallButton" Padding="13,6" Margin="0,5,7,0"
-                                    Click="InstallButton_Click" Style="{StaticResource PrimaryButton}" />
-                            <Button x:Name="SelectTargetButton" Content="{local:Loc '选择此目标'}" Padding="13,6"
-                                    Margin="0,5,7,0" Click="SelectTargetButton_Click" Style="{StaticResource PrimaryButton}" />
-                            <Button x:Name="CheckButton" Padding="10,6" Margin="0,5,7,0" Content="{local:Loc '检查更新'}"
+                        <WrapPanel Margin="0,4,0,0">
+                            <Button x:Name="DownloadButton" Content="{local:Loc '下载桌面版'}" Style="{StaticResource MainAction}"
+                                    ToolTip="https://deepseek.com/download/" Click="DownloadButton_Click" />
+                            <Button x:Name="InstallButton" Click="InstallButton_Click" Style="{StaticResource MainAction}" />
+                            <Button x:Name="SelectTargetButton" Content="{local:Loc '选择此目标'}"
+                                    Click="SelectTargetButton_Click" Style="{StaticResource MainAction}" />
+                            <Button x:Name="CheckButton" Content="{local:Loc '检查更新'}" Style="{StaticResource CardAction}"
                                     ToolTip="{local:Loc '从 GitHub Releases 检查拓展更新'}" Click="CheckButton_Click" />
-                            <Button x:Name="UninstallButton" Content="{local:Loc '卸载拓展'}" Padding="10,6" Margin="0,5,0,0"
-                                    Click="UninstallButton_Click" Foreground="{DynamicResource DangerText}" />
-                            <Button x:Name="CancelButton" Content="{local:Loc '取消操作'}" Visibility="Collapsed"
-                                    Padding="10,6" Margin="0,5,0,0" Click="CancelButton_Click" />
+                            <Button x:Name="UninstallButton" Content="{local:Loc '卸载拓展'}"
+                                    Click="UninstallButton_Click" Style="{StaticResource RemoveAction}" />
                         </WrapPanel>
-                        <DockPanel x:Name="ManualInstallPanel" Margin="0,14,0,0" LastChildFill="True">
+                        <DockPanel x:Name="ManualInstallPanel" Margin="0,11,0,0" LastChildFill="True">
                             <Button x:Name="CopyPathButton" DockPanel.Dock="Right" Margin="13,0,0,0" Padding="11,5"
                                     Content="{local:Loc '复制安装路径'}" VerticalAlignment="Center" Click="CopyPathButton_Click" />
                             <StackPanel VerticalAlignment="Center">
@@ -161,67 +199,38 @@
                             </StackPanel>
                         </DockPanel>
                     </StackPanel>
-                </Border>
+                </ContentControl>
                 <ItemsControl x:Name="ExtensionList">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
-                            <Border Style="{StaticResource ExtensionCard}" Margin="0,12,0,0">
+                            <ContentControl Style="{StaticResource ExtensionCard}" Margin="0,10,0,0">
                                 <StackPanel>
-                                    <DockPanel>
-                                        <Border DockPanel.Dock="Right" CornerRadius="6" Padding="9,4"
-                                                Background="{DynamicResource SoftSurface}" VerticalAlignment="Center">
-                                            <TextBlock Text="{Binding Status}" FontSize="12" FontWeight="SemiBold">
-                                                <TextBlock.Style>
-                                                    <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
-                                                        <Setter Property="Foreground" Value="{DynamicResource SecondaryText}" />
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding Active}" Value="True">
-                                                                <Setter Property="Foreground" Value="{DynamicResource SuccessText}" />
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </TextBlock.Style>
-                                            </TextBlock>
-                                        </Border>
-                                        <Border DockPanel.Dock="Left" Width="40" Height="40" CornerRadius="10"
-                                                Background="{DynamicResource SelectedSurface}" Margin="0,0,11,0">
-                                            <TextBlock Text="{Binding Initial}" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                       FontSize="20" FontWeight="SemiBold" Foreground="{DynamicResource Accent}" />
-                                        </Border>
-                                        <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
-                                            <TextBlock Text="{Binding Item.Name}" FontSize="18" Style="{StaticResource SectionTitle}"
-                                                       TextWrapping="Wrap" />
-                                            <TextBlock Text="{Binding Version}" FontSize="12" Margin="0,3,0,0"
-                                                       Visibility="{Binding HasMetadata, Converter={StaticResource VisibleWhen}}"
-                                                       TextWrapping="Wrap" Foreground="{DynamicResource SecondaryText}" />
-                                        </StackPanel>
-                                    </DockPanel>
-                                    <StackPanel Visibility="{Binding HasMetadata, Converter={StaticResource VisibleWhen}}">
-                                        <TextBlock Text="{Binding Description}" Margin="0,12,0,0" TextWrapping="Wrap" FontSize="13" />
-                                        <TextBlock Text="{Binding Requirements}" Margin="0,8,0,0" FontSize="12" TextWrapping="Wrap"
-                                                   Foreground="{DynamicResource SecondaryText}" />
-                                    </StackPanel>
-                                    <TextBlock Text="{Binding Detail}" Margin="0,7,0,0" TextWrapping="Wrap" FontSize="12"
-                                               Foreground="{DynamicResource WarningText}"
-                                               Visibility="{Binding HasDetail, Converter={StaticResource VisibleWhen}}" />
-                                    <WrapPanel Margin="0,9,0,0">
+                                    <Border Style="{StaticResource GuidanceBox}"
+                                            Visibility="{Binding HasDetail, Converter={StaticResource VisibleWhen}}">
+                                        <TextBlock x:Name="AdapterGuidance" Text="{Binding Detail}" Style="{StaticResource GuidanceText}" />
+                                    </Border>
+                                    <WrapPanel Margin="0,4,0,0">
                                         <Button x:Name="AdapterInstallButton" Click="AdapterInstallButton_Click" Tag="{Binding Item.Id}"
-                                                Content="{Binding InstallLabel}" Style="{StaticResource PrimaryButton}"
-                                                Padding="13,6" Margin="0,5,7,0" IsEnabled="{Binding Compatible}"
+                                                Content="{Binding InstallLabel}" Style="{StaticResource MainAction}" IsEnabled="{Binding Compatible}"
                                                 Visibility="{Binding OfferInstall, Converter={StaticResource VisibleWhen}}" />
                                         <Button x:Name="AdapterSelectButton" Click="AdapterSelectButton_Click" Tag="{Binding Item.Id}"
-                                                Content="{local:Loc '选择此目标'}" Padding="13,6" Margin="0,5,7,0"
+                                                Content="{local:Loc '选择此目标'}"
                                                 Visibility="{Binding Active, Converter={StaticResource VisibleWhen}}" />
+                                        <Button x:Name="AdapterCheckButton" Click="AdapterCheckButton_Click" Tag="{Binding Item.Id}"
+                                                Content="{local:Loc '检查更新'}" Style="{StaticResource CardAction}"
+                                                IsEnabled="{Binding IsEnabled, ElementName=RefreshCatalogButton}" />
                                         <Button x:Name="AdapterUninstallButton" Click="AdapterUninstallButton_Click" Tag="{Binding Item.Id}"
-                                                Content="{local:Loc '卸载拓展'}" Padding="10,6" Margin="0,5,0,0"
-                                                Foreground="{DynamicResource DangerText}"
+                                                Content="{local:Loc '卸载拓展'}" Style="{StaticResource RemoveAction}"
                                                 Visibility="{Binding Installed, Converter={StaticResource VisibleWhen}}" />
                                     </WrapPanel>
                                 </StackPanel>
-                            </Border>
+                            </ContentControl>
                             <DataTemplate.Triggers>
                                 <DataTrigger Binding="{Binding OfferInstall}" Value="False">
-                                    <Setter TargetName="AdapterSelectButton" Property="Style" Value="{StaticResource PrimaryButton}" />
+                                    <Setter TargetName="AdapterSelectButton" Property="Style" Value="{StaticResource MainAction}" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding OfferInstall}" Value="True">
+                                    <Setter TargetName="AdapterSelectButton" Property="Style" Value="{StaticResource CardAction}" />
                                 </DataTrigger>
                             </DataTemplate.Triggers>
                         </DataTemplate>
@@ -229,20 +238,30 @@
                 </ItemsControl>
             </StackPanel>
         </ScrollViewer>
-        <Border x:Name="AdapterPanel" Grid.Row="2" Visibility="Collapsed" Background="{DynamicResource SoftSurface}"
-                CornerRadius="8" Padding="12,10" Margin="0,12,0,0">
-            <DockPanel>
-                <Button x:Name="AdapterCancelButton" DockPanel.Dock="Right" Content="{local:Loc '取消操作'}" Margin="12,0,0,0"
-                        VerticalAlignment="Center" Click="CancelButton_Click" />
-                <StackPanel VerticalAlignment="Center">
-                    <ScrollViewer MaxHeight="75" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                        <TextBlock x:Name="AdapterStatus" FontSize="13" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
-                    </ScrollViewer>
-                    <ProgressBar x:Name="AdapterProgress" Height="7" Margin="0,7,0,0" Maximum="1"
-                                 Template="{StaticResource ProgressTemplate}" Foreground="{DynamicResource Accent}"
-                                 Background="{DynamicResource ControlLine}" AutomationProperties.LabeledBy="{Binding ElementName=AdapterStatus}" />
-                </StackPanel>
-            </DockPanel>
-        </Border>
+        <StackPanel Grid.Row="2">
+            <Border x:Name="ProgressPanel" Visibility="Collapsed" Style="{StaticResource GuidanceBox}">
+                <DockPanel>
+                    <Button x:Name="CancelButton" DockPanel.Dock="Right" Content="{local:Loc '取消操作'}" Margin="12,0,0,0"
+                            VerticalAlignment="Center" Click="CancelButton_Click" />
+                    <StackPanel VerticalAlignment="Center">
+                        <DockPanel Margin="0,0,0,7">
+                            <TextBlock x:Name="DownloadPercentage" DockPanel.Dock="Right" FontSize="13"
+                                       FontWeight="SemiBold" Foreground="{DynamicResource Accent}" />
+                            <TextBlock x:Name="ProgressStage" FontSize="13" FontWeight="SemiBold" MaxHeight="58"
+                                       TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                        </DockPanel>
+                        <ProgressBar x:Name="InstallProgress" Height="8" Maximum="1"
+                                     Background="{DynamicResource ControlLine}" Foreground="{DynamicResource Accent}"
+                                     AutomationProperties.Name="{local:Loc '拓展安装进度'}"
+                                     AutomationProperties.LabeledBy="{Binding ElementName=ProgressStage}"
+                                     Template="{StaticResource ProgressTemplate}" />
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+            <ScrollViewer MaxHeight="72" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <TextBlock x:Name="ResultText" FontSize="13" TextWrapping="Wrap" Margin="0,9,0,0"
+                           Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" />
+            </ScrollViewer>
+        </StackPanel>
     </Grid>
 </Window>

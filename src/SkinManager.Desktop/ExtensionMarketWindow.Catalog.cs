@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using System.Windows.Threading;
 using SkinManager.Extensions;
 
@@ -8,22 +9,38 @@ namespace SkinManager.Desktop;
 
 internal partial class ExtensionMarketWindow
 {
-    private sealed class AdapterCard
+    private record Card
+    {
+        public string Name { get; init; } = "";
+        public ImageSource? Icon { get; init; }
+        public string Initial => StringInfo.GetNextTextElement(Name);
+        public string? Version { get; init; }
+        public string? Requirements { get; init; }
+        public string? Description { get; init; }
+        public bool HasMetadata => Version is not null;
+        public string? ClientStatus { get; init; }
+        public string? ClientPath { get; init; }
+        public bool HasClient => ClientStatus is not null;
+        public string InfoLabel { get; init; } = AppLocalization.Get("兼容版本");
+        public string? Info { get; init; }
+        public string Status { get; init; } = "";
+        public bool Active { get; init; }
+        public bool Warning { get; init; }
+
+        internal static string VersionLine(string id, string current, string? update)
+        {
+            var prefix = id is "claude" or "harness" ? "Ancimen · " : "";
+            return prefix + (update == null ? "v" + current : AppLocalization.Format("v{0} · 可更新至 v{1}", current, update));
+        }
+    }
+
+    private sealed record AdapterCard : Card
     {
         public ExtensionDescriptor Item { get; }
-        public bool HasMetadata => Item.Sha256.Length > 0;
-        public string Initial => StringInfo.GetNextTextElement(Item.Name);
-        public string Description => AppLocalization.IsEnglish && !string.IsNullOrWhiteSpace(Item.DescriptionEn)
-            ? Item.DescriptionEn : Item.Description;
-        public string Requirements => AppLocalization.Format("需要 SkinManager {0} 或更高版本 · 拓展接口 v{1}",
-            Item.MinAppVersion, Item.ApiVersion);
-        public string Version { get; }
-        public string Status { get; }
         public string? Detail { get; }
-        public bool HasDetail => !string.IsNullOrEmpty(Detail);
+        public bool HasDetail => !string.IsNullOrWhiteSpace(Detail);
         public bool Compatible => ExtensionStore.IsCompatible(Item);
         public bool Installed { get; }
-        public bool Active { get; }
         public bool OfferInstall { get; }
         public string InstallLabel { get; }
 
@@ -36,8 +53,17 @@ internal partial class ExtensionMarketWindow
                 (local.Descriptor.Sha256.Length == 0 || offer.Version == local.Descriptor.Version);
             OfferInstall = !Installed || update || repair;
             Item = OfferInstall ? offer! : local!.Descriptor;
-            Version = update ? AppLocalization.Format("拓展 v{0} · 可更新至 v{1}", local!.Descriptor.Version, Item.Version)
-                : AppLocalization.Format("拓展 v{0}", Item.Version);
+            Name = PlatformIdentity.DisplayName(Item.Id, Item.Name);
+            Icon = PlatformIdentity.Icon(Item.Id);
+            if (Item.Sha256.Length > 0)
+            {
+                Version = VersionLine(Item.Id, update ? local!.Descriptor.Version : Item.Version, update ? Item.Version : null);
+                Description = AppLocalization.IsEnglish && !string.IsNullOrWhiteSpace(Item.DescriptionEn)
+                    ? Item.DescriptionEn : Item.Description;
+                Requirements = AppLocalization.Format("需要 SkinManager {0} 或更高版本 · 拓展接口 v{1}",
+                    Item.MinAppVersion, Item.ApiVersion);
+                Info = "SkinManager " + Item.MinAppVersion + "+";
+            }
             InstallLabel = AppLocalization.Get(update ? "更新拓展" : repair ? "重新安装" : "安装拓展");
 
             var error = local?.Error;
@@ -47,10 +73,39 @@ internal partial class ExtensionMarketWindow
             Active = state?.Enabled == true;
             Status = AppLocalization.Get(!Installed ? "未安装" : error != null ? "已安装 · 检测失败"
                 : Active ? "已安装 · 已启用" : "已安装 · 已停用");
+            Warning = error != null || !Compatible;
             Detail = error ?? state?.Detail;
+            if (Item.Id == "claude" && HasMetadata)
+            {
+                var (version, running) = PlatformIdentity.DetectClaude();
+                ClientStatus = version == null ? AppLocalization.Get("未检测到")
+                    : AppLocalization.Format(running ? "{0} · 运行中" : "{0} · 已退出", version);
+                InfoLabel = AppLocalization.Get("后台预加载");
+                Info = AppLocalization.Get(!Installed ? "未安装" : ReadBackgroundSetting(local?.Adapter) switch
+                {
+                    true => "已启用",
+                    false => "未启用",
+                    _ => "未知"
+                });
+                if (!HasDetail && !Installed && Compatible)
+                    Detail = AppLocalization.Get("首次应用前，请在 Claude 中启用开发者模式，再从托盘完全退出 Claude。");
+            }
             if (!Compatible)
                 Detail = AppLocalization.Get("此拓展需要不同的接口或更新的 SkinManager 版本。")
                     + (HasDetail ? "\n" + Detail : "");
+        }
+
+        // Claude 1.5.1 exposes this optional setting without changing the v1 extension contract.
+        private static bool? ReadBackgroundSetting(ISkinExtension? adapter)
+        {
+            if (adapter == null) return null;
+            try
+            {
+                var setting = adapter.GetType().GetProperty("BackgroundLoadingEnabled");
+                return setting?.PropertyType == typeof(bool) && setting.GetMethod is { IsPublic: true, IsStatic: false }
+                    && setting.GetIndexParameters().Length == 0 ? (bool?)setting.GetValue(adapter) : null;
+            }
+            catch (Exception) { return null; }
         }
     }
 
@@ -73,7 +128,11 @@ internal partial class ExtensionMarketWindow
             _store.CatalogError == null ? "SecondaryText" : "WarningText");
     }
 
-    private async void RefreshCatalogButton_Click(object sender, RoutedEventArgs e) => await RefreshCatalogAsync();
+    private async void RefreshCatalogButton_Click(object sender, RoutedEventArgs e)
+    {
+        ResultText.Visibility = Visibility.Collapsed;
+        await RefreshCatalogAsync();
+    }
 
     private async Task RefreshCatalogAsync()
     {
@@ -89,6 +148,24 @@ internal partial class ExtensionMarketWindow
         if (IsLoaded && _operation == null) RenderCatalog();
     }
 
+    private async void AdapterCheckButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_catalogRequest != null || _operation != null) return;
+        var card = (AdapterCard)((Button)sender).DataContext;
+        ResultText.Visibility = Visibility.Collapsed;
+        await RefreshCatalogAsync();
+        if (!IsLoaded || _operation != null || _store!.CatalogError != null) return;
+        var offer = _store.Catalog.FirstOrDefault(item => item.Id == card.Item.Id);
+        var local = _store.Installed.FirstOrDefault(item => item.Descriptor.Id == card.Item.Id);
+        if (offer == null) ShowResult(AppLocalization.Format("当前目录中没有 {0}。", card.Name));
+        else if (local?.Adapter == null)
+            ShowResult(AppLocalization.Format("{0} 的目录版本为 v{1}。", card.Name, offer.Version));
+        else if (Version.Parse(offer.Version) <= Version.Parse(local.Descriptor.Version))
+            ShowResult(AppLocalization.Format("{0} v{1} 无需更新。", card.Name, local.Descriptor.Version));
+        else
+            ShowResult(AppLocalization.Format("{0} 有新版本 v{1}。", card.Name, offer.Version));
+    }
+
     private void AdapterSelectButton_Click(object sender, RoutedEventArgs e)
     {
         SelectedTargetId = (string)((Button)sender).Tag;
@@ -99,7 +176,7 @@ internal partial class ExtensionMarketWindow
     {
         var card = (AdapterCard)((Button)sender).DataContext;
         var prompt = AppLocalization.Format("安装 {0} v{1}？\n\n此拓展会在本机以当前用户权限运行 .NET 代码。请仅安装你信任的拓展。",
-            card.Item.Name, card.Item.Version);
+            card.Name, card.Item.Version);
         if (MessageBox.Show(this, prompt, card.InstallLabel, MessageBoxButton.YesNo, MessageBoxImage.Question,
                 MessageBoxResult.No) != MessageBoxResult.Yes) return;
         // A refresh can finish while the confirmation prompt is open.
@@ -115,7 +192,7 @@ internal partial class ExtensionMarketWindow
     private async void AdapterUninstallButton_Click(object sender, RoutedEventArgs e)
     {
         var card = (AdapterCard)((Button)sender).DataContext;
-        if (MessageBox.Show(this, AppLocalization.Format("卸载 {0} 拓展？皮肤库会保留。", card.Item.Name),
+        if (MessageBox.Show(this, AppLocalization.Format("卸载 {0} 拓展？皮肤库会保留。", card.Name),
                 AppLocalization.Get("卸载拓展"), MessageBoxButton.YesNo, MessageBoxImage.Question,
                 MessageBoxResult.No) == MessageBoxResult.Yes)
             await RunAdapterAsync(card.Item.Id, remove: true);
@@ -127,21 +204,19 @@ internal partial class ExtensionMarketWindow
         var card = ExtensionList.Items.Cast<AdapterCard>().Single(x => x.Item.Id == id);
         using var cancellation = new CancellationTokenSource();
         _operation = cancellation;
+        _adapterOperation = true;
         _writing = remove;
         ExtensionList.IsEnabled = HarnessCard.IsEnabled = DetectButton.IsEnabled = RefreshCatalogButton.IsEnabled = false;
-        AdapterPanel.Visibility = AdapterProgress.Visibility = Visibility.Visible;
-        AdapterProgress.Value = 0;
-        AdapterProgress.IsIndeterminate = true;
-        AdapterCancelButton.Visibility = remove ? Visibility.Collapsed : Visibility.Visible;
-        AdapterStatus.SetResourceReference(TextBlock.ForegroundProperty, "PrimaryText");
-        AdapterStatus.Text = AppLocalization.Format(remove ? "正在卸载 {0}…" : "正在下载 {0}…", card.Item.Name);
+        ResultText.Visibility = Visibility.Collapsed;
+        CancelButton.Visibility = remove ? Visibility.Collapsed : Visibility.Visible;
+        ShowProgress(AppLocalization.Format(remove ? "正在卸载 {0}…" : "正在下载 {0}…", card.Name));
         try
         {
             await Dispatcher.Yield(DispatcherPriority.Background);
             if (remove)
             {
                 await _store!.UninstallAsync(id, cancellation.Token);
-                AdapterStatus.Text = AppLocalization.Format("已卸载 {0}。", card.Item.Name);
+                ShowResult(AppLocalization.Format("已卸载 {0}。", card.Name));
             }
             else
             {
@@ -149,31 +224,27 @@ internal partial class ExtensionMarketWindow
                 {
                     if (_operation != cancellation) return;
                     _writing = value >= .9;
-                    if (_writing) AdapterCancelButton.Visibility = Visibility.Collapsed;
-                    AdapterProgress.IsIndeterminate = value is 0 or >= .8;
-                    AdapterProgress.Value = Math.Min(1, value / .8);
-                    if (value >= .8) AdapterStatus.Text = AppLocalization.Get(_writing
-                        ? "正在安装拓展…" : "正在验证拓展包…");
+                    if (_writing) CancelButton.Visibility = Visibility.Collapsed;
+                    if (value >= .8) ShowStage(_writing ? "正在安装拓展…" : "正在验证拓展包…");
+                    else if (value > 0) ShowDownload(value);
                 });
                 await _store!.InstallAsync(card.Item, progress, cancellation.Token);
-                AdapterStatus.Text = AppLocalization.Format("已安装 {0} v{1}。", card.Item.Name, card.Item.Version);
+                ShowResult(AppLocalization.Format("已安装 {0} v{1}。", card.Name, card.Item.Version));
             }
-            AdapterStatus.SetResourceReference(TextBlock.ForegroundProperty, "SuccessText");
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
-            AdapterStatus.Text = AppLocalization.Get("操作已取消。");
+            ShowResult(AppLocalization.Get("操作已取消。"));
         }
         catch (Exception ex)
         {
-            AdapterStatus.SetResourceReference(TextBlock.ForegroundProperty, "ErrorText");
-            AdapterStatus.Text = AppLocalization.Format("{0} 操作失败。{1}", card.Item.Name, ex.Message);
+            ShowResult(AppLocalization.Format("{0} 操作失败。{1}", card.Name, ex.Message), error: true);
         }
         finally
         {
-            _writing = false;
+            _writing = _adapterOperation = false;
             _operation = null;
-            AdapterProgress.Visibility = AdapterCancelButton.Visibility = Visibility.Collapsed;
+            ProgressPanel.Visibility = CancelButton.Visibility = Visibility.Collapsed;
             ExtensionList.IsEnabled = HarnessCard.IsEnabled = DetectButton.IsEnabled = true;
             if (_closeAfterCancel) Close();
             else if (IsLoaded) RenderCatalog();
