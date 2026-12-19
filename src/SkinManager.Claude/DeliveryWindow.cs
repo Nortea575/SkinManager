@@ -54,7 +54,7 @@ internal sealed class DeliveryWindow : Window
         Foreground = ColorFor("PrimaryText", SystemColors.WindowTextBrush);
 
         var body = new StackPanel { Margin = new Thickness(24, 20, 24, 18) };
-        var caption = Label("CLAUDE DESKTOP    /    1.5.0", 12, bold: true);
+        var caption = Label("CLAUDE DESKTOP    /    1.5.1", 12, bold: true);
         caption.Foreground = ColorFor("FocusAccent", SystemColors.WindowTextBrush);
         body.Children.Add(caption);
         _selection = Label("", 21, bold: true, top: 6);
@@ -187,8 +187,8 @@ internal sealed class DeliveryWindow : Window
         _options.Children.Add(Label(T("仅导入可信的自包含 HTML/CSS 文件，最大 512 KiB。网页背景不运行脚本，也不加载外部资源。",
             "Choose trusted, self-contained HTML/CSS up to 512 KiB. Web backgrounds cannot run scripts or load external resources."), 13, muted: true, top: 4));
         _options.Children.Add(SnippetCard("SM-Load", Selected!.Script, true));
-        _options.Children.Add(Label(T("手动应用时，先另存数据包。在 Claude 聊天页按 Ctrl + Alt + I，在开发者工具的 Sources → Snippets 中保存或更新 SM-Load。按 Ctrl + O，输入 !SM-Load 并回车，再选择已保存的数据包。",
-            "For manual use, save the package first. On the Claude chat page press Ctrl + Alt + I. Save or update SM-Load in Sources → Snippets. Press Ctrl + O, type !SM-Load, press Enter and choose the saved package."), 13, muted: true, top: 8));
+        _options.Children.Add(Label(T("手动应用时，先另存数据包。在 Claude 聊天页按 Ctrl + Alt + I，在 Sources → Snippets 中保存或更新 SM-Load，按 Ctrl + Enter 运行。皮肤生效后面板会自动隐藏。再次运行 SM-Load 即可展开面板并选择其他数据包。",
+            "To apply a package manually, save a copy. In a Claude chat press Ctrl + Alt + I. Save or update SM-Load under Sources → Snippets and press Ctrl + Enter. The panel hides after a skin loads. Run SM-Load again to open it and select another package."), 13, muted: true, top: 8));
     }
 
     private Border BackgroundOptions(BackgroundSession session)
@@ -243,8 +243,8 @@ internal sealed class DeliveryWindow : Window
 
     private void AddRestoreOptions()
     {
-        _options.Children.Add(Label(T("在 Claude 页面右下角点击「恢复原生」。如果控件已消失，可以在 Claude 聊天页按 Ctrl + Alt + I，在 Sources → Snippets 中保存下方的 SM-Restore，按 Ctrl + Enter 运行。",
-            "Click Restore original in the bottom-right of Claude. If the control is gone, press Ctrl + Alt + I on a Claude chat page. Save SM-Restore under Sources → Snippets and press Ctrl + Enter to run it."), 13, muted: true, top: 6));
+        _options.Children.Add(Label(T("皮肤生效后面板会自动隐藏。要手动恢复，请在 Claude 聊天页按 Ctrl + Alt + I，在 Sources → Snippets 中再次运行 SM-Load 并点击「恢复原生」。也可以保存下方的 SM-Restore，按 Ctrl + Enter 运行。",
+            "The panel hides after a skin loads. To restore manually, press Ctrl + Alt + I in a Claude chat. Run SM-Load again under Sources → Snippets and click Restore original. You can also save SM-Restore below and press Ctrl + Enter to run it."), 13, muted: true, top: 6));
         _options.Children.Add(SnippetCard("SM-Restore", Snippets.Restore, false));
     }
 

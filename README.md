@@ -4,7 +4,7 @@
 
 <h1 align="center">SkinManager</h1>
 
-<p align="center">为 Windows 上的 Codex 和 DeepSeek Harness 桌面版制作和管理皮肤。</p>
+<p align="center">为 Windows 上的 Codex、Claude Desktop 和 DeepSeek Harness 制作和管理皮肤。</p>
 
 <p align="center">
   <a href="https://github.com/Nortea575/SkinManager/releases/latest">下载正式版</a> ·
@@ -15,7 +15,7 @@
   <a href="CHANGELOG.en.md">Changelog (English)</a>
 </p>
 
-SkinManager 可以为 Codex 和 DeepSeek Harness 更换背景、颜色与透明度。你可以从皮肤市场下载现成主题，也可以用图片、视频或纯色背景制作自己的皮肤。
+SkinManager 可以为 Codex 更换背景、调整颜色与透明度。安装对应拓展后，同一套皮肤也能用于 Claude Desktop 和 DeepSeek Harness。你可以从皮肤市场下载现成主题，也可以用图片、视频或纯色背景制作自己的皮肤。
 
 **3.4.0** 打开「拓展市场」即可发现新上架的兼容拓展，无需为每个新客户端升级 SkinManager。DeepSeek Harness 也可以复制安装包路径后手动安装。[使用拓展市场](#extension-market) · [更新日志](CHANGELOG.md)
 
@@ -148,15 +148,19 @@ SkinManager 可导入 Skin v1 和 v2 皮肤，并在市场中显示每款作品�
 如果安装或更新遇到文件临时占用，SkinManager 会在桌面配置未变化时自动重试一次。若已有插件缺少离线依赖缓存，你可以允许 Harness 从已配置的软件源补齐依赖并重试，也可以拒绝联网。若提示已有插件的本地链接失效，请先恢复该插件所在的目录，再在 Harness 的插件管理器中检查启用状态。
 
 <a id="claude-desktop"></a>
-### Claude Desktop 拓展（自动启动）
+### Claude Desktop 拓展
 
-[下载 1.5.0](https://github.com/Nortea575/SkinManager/releases/tag/ext-claude-v1.5.0) · 适用于 Windows x64，需 SkinManager 3.4.0 或更高版本。已在 Claude Desktop 19.39161.4.0（MSIX）与 SkinManager 3.4.0 上验证。
+[Claude Desktop 拓展 1.5.1](https://github.com/Nortea575/SkinManager/releases/tag/ext-claude-v1.5.1) 适用于 Windows x64，需 SkinManager 3.4.0 或更高版本。
+
+**从 1.5.0 升级**时，请保存草稿并从系统托盘完全退出 Claude，在「拓展市场」更新拓展，再重新应用一次皮肤以更新 `SM-Load`。已配对后台预加载的用户请保留两个代码段的编辑标签。
 
 **第一次应用皮肤**
 
-1. 在 SkinManager 的「拓展市场」点击「刷新目录」，安装或更新「Claude Desktop（自动启动）」，然后在「应用目标」中选择它。
+1. 在 SkinManager 的「拓展市场」点击「刷新目录」，安装或更新「Claude Desktop」，然后在「应用目标」中选择它。
 2. 在 Claude 的「帮助 → 故障排除」中启用开发者模式，保存草稿后从系统托盘完全退出 Claude。首次安装或更新加载器 `SM-Load` 时需要这一步。
 3. 在 SkinManager 选好皮肤和外观，点击「应用皮肤」。首次使用时点击「启用并应用」。拓展会安装加载器、启动 Claude 并应用皮肤。以后可直接点击「应用皮肤」换肤，Claude 已打开时也能切换最近使用的皮肤。普通应用过程中可能短暂切换窗口并发送快捷键。
+
+皮肤加载成功后，页面右下角的管理面板会自动隐藏。日常可直接在 SkinManager 中换肤或恢复原生。要再次展开页内面板，请在开发者工具中重新运行 SM-Load。视频背景使用 sRGB 画布显示，以减少部分设备播放时的高光过曝。
 
 **可选的后台预加载**
 
@@ -183,7 +187,7 @@ SkinManager 可导入 Skin v1 和 v2 皮肤，并在市场中显示每款作品�
 ### 运行要求
 
 - Windows x64。
-- 通过 Microsoft Store 安装的 Codex 桌面版，或已完成首次启动的 DeepSeek Harness Windows 桌面版。
+- 至少安装一个目标客户端，可选 Microsoft Store 版 Codex、Claude Desktop 或 DeepSeek Harness。使用拓展前，请先打开一次对应客户端。
 - Microsoft Edge WebView2 Runtime，用于界面预览与市场账号登录。
 
 安装包已包含所需的 .NET 运行时，无需另装 .NET SDK。
@@ -194,7 +198,7 @@ SkinManager 可导入 Skin v1 和 v2 皮肤，并在市场中显示每款作品�
 
 1. 使用 Windows x64 安装包，或把便携 ZIP 完整解压到可写目录，双击 `SkinManager.exe`。便携版将皮肤保存在同目录的 `skin`，将设置和浏览器缓存保存在 `data`。
 2. 打开“皮肤市场”下载皮肤，或在皮肤库点击“导入皮肤”，选择已有文件夹或 ZIP。精简布局下，导入入口在“添加”中。
-3. 选择应用目标和皮肤。使用 Codex 时，点击“启动并应用”，按提示切换到调试模式。使用 Harness 时，先在「拓展市场」[安装拓展](#deepseek-harness)，再选择 DeepSeek Harness 并应用。
+3. 选择应用目标和皮肤。使用 Codex 时，点击“启动并应用”，按提示切换到调试模式。使用 [Claude Desktop](#claude-desktop) 或 [DeepSeek Harness](#deepseek-harness) 时，先在「拓展市场」安装对应拓展，再按照各自的步骤应用。
 4. 应用双模式皮肤后，可在应用区选择“跟随客户端”“浅色”或“深色”。仅提供一种外观的皮肤会使用该外观。
 5. 需要恢复原生外观时，点击“恢复原生”。
 
@@ -352,7 +356,7 @@ Setup 安装包、Windows x64 便携 ZIP 和独立拓展包输出到 `artifacts/
 
 打开皮肤市场里的「反馈」，或从主窗口选择“提出建议 → 反馈”。按网站表单填写标题和内容。精简布局下，“提出建议”位于“应用菜单”。也欢迎通过 GitHub 反馈问题或贡献改进。[GitHub Issues](https://github.com/Nortea575/SkinManager/issues)
 
-反馈问题时，请提供 SkinManager 版本、目标客户端及版本、皮肤名称和复现步骤。使用 Harness 时，请一并提供拓展版本。
+反馈问题时，请提供 SkinManager 版本、目标客户端及版本、皮肤名称和复现步骤。使用拓展时，请一并提供拓展名称和版本。
 
 ## 作者与版权
 

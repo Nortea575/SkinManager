@@ -174,7 +174,8 @@
     const layout = `
       body:has(> #sm-claude-wallpaper-v1){isolation:isolate}
       #sm-claude-wallpaper-v1{position:fixed;inset:0;z-index:-1;pointer-events:none;overflow:hidden}
-      #sm-claude-wallpaper-v1 > *{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;border:0}`;
+      #sm-claude-wallpaper-v1 > *{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;border:0}
+      #sm-claude-wallpaper-v1 > canvas{filter:none!important;mix-blend-mode:normal!important;box-shadow:none!important}`;
     const scenes = new Map();
     const tracks = new Set();
     const blobUrls = new Set();
@@ -182,9 +183,79 @@
     const relay = () => stop();
     signal?.addEventListener('abort', relay, { once: true });
     let shown, timer, current, volume = 0, playback = 0, stopped = false;
+    let canvas, context, cancelFrames;
+
+    // Keep the decoder outside the page. Present its pixels through an sRGB
+    // surface so the client cannot apply video-layer enhancements to the image.
+    function drawVideo(video) {
+      const width = video.videoWidth, height = video.videoHeight;
+      if (!canvas) {
+        canvas = document.createElement('canvas');
+        context = canvas.getContext('2d', { colorSpace: 'srgb' });
+        if (!context) throw err('无法创建视频画布。', 'Could not create the video canvas.');
+      }
+      if (width && height && video.readyState >= 2) {
+        if (canvas.width !== width || canvas.height !== height) {
+          canvas.width = width;
+          canvas.height = height;
+        }
+        // Replace the previous frame, including transparent WebM pixels.
+        context.globalCompositeOperation = 'copy';
+        context.drawImage(video, 0, 0, width, height);
+      }
+      return canvas;
+    }
+    function releaseCanvas() {
+      if (!canvas) return;
+      canvas.width = canvas.height = 0;
+      canvas = context = null;
+    }
+    function animate(video) {
+      if (cancelFrames) return;
+      let handle, lastTime = -1, lastDraw = performance.now();
+      let byFrame = typeof video.requestVideoFrameCallback === 'function' &&
+        typeof video.cancelVideoFrameCallback === 'function';
+      const active = () => cancelFrames === cancel && !stopped && shown?.video === video && !document.hidden;
+      function next() {
+        if (!active()) return;
+        try {
+          if (byFrame || video.currentTime !== lastTime) {
+            drawVideo(video);
+            lastTime = video.currentTime;
+            lastDraw = performance.now();
+          }
+          if (byFrame) {
+            try { handle = video.requestVideoFrameCallback(next); return; }
+            catch { byFrame = false; }
+          }
+          handle = requestAnimationFrame(next);
+        } catch (error) {
+          stop();
+          onFailure?.(error);
+        }
+      }
+      // Some engines expose the callback but never submit detached video frames.
+      function checkProgress() {
+        if (!active() || !byFrame || video.paused || performance.now() - lastDraw < 750) return;
+        video.cancelVideoFrameCallback(handle);
+        byFrame = false;
+        next();
+      }
+      function cancel() {
+        video.removeEventListener('timeupdate', checkProgress);
+        if (handle == null) return;
+        if (byFrame) video.cancelVideoFrameCallback(handle);
+        else cancelAnimationFrame(handle);
+      }
+      cancelFrames = cancel;
+      if (byFrame) video.addEventListener('timeupdate', checkProgress);
+      next();
+    }
 
     function pause() {
       playback++;
+      cancelFrames?.();
+      cancelFrames = null;
       shown?.video?.pause();
       shown?.audio?.pause();
     }
@@ -192,6 +263,7 @@
       pause();
       sheet.remove();
       layer.remove();
+      releaseCanvas();
       shown = null;
     }
     function stop() {
@@ -263,6 +335,7 @@
         console.warn('SkinManager: playback with sound was blocked. Playing muted. / 有声播放受限，已切换为静音。');
         await video.play();
       }
+      if (epoch === playback && !stopped && !document.hidden) animate(video);
     }
     function syncVisibility() {
       if (document.hidden) pause();
@@ -273,7 +346,8 @@
       pause();
       sheet.textContent = css;
       overlay.style.opacity = bg.overlayOpacity ?? 1;
-      const visual = frame ?? video ?? image;
+      if (!video) releaseCanvas();
+      const visual = frame ?? (video ? drawVideo(video) : image);
       if (visual) {
         visual.style.objectFit = bg.fit === 'contain' ? 'contain' : 'cover';
         visual.style.objectPosition = `${(bg.focusX ?? .5) * 100}% ${(bg.focusY ?? .5) * 100}%`;
@@ -369,10 +443,10 @@
       const selected = current();
       if (!selected) throw new Error('SkinManager: chat page is no longer active.');
       paint(selected);
+      document.addEventListener('visibilitychange', syncVisibility, { signal: abort.signal });
       await play();
       if (stopped || signal?.aborted) throw new DOMException('Aborted', 'AbortError');
       window.navigation?.addEventListener('currententrychange', update, { signal: abort.signal });
-      document.addEventListener('visibilitychange', syncVisibility, { signal: abort.signal });
       timer = setInterval(update, 400);
       return { stop };
     } catch (error) {
@@ -387,7 +461,7 @@
   let busy = true;
   let booted = false;
   let sequence = 0;
-  let panelOpen = true;
+  let panelOpen = false;
   let recent = [];
   let notice = { text: T('正在准备加载器…', 'Preparing the loader…'), error: false };
   let state = null;
@@ -396,10 +470,17 @@
   const host = document.createElement('div');
   host.id = 'sm-claude-loader-v1';
   host.style.cssText = 'position:fixed;right:14px;bottom:18px;z-index:2147483645;';
+  host.setAttribute('data-collapsed', '');
   const shadow = host.attachShadow({ mode: 'open' });
+  shadow.addEventListener('focusin', event => {
+    if (!panelOpen) event.target.blur();
+  });
   const uiStyle = document.createElement('style');
   uiStyle.textContent = `
     :host{all:initial}
+    :host([data-collapsed]){opacity:0!important;pointer-events:none!important;user-select:none!important}
+    :host([data-collapsed]) *{pointer-events:none!important}
+    :host([data-collapsed]) :is(h2,p,.status,.recent-title){display:none}
     *{box-sizing:border-box}
     .wrap{display:flex;flex-direction:column;align-items:flex-end;gap:8px;font:13px/1.45 ui-sans-serif,system-ui,sans-serif;color:#f3f2ee}
     .panel{width:min(340px,calc(100vw - 32px));padding:14px 14px 12px;border-radius:14px;border:1px solid #ffffff2e;background:#20201e;color:#f3f2ee;box-shadow:0 8px 36px #0006}
@@ -425,7 +506,7 @@
   panel.id = 'sm-claude-loader-panel';
   panel.className = 'panel';
   const heading = document.createElement('h2');
-  heading.textContent = 'SkinManager · 1.5.0';
+  heading.textContent = 'SkinManager · 1.5.1';
   const summary = document.createElement('p');
   summary.id = 'sm-claude-loader-summary';
   const actions = document.createElement('div');
@@ -488,7 +569,6 @@
     host.dataset.booted = booted ? 'true' : 'false';
     host.dataset.sequence = String(sequence);
     brand.replaceChildren(receipt(!booted ? 'boot' : busy ? 'busy' : notice?.error ? 'failed' : 'ready'));
-    panel.hidden = !panelOpen;
     change.textContent = panelOpen ? T('收起', 'Hide') : T('更换皮肤', 'Change skin');
     restore.textContent = runtimeEntry ? T('恢复原生', 'Restore original') : T('退出', 'Exit');
     choose.disabled = !booted || busy;
@@ -527,6 +607,11 @@
       });
       recentBox.append(item);
     }
+    // Keep the receipt, picker and recent buttons accessible to the desktop adapter.
+    // Collapsed controls accept neither pointer hits nor keyboard tab navigation.
+    for (const button of shadow.querySelectorAll('button')) button.tabIndex = panelOpen ? 0 : -1;
+    if (!panelOpen) shadow.activeElement?.blur();
+    host.toggleAttribute('data-collapsed', !panelOpen);
   }
   function complete() {
     busy = false;

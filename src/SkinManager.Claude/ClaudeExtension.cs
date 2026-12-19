@@ -16,7 +16,8 @@ public sealed class ClaudeExtension : ISkinExtension, IDisposable
     private bool _automatic;
     private bool _working;
     public string Id => "claude";
-    public string Version => "1.5.0";
+    public string Version => "1.5.1";
+    public bool BackgroundLoadingEnabled => _background?.Enabled == true;
     internal string? LastPathTaken { get; private set; }
 
     public void Initialize(string dataDirectory)
@@ -35,8 +36,8 @@ public sealed class ClaudeExtension : ISkinExtension, IDisposable
     }
 
     public ExtensionStatus Inspect() => new(true, _background?.Status ?? (AppLocalization.IsEnglish
-        ? "Hold Shift while clicking Apply to set up background loading, export a package or import a web background."
-        : "按住 Shift 点击「应用皮肤」可设置后台预加载、备份数据包或导入网页。"));
+        ? "Hold Shift while clicking Apply to open advanced options."
+        : "按住 Shift 点击「应用皮肤」可打开高级选项。"));
 
     public ExtensionState ReadState()
     {

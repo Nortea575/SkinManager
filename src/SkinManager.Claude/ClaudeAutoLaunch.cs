@@ -148,8 +148,8 @@ internal static partial class ClaudeAutoLaunch
         var main = FindMainWindow();
         var before = main == IntPtr.Zero ? null : await TryWaitAsync(() => Probe(main), 1800, token);
         if (before is null)
-            throw new InvalidOperationException(T("请在有 SkinManager 控件的 Claude 聊天页恢复原生外观。",
-                "Open the Claude chat page with SkinManager controls to restore the original appearance."));
+            throw new InvalidOperationException(T("请打开已应用皮肤的 Claude 聊天页，再恢复原生外观。",
+                "Open the Claude chat where the skin is active before restoring the original appearance."));
         if (before.Phase == "restored") return new(before, "restore");
         if (!before.IsActive) before = await WaitActiveAsync(main, before.Session, token);
         progress?.Report(T("正在恢复 Claude 原生外观…", "Restoring Claude’s original appearance…"));
