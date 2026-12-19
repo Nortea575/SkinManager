@@ -11,7 +11,7 @@ using SkinManager.Extensions;
 namespace SkinManager.Claude;
 
 internal sealed record Delivery(string Name, string Appearance, string Script, string Notes,
-    byte[]? PackageFile = null, string PackageName = "");
+    byte[] PackageFile, string PackageName, string Digest, SkinAppearance Mode, double Volume);
 
 internal static class Snippets
 {
@@ -24,7 +24,7 @@ internal static class Snippets
     }
 
     private static readonly string Theme = Asset("theme.js");
-    private static readonly string Loader = Asset("apply.js").Replace("__SM_THEME__", Theme);
+    internal static readonly string Loader = Asset("apply.js").Replace("__SM_THEME__", Theme);
     internal static readonly string Preview = Asset("preview.js").Replace("__SM_THEME__", Theme);
     internal static readonly string Restore = Asset("restore.js");
 
@@ -115,10 +115,11 @@ internal static class Snippets
                      : $"循环视频 · 导出音量 {volume:P0}。客户端可能限制有声播放；原视频内嵌音轨和元数据仍随资源保留。"
                 : en ? "Static chat wallpaper and mapped components." : "聊天页静态壁纸及适配组件。";
         var name = package.Name + (web != null ? "-Web" : "");
+        var effectiveVolume = hasVideo ? Math.Clamp(volume, 0, 1) : 0;
         var payloadJson = JsonSerializer.Serialize(new
         {
             light, dark, appearance = mode.ToString().ToLowerInvariant(), web,
-            volume = hasVideo ? Math.Clamp(volume, 0, 1) : 0, images
+            volume = effectiveVolume, images
         });
         var payload = Encoding.UTF8.GetBytes(payloadJson);
         var digest = Convert.ToHexStringLower(SHA256.HashData(payload));
@@ -129,7 +130,7 @@ internal static class Snippets
         });
         var packageBytes = Encoding.UTF8.GetBytes(packageJson);
         if (packageBytes.Length > MaxBundleBytes) throw TooLarge(en);
-        return new(name, label, Loader, notes, packageBytes, $"SM-{digest[..12]}.smjson");
+        return new(name, label, Loader, notes, packageBytes, $"SM-{digest[..12]}.smjson", digest, mode, effectiveVolume);
     }
 
     private static InvalidDataException TooLarge(bool en) => new(en

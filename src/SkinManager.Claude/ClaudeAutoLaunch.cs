@@ -1,58 +1,34 @@
-using System.Diagnostics;
 using System.IO;
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Automation;
 using SkinManager.Core;
 
 namespace SkinManager.Claude;
 
-internal sealed record AutoLaunchResult(bool SnippetChanged, string SkinName);
-
-internal static class ClaudeAutoLaunch
+internal static partial class ClaudeAutoLaunch
 {
     internal const string DevToolsEnvironmentVariable = "CLAUDE_DEV_TOOLS";
-    private const string LoaderName = ClaudePreferences.LoaderName;
-    private const byte VkControl = 0x11;
-    private const byte VkReturn = 0x0D;
-    private const byte VkO = 0x4F;
-
-    private delegate bool EnumWindowProc(IntPtr handle, IntPtr state);
-    [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowProc callback, IntPtr state);
-    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr handle);
-    [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr handle);
-    [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr handle);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr handle, StringBuilder text, int count);
-    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr handle, out uint processId);
-    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr handle, out Rect rect);
-    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr handle);
-    [DllImport("user32.dll")] private static extern bool BringWindowToTop(IntPtr handle);
-    [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr handle, int command);
-    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
-    [DllImport("user32.dll")] private static extern bool AttachThreadInput(uint sourceThread, uint targetThread, bool attach);
-    [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
-    [DllImport("user32.dll")] private static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extraInfo);
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct Rect { public int Left, Top, Right, Bottom; }
+    private const string ChooseId = "sm-claude-loader-choose";
+    private const string ChangeId = "sm-claude-loader-change";
+    private const string RestoreId = "sm-claude-loader-restore";
 
     internal static string FindProfileDirectory()
     {
         var baseDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Claude-Data");
         if (Directory.Exists(baseDirectory))
         {
-            var candidates = Directory.GetDirectories(baseDirectory, "claude_*")
-                .Where(directory => File.Exists(Path.Combine(directory, "Preferences")) || File.Exists(Path.Combine(directory, "developer_settings.json")))
-                .OrderByDescending(directory => File.Exists(Path.Combine(directory, "Preferences")) ? File.GetLastWriteTimeUtc(Path.Combine(directory, "Preferences")) : DateTime.MinValue)
-                .ToArray();
-            if (candidates.Length > 0) return candidates[0];
+            var directory = Directory.GetDirectories(baseDirectory, "claude_*")
+                .Where(path => File.Exists(Path.Combine(path, "Preferences")) || File.Exists(Path.Combine(path, "developer_settings.json")))
+                .OrderByDescending(path => File.GetLastWriteTimeUtc(Path.Combine(path, "Preferences")))
+                .FirstOrDefault();
+            if (directory is not null) return directory;
         }
         var legacy = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Claude");
         if (File.Exists(Path.Combine(legacy, "developer_settings.json")) || File.Exists(Path.Combine(legacy, "Preferences")))
             return legacy;
-        throw new InvalidOperationException(AppLocalization.IsEnglish
-            ? "Claude Desktop configuration was not found. Open Claude Desktop once, then try again."
-            : "未找到 Claude Desktop 配置。请先启动一次 Claude Desktop，再重试。");
+        throw new InvalidOperationException(T(
+            "未找到 Claude Desktop 配置。请先启动一次 Claude Desktop，再重试。",
+            "Claude Desktop configuration was not found. Open Claude Desktop once, then try again."));
     }
 
     internal static bool IsDeveloperModeEnabled(string profileDirectory)
@@ -61,389 +37,218 @@ internal static class ClaudeAutoLaunch
         return File.Exists(settings) && ClaudePreferences.IsDeveloperModeEnabled(File.ReadAllText(settings));
     }
 
-    internal static bool IsClaudeRunning()
+    internal static void EnsureLoader(string loader, bool running, CancellationToken token, bool background = false)
     {
-        foreach (var name in new[] { "claude", "claude-desktop" })
-        {
-            var processes = Process.GetProcessesByName(name);
-            try
-            {
-                if (processes.Any(process => { try { return !process.HasExited; } catch { return false; } })) return true;
-            }
-            finally { foreach (var process in processes) process.Dispose(); }
-        }
-        return false;
-    }
+        var directory = FindProfileDirectory();
+        if (!IsDeveloperModeEnabled(directory))
+            throw new InvalidOperationException(T("请先在 Claude 的帮助 → 故障排除中启用开发者模式并完全退出一次。",
+                "Enable developer mode under Help → Troubleshooting in Claude, then quit Claude completely once."));
+        var path = Path.Combine(directory, "Preferences");
+        if (!File.Exists(path))
+            throw new InvalidOperationException(T("未找到 Claude 的 Preferences。请先启动并完全退出一次 Claude。",
+                "Claude Desktop Preferences was not found. Open Claude, then quit it completely once."));
+        var original = File.ReadAllText(path);
+        token.ThrowIfCancellationRequested();
+        bool changed;
+        var updated = background
+            ? ClaudePreferences.PrepareBackground(original, loader, out changed)
+            : ClaudePreferences.InsertLoader(original, loader, out changed);
+        if (!changed) return;
+        if (running || IsClaudeRunning())
+            throw new InvalidOperationException(T("安装或更新 SM-Load 需要先完全退出 Claude（包括托盘），再重新应用。不会关闭你的窗口。",
+                "Quit Claude completely, including its tray process, then apply again to install or update SM-Load. No windows were closed."));
 
-    private static bool InstallLoader(string profileDirectory, string loader, out string backupPath)
-    {
-        var preferencesPath = Path.Combine(profileDirectory, "Preferences");
-        if (!File.Exists(preferencesPath)) throw new InvalidOperationException(AppLocalization.IsEnglish
-            ? "Claude Desktop Preferences was not found. Open Claude Desktop once, then close it and try again."
-            : "未找到 Claude Desktop 的 Preferences。请先启动并完全退出一次 Claude，再重试。");
-        var original = File.ReadAllText(preferencesPath);
-        var updated = ClaudePreferences.InsertLoader(original, loader, out var changed);
-        backupPath = "";
-        if (!changed) return false;
-
-        backupPath = Path.Combine(Path.GetTempPath(), "skinmanager-claude-preferences-backup.json");
-        File.WriteAllText(backupPath, original, new UTF8Encoding(false));
-        var temporary = preferencesPath + ".sm-loader-" + Guid.NewGuid().ToString("N") + ".tmp";
+        var temporary = path + ".sm-loader-" + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             File.WriteAllText(temporary, updated, new UTF8Encoding(false));
-            File.Move(temporary, preferencesPath, true);
+            token.ThrowIfCancellationRequested();
+            if (File.ReadAllText(path) != original || IsClaudeRunning())
+                throw new InvalidOperationException(T("Claude 配置已变化，请完全退出 Claude 后重试。",
+                    "The Claude profile changed. Quit Claude completely and try again."));
+            File.Replace(temporary, path, null);
         }
-        catch
-        {
-            try { if (File.Exists(temporary)) File.Delete(temporary); } catch { }
-            try { File.WriteAllText(preferencesPath, original, new UTF8Encoding(false)); } catch { }
-            throw;
-        }
-        return true;
+        finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
 
-    private static void LaunchClaude()
-    {
-        var executable = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Microsoft", "WindowsApps", "claude-desktop.exe");
-        if (!File.Exists(executable)) throw new InvalidOperationException(AppLocalization.IsEnglish
-            ? "The Claude Desktop launcher (claude-desktop.exe) was not found."
-            : "未找到 Claude Desktop 启动入口 claude-desktop.exe。");
-        var info = new ProcessStartInfo(executable) { UseShellExecute = false };
-        info.Environment[DevToolsEnvironmentVariable] = "detach";
-        if (Process.Start(info) is null) throw new InvalidOperationException(AppLocalization.IsEnglish
-            ? "Claude Desktop could not be started."
-            : "无法启动 Claude Desktop。");
-    }
-
-    internal static async Task<AutoLaunchResult> RunAsync(string loader, string packagePath, string expectedSkinName,
-        IProgress<string>? progress, CancellationToken token)
+    internal static async Task<AutoLaunchResult> RunAsync(string loader, string digest,
+        Func<CancellationToken, Task<string>> stagePackage, IProgress<string>? progress, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        var profile = FindProfileDirectory();
-        if (!IsDeveloperModeEnabled(profile)) throw new InvalidOperationException(T(
-            "请先在 Claude Desktop 中启用开发者模式并完全退出，再点击此按钮。",
-            "Enable developer mode in Claude Desktop, quit it completely, then try this button again."));
-        if (IsClaudeRunning()) throw new InvalidOperationException(T(
-            "Claude Desktop 正在运行。请完全退出 Claude（包括托盘中的进程），再点击此按钮。",
-            "Claude Desktop is running. Quit Claude completely (including its tray process), then try this button again."));
+        if (!PageReceipt.IsDigest(digest)) throw new ArgumentException("Invalid package digest.", nameof(digest));
+        var foreground = GetForegroundWindow();
+        var main = FindMainWindow();
+        PageReceipt? before = null;
+        if (main != IntPtr.Zero)
+        {
+            // Chromium can take a moment to publish its accessibility tree on first contact.
+            before = await TryWaitAsync(() => Probe(main), 1200, token);
+        }
+        if (before is null || before.Phase == "restored")
+        {
+            var running = main != IntPtr.Zero || IsClaudeRunning();
+            if (!running) CheckLauncher();
+            EnsureLoader(loader, running, token);
+            token.ThrowIfCancellationRequested();
+            if (!running)
+            {
+                progress?.Report(T("正在启动 Claude Desktop…", "Starting Claude Desktop…"));
+                LaunchClaude();
+            }
+            if (main == IntPtr.Zero)
+                main = (await WaitAsync(() => FindMainWindow() is var window && window != IntPtr.Zero ? new MainHandle(window) : null,
+                    running ? 4000 : 30000, T("请打开 Claude 主窗口并进入聊天页后重试。", "Open the main Claude chat window and try again."), token)).Value;
+            before = await StartLoaderAsync(main, running, foreground, progress, token);
+        }
+        if (!before.IsActive)
+            before = await WaitActiveAsync(main, before.Session, token);
 
-        progress?.Report(T("正在写入 SM-Load 加载器…", "Writing the SM-Load loader…"));
-        var changed = InstallLoader(profile, loader, out _);
+        if (before.Phase == "ready" && before.Digest == digest)
+        {
+            progress?.Report(T("当前皮肤已生效。", "The selected skin is already active."));
+            return new(before, "current");
+        }
+
+        var choose = FindEnabled(main, ChooseId);
+        if (choose is null)
+        {
+            var change = await WaitButtonAsync(main, ChangeId, token);
+            EnsureUnchanged(before);
+            Invoke(change, token);
+            choose = await WaitButtonAsync(main, ChooseId, token);
+        }
+        if (FindEnabled(main, "sm-recent-" + digest) is { } cached)
+        {
+            progress?.Report(T("正在切换到已缓存的皮肤…", "Switching to the cached skin…"));
+            EnsureUnchanged(before);
+            Invoke(cached, token);
+            var response = await WaitResponseAsync(before, digest, token);
+            if (response.Phase != "failed") return new(response, "cache");
+            // Metadata may outlive a missing or corrupt IndexedDB record.
+            before = response;
+        }
+
+        progress?.Report(T("正在导入皮肤数据包…", "Importing the skin package…"));
+        var path = await stagePackage(token);
         token.ThrowIfCancellationRequested();
+        if (!Path.IsPathFullyQualified(path) || !path.EndsWith(".smjson", StringComparison.OrdinalIgnoreCase) || !File.Exists(path))
+            throw new InvalidDataException(T("找不到本次皮肤数据包。", "The skin package could not be found."));
+        await SubmitFileAsync(before, path, token);
+        progress?.Report(T("正在校验皮肤并等待页面确认…", "Verifying the skin and waiting for confirmation…"));
+        var receipt = await WaitResponseAsync(before, digest, token);
+        if (receipt.Phase == "failed")
+            throw new InvalidOperationException(T("Claude 加载皮肤失败，请查看页面内的 SkinManager 提示。",
+                "Claude could not load this skin. See the SkinManager panel in Claude for details."));
+        return new(receipt, "file");
+    }
 
-        progress?.Report(T("正在启动 Claude Desktop…", "Starting Claude Desktop…"));
-        LaunchClaude();
-
-        progress?.Report(T("等待 Claude Desktop 打开开发者工具…", "Waiting for Claude Desktop to open DevTools…"));
-        var devTools = await WaitForTopWindowAsync(handle => IsClaudeWindow(handle) && WindowTitle(handle).StartsWith("Developer Tools - ", StringComparison.Ordinal),
-            30000, T("Claude 没有自动打开开发者工具。", "Claude did not open DevTools automatically."), token).ConfigureAwait(false);
-        var devRoot = AutomationElement.FromHandle(devTools);
-        var mainWindow = await WaitForTopWindowAsync(handle => IsClaudeWindow(handle) && WindowTitle(handle) == "Claude",
-            15000, T("找不到 Claude 主窗口。", "The Claude main window was not found."), token).ConfigureAwait(false);
-        var initialMainRoot = AutomationElement.FromHandle(mainWindow);
-        await WaitForElementAsync(initialMainRoot, new PropertyCondition(AutomationElement.AutomationIdProperty, "box"),
-            30000, T("Claude 主页面没有加载完成。", "The Claude page did not finish loading."), token).ConfigureAwait(false);
-        await Task.Delay(500, token).ConfigureAwait(false);
-
-        var sourcesTab = await WaitForElementAsync(devRoot, new PropertyCondition(AutomationElement.AutomationIdProperty, "tab-sources"),
-            20000, T("开发者工具没有加载完成。", "DevTools did not finish loading."), token).ConfigureAwait(false);
-        Select(sourcesTab);
-        var snippetsTab = await TryWaitForElementAsync(devRoot, new PropertyCondition(AutomationElement.AutomationIdProperty, "tab-navigator-snippets"),
-            4000, token).ConfigureAwait(false);
-        if (snippetsTab is not null) Select(snippetsTab);
-        await Task.Delay(350, token).ConfigureAwait(false);
-
+    internal static async Task<AutoLaunchResult> RestoreAsync(IProgress<string>? progress, CancellationToken token)
+    {
         token.ThrowIfCancellationRequested();
-        FocusWindow(devTools);
-        SendChord(VkControl, VkO);
-        var prompt = await WaitForElementAsync(devRoot, new PropertyCondition(AutomationElement.NameProperty, "Quick open prompt"),
-            8000, T("开发者工具没有打开 Quick open。", "DevTools did not open Quick open."), token).ConfigureAwait(false);
-        SetValue(prompt, "!SM-Load");
-        await WaitUntilAsync(() => ReadValue(prompt) == "!SM-Load", 5000,
-            T("Quick open 的筛选文字没有生效。", "The Quick open filter text did not take effect."), token).ConfigureAwait(false);
-        await Task.Delay(200, token).ConfigureAwait(false);
-        FocusWindow(devTools);
-        SendKey(VkReturn);
-
-        progress?.Report(T("正在运行 SM-Load…", "Running SM-Load…"));
-        await Task.Delay(800, token).ConfigureAwait(false);
-        FocusWindow(mainWindow);
-        var choose = await FindLoaderChooseOrOpenPanelAsync(mainWindow, token).ConfigureAwait(false);
-        Invoke(choose);
-
-        progress?.Report(T("正在选择皮肤数据包…", "Choosing the skin package…"));
-        var dialog = await WaitForOpenDialogAsync(30000, token).ConfigureAwait(false);
-        var fileField = dialog.FindFirst(TreeScope.Descendants,
-            new PropertyCondition(AutomationElement.AutomationIdProperty, "1148"))
-            ?? throw new InvalidOperationException(T("无法定位打开对话框的文件名输入框。", "The Open dialog filename field was not found."));
-        SetValue(fileField, packagePath);
-        await Task.Delay(250, token).ConfigureAwait(false);
-        var openButton = FindOpenButton(dialog) ?? throw new InvalidOperationException(T("无法定位打开按钮。", "The Open button was not found."));
-        Invoke(openButton);
-
-        progress?.Report(T("正在校验并加载皮肤数据包…", "Verifying and loading the skin package…"));
-        await WaitUntilAsync(() =>
-        {
-            try
-            {
-                return AutomationElement.FromHandle(mainWindow).FindFirst(TreeScope.Descendants,
-                    new PropertyCondition(AutomationElement.AutomationIdProperty, "sm-claude-loader-choose")) is null;
-            }
-            catch (ElementNotAvailableException) { return false; }
-        }, 60000, T("皮肤数据包没有被 Claude 页面接受。", "The skin package was not accepted by the Claude page."), token).ConfigureAwait(false);
-
-        var summary = TryFindById(AutomationElement.FromHandle(mainWindow), "sm-claude-loader-summary");
-        if (summary is not null)
-        {
-            var text = summary.Current.Name;
-            if (!string.IsNullOrWhiteSpace(text) && !text.Contains(expectedSkinName, StringComparison.Ordinal))
-                throw new InvalidOperationException(T("Claude 页面显示的皮肤与所选数据包不一致。", "The Claude page shows a different skin than the selected package."));
-        }
-
-        TryCloseDevTools(devRoot);
-        return new AutoLaunchResult(changed, expectedSkinName);
+        var main = FindMainWindow();
+        var before = main == IntPtr.Zero ? null : await TryWaitAsync(() => Probe(main), 1800, token);
+        if (before is null)
+            throw new InvalidOperationException(T("请在有 SkinManager 控件的 Claude 聊天页恢复原生外观。",
+                "Open the Claude chat page with SkinManager controls to restore the original appearance."));
+        if (before.Phase == "restored") return new(before, "restore");
+        if (!before.IsActive) before = await WaitActiveAsync(main, before.Session, token);
+        progress?.Report(T("正在恢复 Claude 原生外观…", "Restoring Claude’s original appearance…"));
+        var restore = await WaitButtonAsync(main, RestoreId, token);
+        EnsureUnchanged(before);
+        Invoke(restore, token);
+        return new(await WaitResponseAsync(before, null, token), "restore");
     }
 
-    private static async Task<AutomationElement> FindLoaderChooseOrOpenPanelAsync(IntPtr window, CancellationToken token)
+    internal static PageReceipt? Probe(IntPtr window)
     {
-        var deadline = Environment.TickCount64 + 60000;
-        while (true)
+        try
         {
-            token.ThrowIfCancellationRequested();
-            try
+            if (!IsClaudeWindow(window)) return null;
+            var root = AutomationElement.FromHandle(window);
+            var targets = root.FindAll(TreeScope.Descendants, new AndCondition(
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Group),
+                new PropertyCondition(AutomationElement.NameProperty, "SkinManager")));
+            PageReceipt? found = null;
+            foreach (AutomationElement target in targets)
             {
-                var root = AutomationElement.FromHandle(window);
-                var choose = FindById(root, "sm-claude-loader-choose");
-                if (choose is not null) return choose;
-                var change = FindById(root, "sm-claude-loader-change");
-                if (change is not null)
-                {
-                    Invoke(change);
-                    await Task.Delay(350, token).ConfigureAwait(false);
-                    choose = FindById(root, "sm-claude-loader-choose");
-                    if (choose is not null) return choose;
-                }
+                if (PageReceipt.Parse(window, target.Current.AutomationId) is not { } receipt) continue;
+                if (found is not null) return null;
+                found = receipt;
             }
-            catch (ElementNotAvailableException) { }
-            if (Environment.TickCount64 > deadline)
-                throw new TimeoutException(T("Claude 页面中没有出现 SM-Load 控件。", "The SM-Load control did not appear in Claude."));
-            await Task.Delay(200, token).ConfigureAwait(false);
+            return found;
         }
+        catch (Exception) { return null; }
     }
 
-    private static async Task<AutomationElement> WaitForOpenDialogAsync(int timeoutMs, CancellationToken token)
+    private static void EnsureUnchanged(PageReceipt before)
     {
-        var deadline = Environment.TickCount64 + timeoutMs;
-        while (true)
-        {
-            token.ThrowIfCancellationRequested();
-            foreach (var handle in TopLevelWindows())
-            {
-                if (!IsClaudeWindow(handle)) continue;
-                try
-                {
-                    var root = AutomationElement.FromHandle(handle);
-                    if (root.Current.ControlType != ControlType.Window) continue;
-                    if (root.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "1148")) is not null
-                        && FindOpenButton(root) is not null) return root;
-                }
-                catch (ElementNotAvailableException) { }
-            }
-            if (Environment.TickCount64 > deadline)
-                throw new TimeoutException(T("没有出现选择皮肤数据包的打开对话框。", "The Open dialog for the skin package did not appear."));
-            await Task.Delay(200, token).ConfigureAwait(false);
-        }
+        if (Probe(before.Window) != before) throw PageChanged();
     }
 
-    private static AutomationElement? FindOpenButton(AutomationElement dialog)
-    {
-        var buttons = dialog.FindAll(TreeScope.Descendants,
-            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button));
-        foreach (AutomationElement button in buttons)
+    private static InvalidOperationException PageChanged() => new(T(
+        "Claude 页面或皮肤已变化，请返回原聊天页后重新操作。", "The Claude page or skin changed. Return to the chat and try again."));
+
+    private static Task<PageReceipt> WaitActiveAsync(IntPtr main, string session, CancellationToken token) =>
+        WaitAsync(() =>
         {
-            try
-            {
-                var name = button.Current.Name;
-                if (name.StartsWith("打开", StringComparison.Ordinal) || name.StartsWith("Open", StringComparison.Ordinal)) return button;
-            }
-            catch (ElementNotAvailableException) { }
-        }
-        return null;
+            var current = Probe(main);
+            if (current is not null && current.Session != session) throw PageChanged();
+            return current is { IsActive: true } ? current : null;
+        }, 60000, T("SM-Load 仍在准备，请稍后重试。", "SM-Load is still busy. Please try again later."), token);
+
+    private static Task<PageReceipt> WaitResponseAsync(PageReceipt before, string? digest, CancellationToken token) =>
+        WaitAsync(() =>
+        {
+            var next = Probe(before.Window);
+            if (next is null) return null;
+            if (next.Session != before.Session || next.Sequence < before.Sequence || next.Sequence > before.Sequence + 1)
+                throw PageChanged();
+            if (next.Sequence == before.Sequence || next.Phase is "busy" or "boot") return null;
+            if (next.Confirms(before, digest) || digest is not null && next.Phase == "failed") return next;
+            throw PageChanged();
+        }, digest is null ? 8000 : 60000, T("未收到 Claude 页面的完成确认，请检查页面并重试。",
+            "No completion receipt from the Claude page. Check the page and try again."), token);
+
+    private static AutomationElement? FindEnabled(IntPtr window, string id)
+    {
+        var element = FindById(AutomationElement.FromHandle(window), id);
+        return element is not null && element.Current.IsEnabled ? element : null;
     }
 
-    private static async Task<AutomationElement> WaitForElementAsync(AutomationElement root, Condition condition, int timeoutMs,
-        string failure, CancellationToken token)
-    {
-        var deadline = Environment.TickCount64 + timeoutMs;
-        while (true)
-        {
-            token.ThrowIfCancellationRequested();
-            try
-            {
-                var element = root.FindFirst(TreeScope.Descendants, condition);
-                if (element is not null) return element;
-            }
-            catch (ElementNotAvailableException) { }
-            if (Environment.TickCount64 > deadline) throw new TimeoutException(failure);
-            await Task.Delay(150, token).ConfigureAwait(false);
-        }
-    }
-
-    private static async Task<AutomationElement?> TryWaitForElementAsync(AutomationElement root, Condition condition,
-        int timeoutMs, CancellationToken token)
-    {
-        var deadline = Environment.TickCount64 + timeoutMs;
-        while (true)
-        {
-            token.ThrowIfCancellationRequested();
-            try
-            {
-                var element = root.FindFirst(TreeScope.Descendants, condition);
-                if (element is not null) return element;
-            }
-            catch (ElementNotAvailableException) { }
-            if (Environment.TickCount64 > deadline) return null;
-            await Task.Delay(150, token).ConfigureAwait(false);
-        }
-    }
-
-    private static async Task WaitUntilAsync(Func<bool> condition, int timeoutMs, string failure, CancellationToken token)
-    {
-        var deadline = Environment.TickCount64 + timeoutMs;
-        while (true)
-        {
-            token.ThrowIfCancellationRequested();
-            if (condition()) return;
-            if (Environment.TickCount64 > deadline) throw new TimeoutException(failure);
-            await Task.Delay(200, token).ConfigureAwait(false);
-        }
-    }
-
-    private static async Task<IntPtr> WaitForTopWindowAsync(Func<IntPtr, bool> match, int timeoutMs, string failure, CancellationToken token)
-    {
-        var deadline = Environment.TickCount64 + timeoutMs;
-        while (true)
-        {
-            token.ThrowIfCancellationRequested();
-            foreach (var handle in TopLevelWindows())
-            {
-                try { if (match(handle)) return handle; }
-                catch (InvalidOperationException) { }
-            }
-            if (Environment.TickCount64 > deadline) throw new TimeoutException(failure);
-            await Task.Delay(200, token).ConfigureAwait(false);
-        }
-    }
+    private static Task<AutomationElement> WaitButtonAsync(IntPtr main, string id, CancellationToken token) =>
+        WaitAsync(() => FindEnabled(main, id), 5000,
+            T("Claude 中的 SkinManager 按钮未就绪。", "The SkinManager controls in Claude are not ready."), token);
 
     private static AutomationElement? FindById(AutomationElement root, string id) =>
         root.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, id));
 
-    private static AutomationElement? TryFindById(AutomationElement root, string id)
+    private static async Task<TElement> WaitAsync<TElement>(Func<TElement?> read, int timeoutMs,
+        string failure, CancellationToken token) where TElement : class =>
+        await TryWaitAsync(read, timeoutMs, token) ?? throw new TimeoutException(failure);
+
+    private static async Task<TElement?> TryWaitAsync<TElement>(Func<TElement?> read, int timeoutMs,
+        CancellationToken token) where TElement : class
     {
-        try { return FindById(root, id); } catch (ElementNotAvailableException) { return null; }
+        var deadline = Environment.TickCount64 + timeoutMs;
+        while (true)
+        {
+            token.ThrowIfCancellationRequested();
+            try { if (read() is { } found) return found; }
+            catch (ElementNotAvailableException) { }
+            if (Environment.TickCount64 >= deadline) return null;
+            await Task.Delay(150, token);
+        }
     }
 
-    private static bool Select(AutomationElement element)
+    private static InvokePattern Invoker(AutomationElement element, CancellationToken token)
     {
-        if (!element.TryGetCurrentPattern(SelectionItemPattern.Pattern, out var pattern)) return false;
-        var selection = (SelectionItemPattern)pattern;
-        if (!selection.Current.IsSelected) selection.Select();
-        return true;
-    }
-
-    private static void Invoke(AutomationElement element)
-    {
-        if (!element.TryGetCurrentPattern(InvokePattern.Pattern, out var pattern))
+        token.ThrowIfCancellationRequested();
+        if (!element.Current.IsEnabled || !element.TryGetCurrentPattern(InvokePattern.Pattern, out var pattern))
             throw new InvalidOperationException(T("控件当前不能执行。", "The control cannot be invoked right now."));
-        ((InvokePattern)pattern).Invoke();
+        return (InvokePattern)pattern;
     }
 
-    private static void SetValue(AutomationElement element, string value)
-    {
-        if (!element.TryGetCurrentPattern(ValuePattern.Pattern, out var pattern))
-            throw new InvalidOperationException(T("目标输入框不支持写入。", "The target field does not accept a value."));
-        ((ValuePattern)pattern).SetValue(value);
-    }
-
-    private static string ReadValue(AutomationElement element)
-    {
-        try
-        {
-            return element.TryGetCurrentPattern(ValuePattern.Pattern, out var pattern)
-                ? ((ValuePattern)pattern).Current.Value ?? "" : "";
-        }
-        catch (ElementNotAvailableException) { return ""; }
-    }
-
-    private static void SendChord(byte modifier, byte key)
-    {
-        keybd_event(modifier, 0, 0, UIntPtr.Zero);
-        keybd_event(key, 0, 0, UIntPtr.Zero);
-        keybd_event(key, 0, 2, UIntPtr.Zero);
-        keybd_event(modifier, 0, 2, UIntPtr.Zero);
-    }
-
-    private static void SendKey(byte key)
-    {
-        keybd_event(key, 0, 0, UIntPtr.Zero);
-        keybd_event(key, 0, 2, UIntPtr.Zero);
-    }
-
-    private static void FocusWindow(IntPtr target)
-    {
-        if (target == IntPtr.Zero || GetForegroundWindow() == target) return;
-        uint foregroundThread = GetWindowThreadProcessId(GetForegroundWindow(), out _);
-        uint currentThread = GetCurrentThreadId();
-        AttachThreadInput(currentThread, foregroundThread, true);
-        try
-        {
-            if (IsIconic(target)) ShowWindow(target, 9);
-            BringWindowToTop(target);
-            SetForegroundWindow(target);
-        }
-        finally { AttachThreadInput(currentThread, foregroundThread, false); }
-        Thread.Sleep(150);
-    }
-
-    private static IEnumerable<IntPtr> TopLevelWindows()
-    {
-        var windows = new List<IntPtr>();
-        EnumWindows((handle, _) =>
-        {
-            if (IsWindowVisible(handle)) windows.Add(handle);
-            return true;
-        }, IntPtr.Zero);
-        return windows;
-    }
-
-    private static string WindowTitle(IntPtr handle)
-    {
-        var text = new StringBuilder(512);
-        GetWindowText(handle, text, text.Capacity);
-        return text.ToString();
-    }
-
-    private static bool IsClaudeWindow(IntPtr handle)
-    {
-        GetWindowThreadProcessId(handle, out var processId);
-        if (processId == 0) return false;
-        try { return string.Equals(Process.GetProcessById((int)processId).ProcessName, "claude", StringComparison.OrdinalIgnoreCase); }
-        catch (ArgumentException) { return false; }
-        catch (InvalidOperationException) { return false; }
-    }
-
-    private static void TryCloseDevTools(AutomationElement devRoot)
-    {
-        try
-        {
-            if (devRoot.TryGetCurrentPattern(WindowPattern.Pattern, out var pattern))
-                ((WindowPattern)pattern).Close();
-        }
-        catch (ElementNotAvailableException) { }
-        catch (InvalidOperationException) { }
-    }
+    private static void Invoke(AutomationElement element, CancellationToken token) => Invoker(element, token).Invoke();
 
     private static string T(string chinese, string english) => AppLocalization.IsEnglish ? english : chinese;
 }

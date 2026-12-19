@@ -25,12 +25,23 @@
     return scene;
   }
 
+  // A background launch can reach DevTools before the chat input has mounted.
+  if (document.hidden && !route() && /^\/(?:new\/?|chat\/[\w-]+\/?)?$/.test(location.pathname)) {
+    const until = Date.now() + 12000;
+    while (document.hidden && !route() && Date.now() < until) {
+      if (document.querySelector('dialog[open],[aria-modal="true"]:not([aria-hidden="true"]),[role="alertdialog"],input[type="password"]')) break;
+      await new Promise(resolve => setTimeout(resolve, 200));
+    }
+  }
   if (!route()) throw new Error('SkinManager: open a conversation or new chat, then close any dialog.');
   const previous = document[key];
-  if (previous?.open) { previous.open(); return 'SkinManager: ready'; }
+  if (previous?.protocol === 'v14' && previous.open) { previous.open(); return 'SkinManager: ready'; }
   document[pickKey]?.();
   previous?.cancel?.();
   let legacyStop = previous?.active;
+  if (previous?.open) { legacyStop?.(); legacyStop = null; }
+  document.querySelector('[data-sm-claude-restored="v14"]')?.remove();
+  const session = hex(crypto.getRandomValues(new Uint8Array(8)));
 
   const err = (cn, en) => new Error(T(cn, en));
 
@@ -77,7 +88,7 @@
     const db = await openDb();
     await new Promise((resolve, reject) => {
       const transaction = db.transaction([BUNDLE_STORE, META_STORE], 'readwrite');
-      transaction.objectStore(BUNDLE_STORE).put({ digest, text });
+      if (text !== null) transaction.objectStore(BUNDLE_STORE).put({ digest, text });
       transaction.objectStore(META_STORE).put({ digest, name, usedAt: Date.now() });
       transaction.oncomplete = () => resolve();
       transaction.onerror = () => reject(transaction.error);
@@ -168,7 +179,7 @@
     const tracks = new Set();
     const blobUrls = new Set();
     const abort = new AbortController();
-    const relay = () => abort.abort();
+    const relay = () => stop();
     signal?.addEventListener('abort', relay, { once: true });
     let shown, timer, current, volume = 0, playback = 0, stopped = false;
 
@@ -328,7 +339,22 @@
         }
       }
       await Promise.all(assets.map(asset => {
-        if (asset.image) return asset.image.decode();
+        if (asset.image) {
+          const image = asset.image;
+          if (!document.hidden || typeof createImageBitmap !== 'function') return image.decode();
+          const loaded = image.complete ? Promise.resolve() : new Promise((resolve, reject) => {
+            const options = { once: true, signal: abort.signal };
+            image.addEventListener('load', resolve, options);
+            image.addEventListener('error', () => reject(new DOMException('Image load failed', 'EncodingError')), options);
+            abort.signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+          });
+          return loaded.then(async () => {
+            if (abort.signal.aborted) throw new DOMException('Aborted', 'AbortError');
+            if (!image.naturalWidth || !image.naturalHeight) throw new DOMException('Invalid image', 'EncodingError');
+            const bitmap = await createImageBitmap(image);
+            bitmap.close();
+          });
+        }
         const { track, ready } = loadTrack(asset.type, asset.src);
         asset[asset.type] = track;
         return ready;
@@ -399,7 +425,7 @@
   panel.id = 'sm-claude-loader-panel';
   panel.className = 'panel';
   const heading = document.createElement('h2');
-  heading.textContent = 'SkinManager · 1.3.0';
+  heading.textContent = 'SkinManager · 1.5.0';
   const summary = document.createElement('p');
   summary.id = 'sm-claude-loader-summary';
   const actions = document.createElement('div');
@@ -422,8 +448,8 @@
   recentBox.id = 'sm-claude-loader-recent';
   recentBox.className = 'recent';
   const localNote = document.createElement('p');
-  localNote.textContent = T('只在当前 Claude 页面内工作；不会自动同步。页面重载后，从 SkinManager 再次启动或重新运行 SM-Load 即可恢复上次皮肤。',
-    'Works only inside this Claude page and never syncs automatically. After a reload, start from SkinManager again or run SM-Load again to restore the last skin.');
+  localNote.textContent = T('可直接在 SkinManager 中切换皮肤。页面重载后，重新运行 SM-Load 可恢复上次皮肤。恢复原生后会保留最近记录，停止自动恢复。',
+    'Switch skins directly in SkinManager. After a page reload, run SM-Load again to resume your last skin. Restore original keeps recent skins and stops automatic restoration.');
   const file = document.createElement('input');
   file.type = 'file';
   file.id = 'sm-claude-loader-file';
@@ -434,7 +460,6 @@
   bar.className = 'bar';
   const brand = document.createElement('span');
   brand.className = 'brand';
-  brand.textContent = 'SkinManager';
   const change = document.createElement('button');
   change.type = 'button';
   change.id = 'sm-claude-loader-change';
@@ -446,15 +471,27 @@
   shadow.append(uiStyle, wrap);
   document.body.append(host);
 
+  // Create the node with a complete ID before attaching it. Chromium can cache
+  // AutomationId for existing nodes even after an in-place ID change.
+  function receipt(phase) {
+    const node = document.createElement('span');
+    node.id = `sm-claude-receipt-v14-${session}-${sequence}-${phase}-${runtimeEntry?.digest || 'none'}`;
+    node.setAttribute('role', 'group');
+    node.setAttribute('aria-label', 'SkinManager');
+    node.textContent = 'SkinManager';
+    return node;
+  }
   function render() {
+    if (disposed) return;
     host.dataset.busy = busy ? 'true' : 'false';
     host.dataset.applied = runtimeEntry?.digest || '';
     host.dataset.booted = booted ? 'true' : 'false';
     host.dataset.sequence = String(sequence);
+    brand.replaceChildren(receipt(!booted ? 'boot' : busy ? 'busy' : notice?.error ? 'failed' : 'ready'));
     panel.hidden = !panelOpen;
     change.textContent = panelOpen ? T('收起', 'Hide') : T('更换皮肤', 'Change skin');
     restore.textContent = runtimeEntry ? T('恢复原生', 'Restore original') : T('退出', 'Exit');
-    choose.disabled = busy;
+    choose.disabled = !booted || busy;
     summary.textContent = runtimeEntry
       ? T(`当前皮肤：${runtimeEntry.name}`, `Current skin: ${runtimeEntry.name}`)
       : T('选择一个 .smjson 皮肤数据包开始。', 'Choose a .smjson skin package to begin.');
@@ -467,11 +504,13 @@
       const item = document.createElement('button');
       item.type = 'button';
       item.dataset.digest = record.digest;
+      item.id = 'sm-recent-' + record.digest;
       item.textContent = record.name || record.digest.slice(0, 12);
       item.title = record.name || record.digest;
-      item.disabled = busy;
+      item.disabled = !booted || busy;
       item.addEventListener('click', async () => {
-        if (busy || disposed) return;
+        if (!booted || busy || disposed) return;
+        if (runtimeEntry?.digest === record.digest) { complete(); return; }
         const ticket = operation;
         busy = true;
         notice = { text: T('正在读取皮肤数据包…', 'Reading the skin package…'), error: false };
@@ -480,18 +519,27 @@
           const bundle = await idbGetBundle(record.digest);
           if (disposed || ticket !== operation) return;
           if (!bundle?.text) throw err('找不到缓存的皮肤数据包。', 'The cached skin package was not found.');
-          await applyText(bundle.text);
+          await applyText(bundle.text, record.digest);
         } catch (error) {
           if (disposed || ticket !== operation) return;
-          busy = false;
-          setNotice(T('无法读取缓存的皮肤数据包：', 'Could not read the cached skin package: ') + String(error?.message || error), true);
+          fail(T('无法读取缓存的皮肤数据包：', 'Could not read the cached skin package: ') + String(error?.message || error));
         }
       });
       recentBox.append(item);
     }
   }
-  function setNotice(text, error = false) {
-    notice = { text, error };
+  function complete() {
+    busy = false;
+    panelOpen = false;
+    sequence++;
+    notice = { text: '', error: false };
+    render();
+  }
+  function fail(text) {
+    busy = false;
+    panelOpen = true;
+    sequence++;
+    notice = { text, error: true };
     render();
   }
   function syncChrome() {
@@ -505,14 +553,14 @@
   async function refreshRecent() {
     try {
       recent = (await listMeta())
-        .filter(record => record && typeof record.digest === 'string' && typeof record.name === 'string')
+        .filter(record => record && typeof record.digest === 'string' && /^[a-f0-9]{64}$/.test(record.digest) && typeof record.name === 'string')
         .sort((a, b) => (b.usedAt || 0) - (a.usedAt || 0)).slice(0, 5);
     }
     catch { recent = recent || []; }
     render();
   }
 
-  async function applyText(text) {
+  async function applyText(text, cachedDigest = null) {
     if (disposed) return false;
     const op = ++operation;
     pendingAbort?.abort();
@@ -524,15 +572,21 @@
     try {
       const parsed = await parseBundle(text);
       if (disposed || op !== operation) return false;
+      if (cachedDigest && cachedDigest !== parsed.digest)
+        throw err('缓存的皮肤数据包与记录不一致。', 'Cached package does not match the selected skin.');
+      if (runtimeEntry?.digest === parsed.digest) {
+        pendingAbort = null;
+        complete();
+        return true;
+      }
       notice = { text: T('正在加载皮肤…', 'Loading the skin…'), error: false };
       render();
       let entry = null;
       const handle = await startRuntime(parsed.data, controller.signal, error => {
         if (runtimeEntry !== entry) return;
         runtimeEntry = null;
-        busy = false;
-        panelOpen = true;
-        setNotice(T('皮肤运行时出错：', 'Skin runtime error: ') + String(error?.message || error), true);
+        if (!busy || op === operation) fail(T('皮肤运行时出错：', 'Skin runtime error: ') + String(error?.message || error));
+        else render();
       });
       if (disposed || op !== operation || controller.signal.aborted) { handle.stop(); return false; }
       entry = { handle, digest: parsed.digest, name: parsed.name, data: parsed.data };
@@ -543,42 +597,35 @@
       old?.handle?.stop();
       if (pendingAbort === controller) pendingAbort = null;
       try {
-        await rememberBundle(parsed.digest, parsed.name, text);
-        if (disposed || op !== operation) return false;
+        await rememberBundle(parsed.digest, parsed.name, cachedDigest ? null : text);
+        if (disposed || op !== operation || runtimeEntry !== entry) return false;
         localStorage.setItem(LAST, parsed.digest);
       } catch {
         if (op === operation && !disposed) {
           try { localStorage.removeItem(LAST); } catch { }
         }
       }
-      if (disposed || op !== operation) return false;
+      if (disposed || op !== operation || runtimeEntry !== entry) return false;
       await refreshRecent();
-      if (disposed || op !== operation) return false;
-      busy = false;
-      panelOpen = false;
-      notice = { text: '', error: false };
-      sequence++;
-      render();
+      if (disposed || op !== operation || runtimeEntry !== entry) return false;
+      complete();
       return true;
     } catch (error) {
       if (disposed || op !== operation) return false;
       if (pendingAbort === controller) pendingAbort = null;
-      busy = false;
-      sequence++;
-      panelOpen = true;
-      setNotice(T('无法加载皮肤数据包：', 'Could not load the skin package: ') + String(error?.message || error), true);
+      fail(T('无法加载皮肤数据包：', 'Could not load the skin package: ') + String(error?.message || error));
       return false;
     }
   }
 
   async function selectFile(selected) {
-    if (busy || disposed) return;
+    if (!booted || busy || disposed) return;
     if (!/\.smjson$/i.test(selected.name || '')) {
-      setNotice(T('请选择 .smjson 皮肤数据包。', 'Choose a .smjson skin package.'), true);
+      fail(T('请选择 .smjson 皮肤数据包。', 'Choose a .smjson skin package.'));
       return;
     }
     if (selected.size > MAX_BUNDLE_BYTES) {
-      setNotice(T('皮肤数据包超过 96 MiB。', 'The skin package exceeds 96 MiB.'), true);
+      fail(T('皮肤数据包超过 96 MiB。', 'The skin package exceeds 96 MiB.'));
       return;
     }
     const ticket = operation;
@@ -589,8 +636,7 @@
     try { text = await selected.text(); }
     catch (error) {
       if (disposed || ticket !== operation) return;
-      busy = false;
-      setNotice(T('无法读取皮肤数据包：', 'Could not read the skin package: ') + String(error?.message || error), true);
+      fail(T('无法读取皮肤数据包：', 'Could not read the skin package: ') + String(error?.message || error));
       return;
     }
     if (disposed || ticket !== operation) return;
@@ -609,11 +655,19 @@
     legacyStop?.();
     legacyStop = null;
     host.remove();
+    try { localStorage.removeItem(LAST); } catch { }
+    dbPromise?.then(db => db.close(), () => {});
+    sequence++;
+    const restored = receipt('restored');
+    restored.dataset.smClaudeRestored = 'v14';
+    restored.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none;user-select:none';
+    document.body.append(restored);
     if (document[key] === state) delete document[key];
     state = null;
   }
 
   state = {
+    protocol: 'v14',
     open() {
       panelOpen = true;
       syncChrome();
@@ -651,7 +705,7 @@
         let record = null;
         try { record = await idbGetBundle(last); } catch { }
         if (disposed || bootTicket !== operation) return;
-        if (record?.text) await applyText(record.text);
+        if (record?.text) await applyText(record.text, last);
       }
       if (disposed) return;
       if (!runtimeEntry && !notice?.error)
@@ -659,8 +713,7 @@
       if (!runtimeEntry) panelOpen = true;
     } catch (error) {
       if (disposed) return;
-      notice = { text: T('加载器初始化失败：', 'Loader initialization failed: ') + String(error?.message || error), error: true };
-      panelOpen = true;
+      fail(T('加载器初始化失败：', 'Loader initialization failed: ') + String(error?.message || error));
     } finally {
       if (!disposed) {
         busy = false;
