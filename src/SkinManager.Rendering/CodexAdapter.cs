@@ -292,16 +292,47 @@ public static class CodexAdapter
         runtimeObservedAttributes = RuntimeObservedAttributes
     }, JsonOptions);
 
-    internal static IReadOnlyList<string> BackgroundSurfaceResetRules =>
+    private const string ActiveBackground = ":root[data-skin-background-active=\"true\"]";
+    // Page wrappers can be display:contents. Stop at independent content and panel boundaries.
+    private const string WorkspaceBacking = $"""
+        {ActiveBackground} [data-app-shell-workspace="true"] [data-app-shell-surface-backing="true"]:not(
+          [data-app-shell-workspace="true"] :is(main, [role="main"], [data-app-shell-main-surface], aside,
+            dialog, [role="dialog"], [role="tabpanel"], [data-app-shell-tab-panel-controller], [data-app-shell-surface-backing]) *
+        )
+        """;
+    private const string ThreadScroll = ":is(.thread-scroll-container,[data-app-action-timeline-scroll])";
+    private const string ThreadFooterBackdrop = ActiveBackground + " " + ThreadScroll +
+        """ :has(> [data-thread-scroll-footer="true"] [data-thread-composer-backdrop="true"] [data-composer-body])""";
+
+    internal static IReadOnlyList<string> BuildBackgroundSurfaceRules(string footerTintPercentage) =>
     [
-        $":where({AppFrameSelector},[data-app-shell-page-surface=\"true\"],[data-app-shell-workspace-row=\"true\"],[data-app-shell-main-surface],aside.app-shell-left-panel,[data-sidebar-navigation-root],.thread-scroll-container,[data-fixture-page-panel]) {{background-color:transparent !important;background-image:none !important;}}",
-        """
-        :root[data-skin-background-active="true"] :where(
-          [data-app-shell-workspace="true"] > [data-app-shell-surface-backing="true"],
-          aside[data-app-shell-focus-area="right-panel"] [data-app-shell-tabs="true"] > div:has(> [data-app-shell-tab-panel-controller="right"])
-        ) {background-color:transparent !important;}
+        $":where({ActiveBackground}) :where({AppFrameSelector},[data-app-shell-page-surface=\"true\"],[data-app-shell-workspace-row=\"true\"],[data-app-shell-main-surface],aside.app-shell-left-panel,[data-sidebar-navigation-root],{ThreadScroll},[data-fixture-page-panel]) {{background-color:transparent !important;background-image:none !important;}}",
+        $$"""
+        {{WorkspaceBacking}}, {{WorkspaceBacking}}::before {background-color:transparent !important;background-image:none !important;}
+        {{WorkspaceBacking}}::after {background-color:transparent !important;}
+        {{ActiveBackground}} :where(aside[data-app-shell-focus-area="right-panel"] [data-app-shell-tabs="true"] > div:has(> [data-app-shell-tab-panel-controller="right"])) {background-color:transparent !important;}
         """,
-        ":root[data-theme] [data-thread-scroll-footer=\"true\"] > ._background_18hic_2._surface_18hic_2 {inset-inline:0 !important;translate:calc(0px - var(--thread-content-x, 0px)) 0 !important;}",
-        ":root[data-theme] .thread-scroll-container ._background_18hic_2._fade_18hic_2 {inset-inline:0 !important;translate:calc(0px - var(--thread-content-x, 0px)) 0 !important;}"
+        // Only the backing moves back to the workspace edge. The transcript and composer keep their native offset.
+        $$"""
+        {{ActiveBackground}} [data-thread-scroll-footer="true"] > [class*="_background_"][class*="_surface_"],
+        {{ActiveBackground}} {{ThreadScroll}} [class*="_background_"][class*="_fade_"],
+        {{ThreadFooterBackdrop}}::before, {{ThreadFooterBackdrop}}::after {
+          inset-inline:0 !important;
+          translate:calc(0px - var(--thread-content-x, 0px)) 0 !important;
+        }
+        """,
+        // Resolve the inherited surface on the parent before overriding it on the two native paint layers.
+        $$"""
+        {{ThreadFooterBackdrop}} {
+          --skin-manager-footer-surface:color-mix(in srgb, var(--color-surface, Canvas) {{footerTintPercentage}}, transparent);
+        }
+        {{ThreadFooterBackdrop}}::before, {{ThreadFooterBackdrop}}::after {
+          --color-surface:var(--skin-manager-footer-surface) !important;
+          backdrop-filter:blur(8px) !important;
+        }
+        {{ThreadFooterBackdrop}}:not(:has([data-thread-footer-opaque]))::before {
+          mask-image:linear-gradient(to bottom, transparent, black calc(100% - var(--composer-radius, 0px))) !important;
+        }
+        """
     ];
 }

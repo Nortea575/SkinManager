@@ -61,7 +61,8 @@ public static class NativeSkinStyleBuilder
         {
             if (background is not null)
             {
-                AppendBackgroundSurfaceRules(declarations);
+                var footerOpacity = fillOpacity.GetValueOrDefault("content")?.Default ?? 0.45;
+                declarations.AddRange(CodexAdapter.BuildBackgroundSurfaceRules(FormatNumber(footerOpacity * 100) + "%"));
             }
 
             AppendNativePalette(skin, declarations);
@@ -896,14 +897,6 @@ public static class NativeSkinStyleBuilder
         ICollection<string> declarations) =>
         declarations.Add(
             $"{string.Join(", ", scopeSelectors)} {{{string.Join(';', variables.Select(variable => $"{variable}:{value} !important"))};}}");
-
-    private static void AppendBackgroundSurfaceRules(ICollection<string> declarations)
-    {
-        foreach (var rule in CodexAdapter.BackgroundSurfaceResetRules)
-        {
-            declarations.Add(rule);
-        }
-    }
 
     private static string FormatLength(double value) => FormatNumber(value) + "px";
 

@@ -17,7 +17,9 @@
 
 SkinManager 可以为 Codex 更换背景、调整颜色与透明度。安装对应拓展后，同一套皮肤也能用于 Claude Desktop 和 DeepSeek Harness。你可以从皮肤市场下载现成主题，也可以用图片、视频或纯色背景制作自己的皮肤。
 
-[**SkinManager 3.4.1**](https://github.com/Nortea575/SkinManager/releases/tag/v3.4.1) · [Claude Desktop 拓展 1.5.1](https://github.com/Nortea575/SkinManager/releases/tag/ext-claude-v1.5.1) · [DeepSeek Harness 拓展 1.3.0](https://github.com/Nortea575/SkinManager/releases/tag/harness-v1.3.0)
+[**SkinManager 3.4.2**](https://github.com/Nortea575/SkinManager/releases/tag/v3.4.2) · [Claude Desktop 拓展 1.5.1](https://github.com/Nortea575/SkinManager/releases/tag/ext-claude-v1.5.1) · [DeepSeek Harness 拓展 1.3.0](https://github.com/Nortea575/SkinManager/releases/tag/harness-v1.3.0)
+
+如果更新 Codex 后只有侧栏能看到壁纸，请升级到 3.4.2 并重新应用原来的皮肤。图片和视频都无需重新导入。
 
 在[拓展市场](#extension-market)中安装或更新拓展，查看客户端版本和运行状态。主窗口的「应用目标」会显示对应客户端的图标。
 

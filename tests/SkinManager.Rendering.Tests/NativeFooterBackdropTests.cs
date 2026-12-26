@@ -2,15 +2,15 @@ internal static class NativeFooterBackdropTests
 {
     public static void VerifyCss(string css)
     {
-        const string surfaceRule = ":root[data-theme] [data-thread-scroll-footer=\"true\"] > ._background_18hic_2._surface_18hic_2 {inset-inline:0 !important;translate:calc(0px - var(--thread-content-x, 0px)) 0 !important;}";
-        const string fadeRule = ":root[data-theme] .thread-scroll-container ._background_18hic_2._fade_18hic_2 {inset-inline:0 !important;translate:calc(0px - var(--thread-content-x, 0px)) 0 !important;}";
-
-        Require(css.Contains(surfaceRule, StringComparison.Ordinal),
-            "The footer surface fills its chat footer and cancels only the transcript horizontal shift.");
-        Require(css.Contains(fadeRule, StringComparison.Ordinal),
-            "The transcript footer fade stays aligned with the unshifted backdrop.");
-        Require(!css.Contains("._background_18hic_2 {", StringComparison.Ordinal),
-            "Background position overrides are not applied to every native background surface.");
+        Require(css.Contains("data-skin-background-active", StringComparison.Ordinal) &&
+                css.Contains("data-app-shell-surface-backing", StringComparison.Ordinal) &&
+                css.Contains("data-thread-scroll-footer", StringComparison.Ordinal) &&
+                css.Contains("data-thread-composer-backdrop", StringComparison.Ordinal),
+            "Background styles include the workspace and composer surface hooks.");
+        Require(!css.Contains("_18hic_2", StringComparison.Ordinal) &&
+                !css.Contains("backing-hWq1kQ", StringComparison.Ordinal) &&
+                !css.Contains("footer-A8ZvKV", StringComparison.Ordinal),
+            "CSS module build identifiers must not be required for background compatibility.");
     }
 
     public static void VerifyRuntimeUpgrade(string runtimeScript)

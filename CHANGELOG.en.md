@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.4.2 · 2026-12-26
+
+- Fixed a Codex compatibility issue that left wallpaper visible only in the sidebar. The conversation and summary panels now show the wallpaper again.
+- The gradient and background below the composer follow the skin's transparency while messages and the composer keep their original positions.
+- SkinManager now recognizes more workspace and composer layouts across Codex versions. Reapply your existing skin after upgrading.
+
 ## 3.4.1 · 2026-12-20
 
 - DeepSeek Harness and Claude Desktop now share a card layout in Extensions. Client versions, running status and instructions are easier to find, with errors shown separately.

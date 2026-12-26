@@ -12,6 +12,7 @@ internal static class FooterBackdropLayoutTests
     {
         await VerifyFooterLayoutAsync(core, ayanami).ConfigureAwait(true);
         await VerifyWorkspaceSurfacesAsync(core, ayanami, saya, native).ConfigureAwait(true);
+        await VerifyPageSurfacesAsync(core, ayanami, saya, native).ConfigureAwait(true);
     }
 
     private static async Task VerifyFooterLayoutAsync(CoreWebView2 core, SkinPackage package)
@@ -29,14 +30,9 @@ internal static class FooterBackdropLayoutTests
         }
 
         var css = NativeSkinStyleBuilder.Build(resolved, imageUrl: null).Css;
-        if (!css.Contains("[data-thread-scroll-footer=\"true\"] > ._background_18hic_2._surface_18hic_2", StringComparison.Ordinal)
-            || !css.Contains(".thread-scroll-container ._background_18hic_2._fade_18hic_2", StringComparison.Ordinal))
-        {
-            throw new InvalidOperationException("NativeSkinStyleBuilder did not emit the footer surface and fade rules.");
-        }
-
         var theme = appearance == SkinAppearance.Light ? "light" : "dark";
-        await NavigateToFixtureAsync(core, FixtureHtml.Replace("__THEME__", theme, StringComparison.Ordinal)).ConfigureAwait(true);
+        var fixture = FixtureHtml.Replace("__THEME__", theme, StringComparison.Ordinal);
+        await NavigateToFixtureAsync(core, fixture).ConfigureAwait(true);
         var scrollPosition = await ReadStringAsync(core, "getComputedStyle(document.querySelector('.thread-scroll-container')).position").ConfigureAwait(true);
         if (!string.Equals(scrollPosition, "static", StringComparison.Ordinal))
         {
@@ -55,6 +51,10 @@ internal static class FooterBackdropLayoutTests
 
         foreach (var width in new[] { 1000, 620 })
         {
+            if (width == 620)
+            {
+                await NavigateToFixtureAsync(core, fixture.Replace("_18hic_2", "_different_91", StringComparison.Ordinal)).ConfigureAwait(true);
+            }
             await SetLayoutAsync(core, width, 0).ConfigureAwait(true);
             var nativeNormal = await ReadLayoutAsync(core).ConfigureAwait(true);
             AssertNear(nativeNormal.Footer.Left, nativeNormal.Work.Left, "The native footer is positioned against the outer work area, outside the scrollbox gutter.");
@@ -168,6 +168,128 @@ internal static class FooterBackdropLayoutTests
             ?? throw new InvalidDataException("The offline workspace fixture did not return surface colors.");
     }
 
+    private static async Task VerifyPageSurfacesAsync(CoreWebView2 core, SkinPackage ayanami, SkinPackage saya, SkinPackage native)
+    {
+        await NavigateToFixtureAsync(core, PageFixtureHtml).ConfigureAwait(true);
+        var nativeOutline = await ReadStringAsync(core, "getComputedStyle(document.getElementById('backing'), '::after').outline").ConfigureAwait(true);
+        await CheckPageAsync(null).ConfigureAwait(true);
+        await core.ExecuteScriptAsync(SkinRuntimeCompiler.BuildRuntimeScript(ayanami)).ConfigureAwait(true);
+        await CheckPageAsync(0.25).ConfigureAwait(true);
+        var changed = await core.ExecuteScriptAsync("""
+            (() => {
+              const wrap = node => {
+                const wrapper = document.createElement('div');
+                wrapper.style.display = 'contents';
+                node.before(wrapper);
+                wrapper.append(node);
+              };
+              wrap(document.getElementById('page'));
+              const backing = document.getElementById('backing');
+              wrap(backing);
+              backing.className = 'renamed-surface';
+              const oldFooter = document.getElementById('footer');
+              const scroll = oldFooter.parentElement;
+              scroll.classList.remove('thread-scroll-container');
+              scroll.setAttribute('data-app-action-timeline-scroll', 'true');
+              const footer = document.createElement('section');
+              footer.id = 'footer';
+              footer.className = 'renamed-footer';
+              oldFooter.replaceWith(footer);
+              footer.append(...oldFooter.childNodes);
+              wrap(footer);
+              return true;
+            })()
+            """).ConfigureAwait(true);
+        Require(changed == "true", "The updated workspace and footer fixture could not be installed.");
+        await CheckPageAsync(0.25).ConfigureAwait(true);
+        await core.ExecuteScriptAsync("document.getElementById('page').removeAttribute('data-app-shell-page-surface')").ConfigureAwait(true);
+        await core.ExecuteScriptAsync(SkinRuntimeCompiler.BuildRuntimeScript(saya)).ConfigureAwait(true);
+        await CheckPageAsync(0.4).ConfigureAwait(true);
+        await core.ExecuteScriptAsync(SkinRuntimeCompiler.BuildRuntimeScript(saya, userTransparency: 37)).ConfigureAwait(true);
+        await CheckPageAsync(0.63).ConfigureAwait(true);
+        await core.ExecuteScriptAsync(SkinRuntimeCompiler.BuildRuntimeScript(native)).ConfigureAwait(true);
+        await CheckPageAsync(null).ConfigureAwait(true);
+        await core.ExecuteScriptAsync(SkinRuntimeCompiler.BuildRuntimeScript(ayanami)).ConfigureAwait(true);
+        await core.ExecuteScriptAsync(SkinRuntimeCompiler.BuildRemoveScript()).ConfigureAwait(true);
+        await CheckPageAsync(null).ConfigureAwait(true);
+        Console.WriteLine("新版工作区背景、输入框渐变、页面包装变化和撤销测试通过。");
+
+        async Task CheckPageAsync(double? opacity)
+        {
+            var result = await ReadStringAsync(core, $$"""
+                (() => {
+                  const root = document.documentElement;
+                  const byId = id => document.getElementById(id);
+                  const css = (id, pseudo) => getComputedStyle(byId(id), pseudo);
+                  const context = document.createElement('canvas').getContext('2d', {willReadFrequently:true});
+                  const alpha = color => {
+                    context.clearRect(0, 0, 1, 1);
+                    context.fillStyle = color;
+                    context.fillRect(0, 0, 1, 1);
+                    return context.getImageData(0, 0, 1, 1).data[3] / 255;
+                  };
+                  const check = (condition, reason) => { if (!condition) throw Error(reason); };
+                  const expected = {{JsonSerializer.Serialize(opacity)}};
+                  const marker = root.dataset.skinBackgroundActive;
+                  const verify = enabled => {
+                    const moved = byId('backing').classList.contains('renamed-surface');
+                    const border = css('backing', '::after');
+                    check(alpha(css('backing').backgroundColor) === 0, 'The native backing element is transparent');
+                    for (const pseudo of ['::before', '::after']) {
+                      const backing = css('backing', pseudo);
+                      const paints = pseudo === (moved ? '::after' : '::before');
+                      check(alpha(backing.backgroundColor) === (!enabled && paints ? 1 : 0) && backing.backgroundImage === 'none',
+                        'Workspace ' + pseudo + ' background ' + backing.background);
+                    }
+                    check(border.content !== 'none' && parseFloat(border.outlineWidth) > 0 && border.outlineStyle === 'solid' &&
+                          alpha(border.outlineColor) > 0 && border.outline === {{JsonSerializer.Serialize(nativeOutline)}},
+                      'Workspace ::after outline ' + border.outline);
+                    check(alpha(css('nested', '::before').backgroundColor) === 1, 'A nested panel lost its own fill');
+                    check(Math.abs(parseFloat(css('other', '::after').left) - 16) < .75 && alpha(css('other', '::after').backgroundColor) === 1,
+                      'An unrelated footer was modified');
+                    const area = byId('work');
+                    for (const shift of [0, -154, 32]) {
+                      area.style.setProperty('--thread-content-x', shift + 'px');
+                      const center = el => { const r = el.getBoundingClientRect(); return r.left + r.width / 2; };
+                      for (const id of ['message', 'composer']) {
+                        check(Math.abs(center(byId(id)) - center(area) - shift) < .75, id + ' moved at ' + shift);
+                      }
+                      for (const pseudo of ['::before', '::after']) {
+                        const style = css('footer', pseudo);
+                        const translate = style.translate === 'none' ? 0 : parseFloat(style.translate);
+                        const inset = enabled ? 0 : 16;
+                        check(Math.abs(parseFloat(style.left) - inset) < .75 && Math.abs(parseFloat(style.right) - inset) < .75 &&
+                              Math.abs(translate - (enabled ? -shift : 0)) < .75,
+                          pseudo + ' edges ' + style.inset + ', translation ' + style.translate + ' at ' + shift);
+                        check(style.content !== 'none', pseudo + ' backdrop missing');
+                        if (pseudo === '::before') {
+                          check(style.backgroundImage.includes('linear-gradient'), 'The composer fade was lost');
+                        } else {
+                          const actual = alpha(style.backgroundColor) * Number(style.opacity);
+                          check(Math.abs(actual - (enabled ? expected : 1)) < .01, 'Footer opacity ' + actual);
+                        }
+                      }
+                    }
+                  };
+                  try {
+                    check((marker === 'true') === (expected !== null), 'Unexpected background activation');
+                    verify(expected !== null);
+                    if (expected !== null) {
+                      delete root.dataset.skinBackgroundActive;
+                      verify(false);
+                    }
+                    return '';
+                  } catch (error) {
+                    return error.message;
+                  } finally {
+                    if (marker !== undefined) root.dataset.skinBackgroundActive = marker;
+                  }
+                })()
+                """).ConfigureAwait(true);
+            Require(result.Length == 0, $"Page backdrop (opacity {opacity?.ToString() ?? "native"}) failed: {result}");
+        }
+    }
+
     private static void Require(bool condition, string message)
     {
         if (!condition) throw new InvalidOperationException(message);
@@ -212,7 +334,14 @@ internal static class FooterBackdropLayoutTests
     private static async Task SetSkinCssAsync(CoreWebView2 core, string css)
     {
         var cssLiteral = JsonSerializer.Serialize(css);
-        await core.ExecuteScriptAsync($"document.getElementById('skin-manager-css').textContent = {cssLiteral}; true;").ConfigureAwait(true);
+        await core.ExecuteScriptAsync($$"""
+            (() => {
+              const style = document.getElementById('skin-manager-css');
+              style.textContent = {{cssLiteral}};
+              if (style.textContent) document.documentElement.dataset.skinBackgroundActive = 'true';
+              else delete document.documentElement.dataset.skinBackgroundActive;
+            })()
+            """).ConfigureAwait(true);
     }
 
     private static async Task<LayoutSnapshot> ReadLayoutAsync(CoreWebView2 core)
@@ -284,6 +413,58 @@ internal static class FooterBackdropLayoutTests
         Box Composer,
         Box Message,
         Box OtherSurface);
+
+    private const string PageFixtureHtml = """
+        <!doctype html>
+        <html data-theme="light">
+        <style>
+          :root { --color-surface: #f6f7f7; --composer-radius: 22px; }
+          [data-app-shell-workspace] { position: relative; isolation: isolate; }
+          [data-app-shell-active-page], [data-app-shell-page-surface], #page { display: contents; }
+          :is(.backing-v1,.renamed-surface) { position: absolute; inset: 0; pointer-events: none; }
+          :is(.backing-v1,.renamed-surface)::before { content: ""; position: absolute; inset: 0; z-index: -1; }
+          .backing-v1::before, .renamed-surface::after { background: var(--color-surface); }
+          :is(.backing-v1,.renamed-surface)::after { content: ""; position: absolute; inset: 0; z-index: 45; outline: 2px solid #eee; }
+          #work { position: relative; width: 760px; height: 450px; overflow: hidden; }
+          .thread-scroll-container, [data-app-action-timeline-scroll] { width: 100%; height: 100%; }
+          #message, :is(.footer-v1,.renamed-footer) { translate: var(--thread-content-x, 0px) 0; }
+          :is(.footer-v1,.renamed-footer) { position: absolute; bottom: 0; inset-inline: 0; height: 114px; }
+          :is(.footer-v1,.renamed-footer)::before, :is(.footer-v1,.renamed-footer)::after {
+            content: ""; position: absolute; inset-inline: 16px; pointer-events: none;
+          }
+          :is(.footer-v1,.renamed-footer)::before { top: 49px; bottom: 16px; background: linear-gradient(transparent, var(--color-surface) calc(100% - var(--composer-radius))); }
+          :is(.footer-v1,.renamed-footer)::after { top: 98px; bottom: 0; background: var(--color-surface); }
+          #composer { position: relative; margin: 0 auto; width: 540px; height: 98px; }
+        </style>
+        <div data-app-shell-frame="true">
+          <div data-app-shell-workspace="true">
+            <div data-app-shell-active-page="true">
+              <div id="page" data-app-shell-page-surface="true">
+                <div class="backing-v1" id="backing" data-app-shell-surface-backing="true"></div>
+                <main id="work" data-app-shell-main-surface="default">
+                  <div data-app-shell-page-surface="true">
+                    <div class="backing-v1" id="nested" data-app-shell-surface-backing="true"></div>
+                  </div>
+                  <div class="thread-scroll-container">
+                    <div id="message">Message</div>
+                    <div class="footer-v1" id="other"><div data-thread-scroll-footer="true"></div></div>
+                    <div class="footer-v1" id="footer">
+                      <div data-thread-scroll-footer="true">
+                        <div data-thread-composer-backdrop="true">
+                          <div data-codex-composer-root data-composer-placement="thread">
+                            <div id="composer" data-composer-surface-variant="default"><div data-composer-body></div></div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </main>
+              </div>
+            </div>
+          </div>
+        </div>
+        </html>
+        """;
 
     private const string FixtureHtml = """
         <!doctype html>
